@@ -1,0 +1,66 @@
+package com.example.app.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DailyUsageDao {
+    @Query("SELECT * FROM daily_usage WHERE date = :date LIMIT 1")
+    fun observeByDate(date: String): Flow<DailyUsageEntity?>
+
+    @Query("SELECT * FROM daily_usage WHERE date = :date LIMIT 1")
+    suspend fun getByDate(date: String): DailyUsageEntity?
+
+    @Query("SELECT * FROM daily_usage WHERE syncedToRemote = 0")
+    suspend fun getUnsyncedEntries(): List<DailyUsageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: DailyUsageEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: DailyUsageEntity)
+
+    @Query("UPDATE daily_usage SET dailyReelsCount = dailyReelsCount + 1, lastUpdatedAt = :nowMs, syncedToRemote = 0 WHERE date = :date")
+    suspend fun incrementReelsInternal(date: String, nowMs: Long)
+
+    @Transaction
+    suspend fun incrementReelsCount(date: String, nowMs: Long): DailyUsageEntity {
+        insertIfAbsent(DailyUsageEntity(date = date, lastUpdatedAt = nowMs))
+        incrementReelsInternal(date = date, nowMs = nowMs)
+        return getByDate(date) ?: DailyUsageEntity(date = date, dailyReelsCount = 1, lastUpdatedAt = nowMs)
+    }
+
+    @Transaction
+    suspend fun updateScreenTimeMetrics(
+        date: String,
+        totalScreenTimeMs: Long,
+        facebookTimeMs: Long,
+        instagramTimeMs: Long,
+        youtubeTimeMs: Long,
+        tiktokTimeMs: Long,
+        nowMs: Long
+    ): DailyUsageEntity {
+        val current = getByDate(date) ?: DailyUsageEntity(date = date, lastUpdatedAt = nowMs)
+        val updated = current.copy(
+            totalScreenTimeMs = maxOf(current.totalScreenTimeMs, totalScreenTimeMs),
+            facebookTimeMs = maxOf(current.facebookTimeMs, facebookTimeMs),
+            instagramTimeMs = maxOf(current.instagramTimeMs, instagramTimeMs),
+            youtubeTimeMs = maxOf(current.youtubeTimeMs, youtubeTimeMs),
+            tiktokTimeMs = maxOf(current.tiktokTimeMs, tiktokTimeMs),
+            lastUpdatedAt = nowMs,
+            syncedToRemote = false
+        )
+        upsert(updated)
+        return updated
+    }
+
+    @Query("UPDATE daily_usage SET syncedToRemote = 1 WHERE date = :date")
+    suspend fun markSynced(date: String)
+
+    @Query("DELETE FROM daily_usage")
+    suspend fun clearAll()
+}

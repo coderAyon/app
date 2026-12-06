@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "status": {
+      "$childDeviceId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    }
+  }
+}

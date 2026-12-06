@@ -1,0 +1,234 @@
+package com.example.app.ui.parent
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.app.domain.model.PairingCodeSession
+import com.example.app.ui.components.Formatters
+import com.example.app.ui.components.QrCodeView
+import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.CrimsonBg
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.TextPrimary
+import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PairChildSheet(
+    session: PairingCodeSession?,
+    isGenerating: Boolean,
+    errorMessage: String?,
+    onRegenerate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(session?.code) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Pair a Child Device",
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Open ShieldGuard in Child Mode on the child's phone and scan this QR code or enter the 6-digit code.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            if (isGenerating) {
+                Box(
+                    modifier = Modifier
+                        .size(210.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MidnightSlate),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = IndigoSoft)
+                }
+            } else if (!errorMessage.isNullOrBlank() || session == null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = CrimsonBg.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = errorMessage ?: "Unable to generate pairing QR code.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFFCA5A5),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = onRegenerate,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Retry")
+                        }
+                    }
+                }
+            } else {
+                QrCodeView(payload = session.qrPayload, size = 196.dp)
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MidnightSlate,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "6-DIGIT PAIRING CODE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IndigoSoft
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val formatted = "${session.code.take(3)} ${session.code.drop(3)}"
+                        Text(
+                            text = formatted,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 4.sp,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val remaining = (session.expiresAt - nowMs).coerceAtLeast(0L)
+                        Text(
+                            text = if (remaining > 0L) {
+                                "Expires in ${Formatters.formatCountdownMs(remaining)}"
+                            } else {
+                                "Code expired — regenerate below"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (remaining > 0L) EmeraldSafe else Color(0xFFEF4444)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Pairing Code", session.code))
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Copy Code")
+                    }
+
+                    Button(
+                        onClick = onRegenerate,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Regenerate")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,148 @@
+package com.example.app
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.app.di.AppContainer
+import com.example.app.domain.model.AppRole
+import com.example.app.ui.child.ChildPairingScreen
+import com.example.app.ui.child.ChildProtectedScreen
+import com.example.app.ui.child.ChildScreenStage
+import com.example.app.ui.child.ChildSetupWizardScreen
+import com.example.app.ui.child.ChildViewModel
+import com.example.app.ui.onboarding.RoleSelectionScreen
+import com.example.app.ui.parent.ParentAuthScreen
+import com.example.app.ui.parent.ParentAuthStage
+import com.example.app.ui.parent.ParentDashboardScreen
+import com.example.app.ui.parent.ParentViewModel
+import com.example.app.ui.theme.ShieldGuardTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+        val container = (application as GuardianApplication).container
+        setContent {
+            ShieldGuardTheme {
+                ShieldGuardAppRoot(container = container, activityContext = this)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShieldGuardAppRoot(
+    container: AppContainer,
+    activityContext: ComponentActivity
+) {
+    val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
+
+    when (activeRole) {
+        AppRole.UNASSIGNED -> {
+            RoleSelectionScreen(
+                onSelectParent = { container.preferences.setRole(AppRole.PARENT) },
+                onSelectChild = { container.preferences.setRole(AppRole.CHILD) }
+            )
+        }
+
+        AppRole.PARENT -> {
+            val parentVm: ParentViewModel = viewModel(
+                factory = ParentViewModel.Factory(
+                    preferences = container.preferences,
+                    firebaseRepository = container.firebaseRepository,
+                    presenceManager = container.presenceManager
+                )
+            )
+            val uiState by parentVm.uiState.collectAsStateWithLifecycle()
+
+            if (uiState.authStage != ParentAuthStage.AUTHENTICATED) {
+                ParentAuthScreen(
+                    uiState = uiState,
+                    onSignIn = parentVm::signIn,
+                    onRegister = parentVm::register,
+                    onCreatePin = parentVm::createParentPin,
+                    onVerifyPin = parentVm::verifyParentPin,
+                    onBackToRoles = parentVm::switchRoleWithoutSignOut,
+                    onSignOut = parentVm::signOutAndSwitchRole
+                )
+            } else {
+                ParentDashboardScreen(
+                    uiState = uiState,
+                    onSelectChild = parentVm::selectChild,
+                    onOpenPairSheet = parentVm::openPairSheet,
+                    onClosePairSheet = parentVm::closePairSheet,
+                    onRegeneratePairCode = parentVm::regeneratePairingCode,
+                    onToggleDeviceLock = parentVm::setDeviceLocked,
+                    onToggleStudyMode = parentVm::setStudyMode,
+                    onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
+                    onApplyReelsLimit = parentVm::applyReelsLimit,
+                    onToggleAppLock = parentVm::toggleAppLock,
+                    onToggleInternetKillSwitch = parentVm::toggleInternetKillSwitch,
+                    onUnlinkChild = parentVm::unlinkSelectedChild,
+                    onDismissBanner = parentVm::dismissBanner,
+                    onSwitchRole = parentVm::switchRoleWithoutSignOut,
+                    onSignOut = parentVm::signOutAndSwitchRole
+                )
+            }
+        }
+
+        AppRole.CHILD -> {
+            val childVm: ChildViewModel = viewModel(
+                factory = ChildViewModel.Factory(
+                    context = activityContext.applicationContext,
+                    preferences = container.preferences,
+                    policyDao = container.policyDao,
+                    dailyUsageDao = container.dailyUsageDao,
+                    networkUsageDao = container.appNetworkUsageDao,
+                    pendingSyncEventDao = container.pendingSyncEventDao,
+                    firebaseRepository = container.firebaseRepository,
+                    presenceManager = container.presenceManager,
+                    usageStatsCollector = container.usageStatsCollector
+                )
+            )
+            val uiState by childVm.uiState.collectAsStateWithLifecycle()
+
+            when (uiState.stage) {
+                ChildScreenStage.PAIRING -> {
+                    ChildPairingScreen(
+                        uiState = uiState,
+                        onDeviceNameChange = childVm::updateDeviceName,
+                        onPairSubmitted = childVm::pairWithCodeOrQr,
+                        onBackToRoles = childVm::switchRoleBeforePairing
+                    )
+                }
+
+                ChildScreenStage.SETUP_WIZARD -> {
+                    BackHandler(enabled = container.preferences.isChildSetupComplete()) {
+                        childVm.closeSetupReviewIfAlreadyComplete()
+                    }
+                    ChildSetupWizardScreen(
+                        uiState = uiState,
+                        onRefreshPermissions = childVm::refreshPermissions,
+                        onCompleteSetup = childVm::completeSetupWizard
+                    )
+                }
+
+                ChildScreenStage.PROTECTED_IDLE -> {
+                    ChildProtectedScreen(
+                        uiState = uiState,
+                        onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
+                        onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
+                        onClearPinError = childVm::clearPinError
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,462 @@
+package com.example.app.ui.parent
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.ui.components.Formatters
+import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.components.OnlineStatusBadge
+import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightDeep
+import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.TextPrimary
+import com.example.app.ui.theme.TextSecondary
+
+@Composable
+fun ParentDashboardScreen(
+    uiState: ParentUiState,
+    onSelectChild: (String) -> Unit,
+    onOpenPairSheet: () -> Unit,
+    onClosePairSheet: () -> Unit,
+    onRegeneratePairCode: () -> Unit,
+    onToggleDeviceLock: (Boolean) -> Unit,
+    onToggleStudyMode: (Boolean) -> Unit,
+    onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onApplyReelsLimit: (Int) -> Unit,
+    onToggleAppLock: (String, Boolean) -> Unit,
+    onToggleInternetKillSwitch: (String, Boolean) -> Unit,
+    onUnlinkChild: () -> Unit,
+    onDismissBanner: () -> Unit,
+    onSwitchRole: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusBanner) {
+        val msg = uiState.statusBanner ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        onDismissBanner()
+    }
+
+    Scaffold(
+        containerColor = MidnightSlate,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MidnightDeep)
+                    .padding(top = 12.dp, bottom = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ElectricIndigo),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "ShieldGuard Parent",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = uiState.parentEmail.ifBlank { "Parent Controller" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenPairSheet),
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElectricIndigo.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCode2,
+                                    contentDescription = "Pair Child",
+                                    tint = IndigoSoft,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Pair Child",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IndigoSoft
+                                )
+                            }
+                        }
+
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Menu",
+                                    tint = TextPrimary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                if (uiState.selectedChild != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Unlink Selected Child") },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CrimsonAlert)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onUnlinkChild()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Switch Role") },
+                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onSwitchRole()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sign Out") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onSignOut()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.pairedDevices.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TopDeviceSelectorBar(
+                        devices = uiState.pairedDevices,
+                        selectedChildId = uiState.selectedChildId,
+                        onSelectChild = onSelectChild
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            if (uiState.selectedChild != null) {
+                NavigationBar(containerColor = MidnightDeep) {
+                    val navColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color.White,
+                        selectedTextColor = IndigoSoft,
+                        indicatorColor = ElectricIndigo,
+                        unselectedIconColor = TextSecondary,
+                        unselectedTextColor = TextSecondary
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
+                        label = { Text("Overview") },
+                        colors = navColors
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
+                        label = { Text("Social & Reels") },
+                        colors = navColors
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Rounded.DataUsage, contentDescription = null) },
+                        label = { Text("Network & Data") },
+                        colors = navColors
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val activeChild = uiState.selectedChild
+            if (activeChild == null) {
+                EmptyPairedDevicesState(
+                    onPairNow = onOpenPairSheet,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                when (selectedTab) {
+                    0 -> OverviewTab(
+                        child = activeChild,
+                        onToggleDeviceLock = onToggleDeviceLock,
+                        onToggleStudyMode = onToggleStudyMode,
+                        onToggleCutAllSocialInternet = onToggleCutAllSocialInternet
+                    )
+                    1 -> SocialControlTab(
+                        child = activeChild,
+                        onApplyReelsLimit = onApplyReelsLimit,
+                        onToggleAppLock = onToggleAppLock
+                    )
+                    2 -> NetworkMonitorTab(
+                        child = activeChild,
+                        onToggleInternetKillSwitch = onToggleInternetKillSwitch
+                    )
+                }
+            }
+        }
+    }
+
+    if (uiState.showPairSheet) {
+        PairChildSheet(
+            session = uiState.pairingSession,
+            isGenerating = uiState.isGeneratingPairCode,
+            errorMessage = uiState.pairingError,
+            onRegenerate = onRegeneratePairCode,
+            onDismiss = onClosePairSheet
+        )
+    }
+}
+
+@Composable
+private fun TopDeviceSelectorBar(
+    devices: List<ChildDeviceDashboardState>,
+    selectedChildId: String,
+    onSelectChild: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        devices.forEach { device ->
+            val selected = device.policy.childDeviceId == selectedChildId
+            val presence = device.presence
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectChild(device.policy.childDeviceId) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) ElectricIndigo.copy(alpha = 0.22f) else SlateCard,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) IndigoSoft else SlateBorder
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = device.policy.deviceName,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        OnlineStatusBadge(isOnline = presence.online)
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (presence.online) {
+                                "Active: ${presence.activeAppName.ifBlank { "Idle" }}"
+                            } else {
+                                "Seen: ${Formatters.formatLastSeen(presence.lastSeen)}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+
+                        if (presence.batteryLevel >= 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (presence.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                    contentDescription = null,
+                                    tint = if (presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${presence.batteryLevel}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPairedDevicesState(
+    onPairNow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    GuardianCard(
+        modifier = modifier.padding(24.dp),
+        borderColor = ElectricIndigo.copy(alpha = 0.45f)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(ElectricIndigo.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddLink,
+                    contentDescription = null,
+                    tint = IndigoSoft,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "No Child Devices Paired Yet",
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Generate a QR code or 6-digit code, then open ShieldGuard in Child Mode on the child's phone to link permanently.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = onPairNow,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Generate Pairing QR & Code", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}

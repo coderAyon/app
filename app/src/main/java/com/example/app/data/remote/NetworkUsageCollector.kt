@@ -1,0 +1,161 @@
+package com.example.app.data.remote
+
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.os.Process
+import android.os.RemoteException
+import com.example.app.domain.model.AppNetworkStats
+import com.example.app.domain.model.SocialAppCatalog
+
+class NetworkUsageCollector(
+    private val context: Context,
+    private val usageStatsCollector: UsageStatsCollector
+) {
+
+    @Suppress("DEPRECATION")
+    fun collectTodayNetworkUsage(nowMs: Long = System.currentTimeMillis()): List<AppNetworkStats> {
+        if (!usageStatsCollector.hasUsageAccessPermission()) {
+            return defaultSocialPlaceholders()
+        }
+
+        val networkStatsManager =
+            context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return defaultSocialPlaceholders()
+
+        val startOfDayMs = UsageStatsCollector.startOfDayMillis(nowMs)
+        val wifiBytesByUid = queryBytesByUid(
+            manager = networkStatsManager,
+            networkType = ConnectivityManager.TYPE_WIFI,
+            startMs = startOfDayMs,
+            endMs = nowMs
+        )
+        val mobileBytesByUid = queryBytesByUid(
+            manager = networkStatsManager,
+            networkType = ConnectivityManager.TYPE_MOBILE,
+            startMs = startOfDayMs,
+            endMs = nowMs
+        )
+
+        val pm = context.packageManager
+        val mergedByPackage = LinkedHashMap<String, MutableUsage>()
+
+        val allUids = wifiBytesByUid.keys + mobileBytesByUid.keys
+        for (uid in allUids) {
+            if (uid < Process.FIRST_APPLICATION_UID) continue
+            val pkgs = pm.getPackagesForUid(uid) ?: continue
+            val chosenPkg = pickRepresentativePackage(pm, pkgs) ?: continue
+            if (chosenPkg == context.packageName) continue
+
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(chosenPkg)
+            val wifi = wifiBytesByUid[uid] ?: 0L
+            val mobile = mobileBytesByUid[uid] ?: 0L
+            if (wifi == 0L && mobile == 0L && !SocialAppCatalog.isSocialPackage(canonicalPkg)) continue
+
+            val entry = mergedByPackage.getOrPut(canonicalPkg) {
+                MutableUsage(
+                    packageName = canonicalPkg,
+                    appName = usageStatsCollector.resolveAppLabel(canonicalPkg),
+                    isSocial = SocialAppCatalog.isSocialPackage(canonicalPkg)
+                )
+            }
+            entry.wifiBytes += wifi
+            entry.mobileBytes += mobile
+        }
+
+        // Always guarantee canonical social apps appear for parent kill-switch control
+        for (socialApp in SocialAppCatalog.entriesList) {
+            mergedByPackage.putIfAbsent(
+                socialApp.primaryPackage,
+                MutableUsage(
+                    packageName = socialApp.primaryPackage,
+                    appName = socialApp.displayName,
+                    isSocial = true
+                )
+            )
+        }
+
+        return mergedByPackage.values
+            .map {
+                AppNetworkStats(
+                    packageName = it.packageName,
+                    appName = it.appName,
+                    wifiBytes = it.wifiBytes,
+                    mobileBytes = it.mobileBytes,
+                    isSocialApp = it.isSocial
+                )
+            }
+            .sortedWith(
+                compareByDescending<AppNetworkStats> { it.isSocialApp }
+                    .thenByDescending { it.totalBytes }
+                    .thenBy { it.appName }
+            )
+            .take(30)
+    }
+
+    private fun queryBytesByUid(
+        manager: NetworkStatsManager,
+        networkType: Int,
+        startMs: Long,
+        endMs: Long
+    ): Map<Int, Long> {
+        val result = HashMap<Int, Long>()
+        var stats: NetworkStats? = null
+        try {
+            stats = manager.querySummary(networkType, null, startMs, endMs)
+            val bucket = NetworkStats.Bucket()
+            while (stats.hasNextBucket()) {
+                stats.getNextBucket(bucket)
+                val total = (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
+                if (total > 0L) {
+                    result[bucket.uid] = (result[bucket.uid] ?: 0L) + total
+                }
+            }
+        } catch (_: SecurityException) {
+            // Ignored when permission or subscriber ID restriction blocks mobile stats on older APIs
+        } catch (_: RemoteException) {
+            // Ignored if system service momentarily unavailable
+        } finally {
+            runCatching { stats?.close() }
+        }
+        return result
+    }
+
+    private fun pickRepresentativePackage(pm: PackageManager, packages: Array<String>): String? {
+        for (pkg in packages) {
+            if (SocialAppCatalog.isSocialPackage(pkg)) return pkg
+        }
+        for (pkg in packages) {
+            val isLaunchable = pm.getLaunchIntentForPackage(pkg) != null
+            if (isLaunchable) return pkg
+        }
+        for (pkg in packages) {
+            val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: continue
+            if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0) return pkg
+        }
+        return packages.firstOrNull()
+    }
+
+    private fun defaultSocialPlaceholders(): List<AppNetworkStats> {
+        return SocialAppCatalog.entriesList.map {
+            AppNetworkStats(
+                packageName = it.primaryPackage,
+                appName = it.displayName,
+                wifiBytes = 0L,
+                mobileBytes = 0L,
+                isSocialApp = true
+            )
+        }
+    }
+
+    private data class MutableUsage(
+        val packageName: String,
+        val appName: String,
+        val isSocial: Boolean,
+        var wifiBytes: Long = 0L,
+        var mobileBytes: Long = 0L
+    )
+}

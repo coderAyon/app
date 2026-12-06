@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="midnight_slate">#FF0F172A</color>
+    <color name="midnight_surface">#FF1E293B</color>
+    <color name="electric_indigo">#FF4F46E5</color>
+    <color name="emerald_safe">#FF10B981</color>
+    <color name="crimson_alert">#FFEF4444</color>
+    <color name="slate_text">#FFF8FAFC</color>
+</resources>

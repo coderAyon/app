@@ -1,0 +1,400 @@
+package com.example.app.ui.parent
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.app.data.local.AppPreferences
+import com.example.app.data.remote.FirebasePresenceManager
+import com.example.app.data.remote.FirebaseRepository
+import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.ChildPresence
+import com.example.app.domain.model.PairingCodeSession
+import com.example.app.domain.model.PinHasher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class ParentAuthStage {
+    LOGIN_OR_REGISTER,
+    CREATE_PIN,
+    PIN_GATE,
+    AUTHENTICATED
+}
+
+data class ParentUiState(
+    val authStage: ParentAuthStage = ParentAuthStage.LOGIN_OR_REGISTER,
+    val parentId: String = "",
+    val parentEmail: String = "",
+    val isAuthLoading: Boolean = false,
+    val authError: String? = null,
+    val pinError: String? = null,
+    val pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
+    val selectedChildId: String = "",
+    val pairingSession: PairingCodeSession? = null,
+    val isGeneratingPairCode: Boolean = false,
+    val pairingError: String? = null,
+    val showPairSheet: Boolean = false,
+    val statusBanner: String? = null
+) {
+    val selectedChild: ChildDeviceDashboardState?
+        get() = pairedDevices.firstOrNull { it.policy.childDeviceId == selectedChildId }
+            ?: pairedDevices.firstOrNull()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ParentViewModel(
+    private val preferences: AppPreferences,
+    private val firebaseRepository: FirebaseRepository,
+    private val presenceManager: FirebasePresenceManager
+) : ViewModel() {
+
+    private val _localState = MutableStateFlow(initialState())
+    private val parentIdFlow = MutableStateFlow(_localState.value.parentId)
+
+    private val remoteDevicesWithPresence: Flow<List<ChildDeviceDashboardState>> =
+        parentIdFlow.flatMapLatest { pid ->
+            if (pid.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                firebaseRepository.observePairedDevices(pid).flatMapLatest { devices ->
+                    if (devices.isEmpty()) {
+                        flowOf(emptyList())
+                    } else {
+                        val presenceFlows: List<Flow<Pair<String, ChildPresence>>> =
+                            devices.map { item ->
+                                val id = item.policy.childDeviceId
+                                presenceManager.observeChildPresence(id).map { p -> id to p }
+                            }
+                        combine(presenceFlows) { presenceArray ->
+                            val presenceById = presenceArray.toMap()
+                            devices.map { item ->
+                                val rtdb = presenceById[item.policy.childDeviceId]
+                                if (rtdb != null) {
+                                    item.copy(
+                                        presence = item.presence.copy(
+                                            online = rtdb.online,
+                                            lastSeen = if (rtdb.lastSeen > 0L) rtdb.lastSeen else item.presence.lastSeen,
+                                            batteryLevel = if (rtdb.batteryLevel >= 0) rtdb.batteryLevel else item.presence.batteryLevel,
+                                            isCharging = rtdb.isCharging,
+                                            activeAppPackage = rtdb.activeAppPackage.ifBlank { item.presence.activeAppPackage },
+                                            activeAppName = rtdb.activeAppName.ifBlank { item.presence.activeAppName }
+                                        )
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    val uiState: StateFlow<ParentUiState> = combine(
+        _localState,
+        remoteDevicesWithPresence
+    ) { state, devices ->
+        val savedSelection = state.selectedChildId.ifBlank { preferences.getSelectedChildId() }
+        val effectiveSelection = devices.firstOrNull { it.policy.childDeviceId == savedSelection }
+            ?.policy?.childDeviceId
+            ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
+        state.copy(
+            pairedDevices = devices,
+            selectedChildId = effectiveSelection
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = _localState.value
+    )
+
+    private fun initialState(): ParentUiState {
+        val uid = firebaseRepository.currentAuthUid() ?: preferences.getParentId()
+        val email = preferences.getParentEmail()
+        val pinHash = preferences.getParentPinHash()
+        val stage = when {
+            uid.isBlank() -> ParentAuthStage.LOGIN_OR_REGISTER
+            pinHash.isBlank() -> ParentAuthStage.CREATE_PIN
+            else -> ParentAuthStage.PIN_GATE
+        }
+        return ParentUiState(
+            authStage = stage,
+            parentId = uid,
+            parentEmail = email,
+            selectedChildId = preferences.getSelectedChildId()
+        )
+    }
+
+    fun signIn(email: String, password: String) {
+        if (email.isBlank() || password.length < 6) {
+            _localState.update { it.copy(authError = "Enter a valid email and at least 6-character password.") }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isAuthLoading = true, authError = null) }
+            firebaseRepository.signInParent(email, password)
+                .onSuccess { (uid, pinHash) ->
+                    parentIdFlow.value = uid
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            parentId = uid,
+                            parentEmail = email.trim(),
+                            authStage = if (pinHash.isBlank()) ParentAuthStage.CREATE_PIN else ParentAuthStage.AUTHENTICATED,
+                            authError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            authError = err.localizedMessage ?: "Sign-in failed. Check Firebase configuration."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun register(email: String, password: String, pin: String) {
+        if (email.isBlank() || password.length < 6) {
+            _localState.update { it.copy(authError = "Enter a valid email and at least 6-character password.") }
+            return
+        }
+        if (!PinHasher.isValidPinFormat(pin)) {
+            _localState.update { it.copy(authError = "Enter a 4-digit numeric Parent PIN.") }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isAuthLoading = true, authError = null) }
+            firebaseRepository.registerParent(email, password, pin)
+                .onSuccess { uid ->
+                    parentIdFlow.value = uid
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            parentId = uid,
+                            parentEmail = email.trim(),
+                            authStage = ParentAuthStage.AUTHENTICATED,
+                            authError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            authError = err.localizedMessage ?: "Registration failed. Check Firebase Auth setup."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createParentPin(pin: String) {
+        if (!PinHasher.isValidPinFormat(pin)) {
+            _localState.update { it.copy(pinError = "PIN must be 4 digits") }
+            return
+        }
+        val pid = _localState.value.parentId
+        viewModelScope.launch {
+            _localState.update { it.copy(isAuthLoading = true, pinError = null) }
+            firebaseRepository.saveParentPin(pid, pin)
+                .onSuccess {
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            authStage = ParentAuthStage.AUTHENTICATED,
+                            pinError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            pinError = err.localizedMessage ?: "Failed to save Parent PIN"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun verifyParentPin(pin: String) {
+        val pid = _localState.value.parentId
+        val expected = preferences.getParentPinHash()
+        if (PinHasher.verifyPin(pin, pid, expected)) {
+            _localState.update {
+                it.copy(
+                    authStage = ParentAuthStage.AUTHENTICATED,
+                    pinError = null
+                )
+            }
+        } else {
+            _localState.update { it.copy(pinError = "Incorrect 4-digit Parent PIN") }
+        }
+    }
+
+    fun selectChild(childDeviceId: String) {
+        preferences.setSelectedChildId(childDeviceId)
+        _localState.update { it.copy(selectedChildId = childDeviceId) }
+    }
+
+    fun openPairSheet() {
+        _localState.update { it.copy(showPairSheet = true) }
+        if (_localState.value.pairingSession == null ||
+            _localState.value.pairingSession!!.expiresAt <= System.currentTimeMillis()
+        ) {
+            regeneratePairingCode()
+        }
+    }
+
+    fun closePairSheet() {
+        _localState.update { it.copy(showPairSheet = false) }
+    }
+
+    fun regeneratePairingCode() {
+        val pid = _localState.value.parentId
+        val pinHash = preferences.getParentPinHash()
+        if (pid.isBlank()) return
+        viewModelScope.launch {
+            _localState.update { it.copy(isGeneratingPairCode = true, pairingError = null) }
+            firebaseRepository.generatePairingSession(pid, pinHash)
+                .onSuccess { session ->
+                    _localState.update {
+                        it.copy(
+                            pairingSession = session,
+                            isGeneratingPairCode = false,
+                            pairingError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isGeneratingPairCode = false,
+                            pairingError = err.localizedMessage ?: "Unable to create pairing code"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun setDeviceLocked(locked: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setDeviceLocked(child.policy.childDeviceId, locked)
+                .onSuccess {
+                    showBanner(if (locked) "Lock command sent to ${child.policy.deviceName}" else "Device unlocked")
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update lock state") }
+        }
+    }
+
+    fun setStudyMode(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setStudyMode(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(if (enabled) "Study Mode activated" else "Study Mode turned off")
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Study Mode") }
+        }
+    }
+
+    fun setCutAllSocialInternet(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setCutAllSocialInternet(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(if (enabled) "All social media internet cut" else "Social internet restored")
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update social internet") }
+        }
+    }
+
+    fun applyReelsLimit(limit: Int) {
+        val child = uiState.value.selectedChild ?: return
+        val clamped = limit.coerceIn(1, 500)
+        viewModelScope.launch {
+            firebaseRepository.setReelsLimit(child.policy.childDeviceId, clamped)
+                .onSuccess {
+                    showBanner("Daily Reels limit set to $clamped for ${child.policy.deviceName}")
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Reels limit") }
+        }
+    }
+
+    fun toggleAppLock(packageName: String, lock: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setPackageBlocked(
+                childDeviceId = child.policy.childDeviceId,
+                packageName = packageName,
+                blocked = lock,
+                currentBlocked = child.policy.blockedPackages
+            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update app lock") }
+        }
+    }
+
+    fun toggleInternetKillSwitch(packageName: String, cutInternet: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setPackageInternetBlocked(
+                childDeviceId = child.policy.childDeviceId,
+                packageName = packageName,
+                blocked = cutInternet,
+                currentBlocked = child.policy.internetBlockedPackages
+            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update internet rule") }
+        }
+    }
+
+    fun unlinkSelectedChild() {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.unlinkChildDevice(child.policy.childDeviceId)
+                .onSuccess { showBanner("${child.policy.deviceName} unlinked") }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to unlink device") }
+        }
+    }
+
+    fun dismissBanner() {
+        _localState.update { it.copy(statusBanner = null) }
+    }
+
+    fun signOutAndSwitchRole() {
+        firebaseRepository.signOutParent()
+        parentIdFlow.value = ""
+        preferences.setRole(AppRole.UNASSIGNED)
+    }
+
+    fun switchRoleWithoutSignOut() {
+        preferences.setRole(AppRole.UNASSIGNED)
+    }
+
+    private fun showBanner(message: String) {
+        _localState.update { it.copy(statusBanner = message) }
+    }
+
+    class Factory(
+        private val preferences: AppPreferences,
+        private val firebaseRepository: FirebaseRepository,
+        private val presenceManager: FirebasePresenceManager
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ParentViewModel(preferences, firebaseRepository, presenceManager) as T
+        }
+    }
+}

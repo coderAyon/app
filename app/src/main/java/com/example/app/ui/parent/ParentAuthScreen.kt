@@ -1,0 +1,316 @@
+package com.example.app.ui.parent
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.components.PinEntryDialog
+import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.CrimsonBg
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.IndigoBright
+import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightDeep
+import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.TextPrimary
+import com.example.app.ui.theme.TextSecondary
+
+@Composable
+fun ParentAuthScreen(
+    uiState: ParentUiState,
+    onSignIn: (String, String) -> Unit,
+    onRegister: (String, String, String) -> Unit,
+    onCreatePin: (String) -> Unit,
+    onVerifyPin: (String) -> Unit,
+    onBackToRoles: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var email by remember { mutableStateOf(uiState.parentEmail) }
+    var password by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(MidnightSlate, MidnightDeep)))
+            .safeDrawingPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(onClick = onBackToRoles) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
+                Text("Switch Role", style = MaterialTheme.typography.titleMedium)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ElectricIndigo.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = IndigoSoft,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Parent Mode",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "Secured by Firebase Account + 4-Digit PIN",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            when (uiState.authStage) {
+                ParentAuthStage.LOGIN_OR_REGISTER -> {
+                    GuardianCard {
+                        PrimaryTabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = MidnightSlate,
+                            contentColor = TextPrimary
+                        ) {
+                            Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                text = { Text("Sign In", fontWeight = FontWeight.SemiBold) }
+                            )
+                            Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                text = { Text("Create Account", fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        val fieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricIndigo,
+                            unfocusedBorderColor = SlateBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Parent Email") },
+                            leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Password (6+ characters)") },
+                            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (selectedTab == 1) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = pin,
+                                onValueChange = { input ->
+                                    if (input.length <= 4 && input.all { it.isDigit() }) {
+                                        pin = input
+                                    }
+                                },
+                                label = { Text("4-Digit Parent PIN") },
+                                leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                colors = fieldColors,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        if (!uiState.authError.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CrimsonBg.copy(alpha = 0.7f))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = uiState.authError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Button(
+                            onClick = {
+                                if (selectedTab == 0) {
+                                    onSignIn(email, password)
+                                } else {
+                                    onRegister(email, password, pin)
+                                }
+                            },
+                            enabled = !uiState.isAuthLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                        ) {
+                            if (uiState.isAuthLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text(
+                                    text = if (selectedTab == 0) "Sign In to Parent Console" else "Create Parent Account",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ParentAuthStage.CREATE_PIN -> {
+                    PinEntryDialog(
+                        title = "Set 4-Digit Parent PIN",
+                        subtitle = "This PIN protects Parent Console access and unlocks child locks offline.",
+                        errorMessage = uiState.pinError,
+                        onDismiss = onSignOut,
+                        onPinComplete = onCreatePin
+                    )
+                }
+
+                ParentAuthStage.PIN_GATE -> {
+                    GuardianCard {
+                        Text(
+                            text = "Parent Session Locked",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Signed in as ${uiState.parentEmail.ifBlank { uiState.parentId }}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        TextButton(onClick = onSignOut) {
+                            Text("Sign out & switch account", color = IndigoBright)
+                        }
+                    }
+
+                    PinEntryDialog(
+                        title = "Enter Parent PIN",
+                        subtitle = "Verify your 4-digit PIN to open Parent Controls",
+                        errorMessage = uiState.pinError,
+                        onDismiss = onBackToRoles,
+                        onPinComplete = onVerifyPin
+                    )
+                }
+
+                ParentAuthStage.AUTHENTICATED -> Unit
+            }
+        }
+    }
+}

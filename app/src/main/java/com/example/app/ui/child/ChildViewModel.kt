@@ -1,0 +1,337 @@
+package com.example.app.ui.child
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.app.data.local.AppNetworkUsageDao
+import com.example.app.data.local.AppPreferences
+import com.example.app.data.local.DailyUsageDao
+import com.example.app.data.local.PendingSyncEventDao
+import com.example.app.data.local.PolicyDao
+import com.example.app.data.remote.FirebasePresenceManager
+import com.example.app.data.remote.FirebaseRepository
+import com.example.app.data.remote.UsageStatsCollector
+import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ChildPermissionType
+import com.example.app.domain.model.PermissionCheckItem
+import com.example.app.domain.model.PinHasher
+import com.example.app.service.accessibility.GuardianAccessibilityService
+import com.example.app.service.admin.DeviceAdminHelper
+import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class ChildScreenStage {
+    PAIRING,
+    SETUP_WIZARD,
+    PROTECTED_IDLE
+}
+
+data class ChildUiState(
+    val stage: ChildScreenStage = ChildScreenStage.PAIRING,
+    val deviceName: String = "",
+    val childDeviceId: String = "",
+    val isPairingLoading: Boolean = false,
+    val pairingError: String? = null,
+    val permissions: List<PermissionCheckItem> = emptyList(),
+    val policy: ChildDevicePolicy? = null,
+    val dailyReelsCount: Int = 0,
+    val totalScreenTimeMs: Long = 0L,
+    val isVpnActive: Boolean = false,
+    val pinDialogError: String? = null
+) {
+    val allMandatoryGranted: Boolean
+        get() = permissions.filter { it.isMandatory }.all { it.isGranted }
+
+    val grantedCount: Int
+        get() = permissions.count { it.isGranted }
+}
+
+class ChildViewModel(
+    private val context: Context,
+    private val preferences: AppPreferences,
+    private val policyDao: PolicyDao,
+    private val dailyUsageDao: DailyUsageDao,
+    private val networkUsageDao: AppNetworkUsageDao,
+    private val pendingSyncEventDao: PendingSyncEventDao,
+    private val firebaseRepository: FirebaseRepository,
+    private val presenceManager: FirebasePresenceManager,
+    private val usageStatsCollector: UsageStatsCollector
+) : ViewModel() {
+
+    private val appContext = context.applicationContext
+    private val _permissionsFlow = MutableStateFlow(buildPermissionList())
+    private val _transientState = MutableStateFlow(
+        TransientChildState(
+            deviceName = preferences.getChildDeviceName(),
+            childDeviceId = preferences.getOrCreateChildDeviceId(),
+            inSetupReview = false
+        )
+    )
+
+    private val todayKey = AppPreferences.todayDateKey()
+
+    val uiState: StateFlow<ChildUiState> = combine(
+        _transientState,
+        _permissionsFlow,
+        policyDao.observePolicy(),
+        dailyUsageDao.observeByDate(todayKey),
+        SmartControlVpnService.isVpnRunning
+    ) { transient, perms, policyEntity, dailyEntity, vpnActive ->
+        val paired = preferences.isChildPaired()
+        val setupComplete = preferences.isChildSetupComplete()
+        val stage = when {
+            !paired -> ChildScreenStage.PAIRING
+            !setupComplete || transient.inSetupReview -> ChildScreenStage.SETUP_WIZARD
+            else -> ChildScreenStage.PROTECTED_IDLE
+        }
+
+        ChildUiState(
+            stage = stage,
+            deviceName = transient.deviceName,
+            childDeviceId = transient.childDeviceId,
+            isPairingLoading = transient.isPairingLoading,
+            pairingError = transient.pairingError,
+            permissions = perms,
+            policy = policyEntity?.toDomain(),
+            dailyReelsCount = dailyEntity?.dailyReelsCount ?: 0,
+            totalScreenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L,
+            isVpnActive = vpnActive,
+            pinDialogError = transient.pinDialogError
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = ChildUiState(
+            stage = when {
+                !preferences.isChildPaired() -> ChildScreenStage.PAIRING
+                !preferences.isChildSetupComplete() -> ChildScreenStage.SETUP_WIZARD
+                else -> ChildScreenStage.PROTECTED_IDLE
+            },
+            deviceName = preferences.getChildDeviceName(),
+            childDeviceId = preferences.getOrCreateChildDeviceId(),
+            permissions = _permissionsFlow.value
+        )
+    )
+
+    fun refreshPermissions() {
+        _permissionsFlow.value = buildPermissionList()
+    }
+
+    fun updateDeviceName(name: String) {
+        _transientState.update { it.copy(deviceName = name) }
+    }
+
+    fun pairWithCodeOrQr(rawInput: String) {
+        val deviceName = _transientState.value.deviceName.trim()
+            .ifBlank { preferences.getDefaultDeviceName() }
+        val childId = preferences.getOrCreateChildDeviceId()
+
+        viewModelScope.launch {
+            _transientState.update { it.copy(isPairingLoading = true, pairingError = null) }
+            firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
+                .onSuccess {
+                    refreshPermissions()
+                    _transientState.update {
+                        it.copy(
+                            isPairingLoading = false,
+                            pairingError = null,
+                            deviceName = deviceName,
+                            inSetupReview = true
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _transientState.update {
+                        it.copy(
+                            isPairingLoading = false,
+                            pairingError = err.localizedMessage ?: "Failed to pair child device"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun completeSetupWizard() {
+        preferences.clearTamperBypass()
+        preferences.setChildSetupComplete(true)
+        _transientState.update { it.copy(inSetupReview = false) }
+        GuardianForegroundService.start(appContext)
+    }
+
+    fun verifyParentPin(enteredPin: String): Boolean {
+        val parentId = preferences.getParentId()
+        val expectedHash = preferences.getParentPinHash()
+        val ok = PinHasher.verifyPin(enteredPin, parentId, expectedHash)
+        _transientState.update {
+            it.copy(pinDialogError = if (ok) null else "Incorrect 4-digit Parent PIN")
+        }
+        return ok
+    }
+
+    fun clearPinError() {
+        _transientState.update { it.copy(pinDialogError = null) }
+    }
+
+    fun openSetupReviewWithPin(pin: String): Boolean {
+        if (!verifyParentPin(pin)) return false
+        preferences.grantTamperBypass(180_000L)
+        _transientState.update { it.copy(inSetupReview = true) }
+        return true
+    }
+
+    fun closeSetupReviewIfAlreadyComplete() {
+        if (preferences.isChildSetupComplete()) {
+            preferences.clearTamperBypass()
+            _transientState.update { it.copy(inSetupReview = false) }
+        }
+    }
+
+    fun unlinkDeviceWithPin(pin: String): Boolean {
+        if (!verifyParentPin(pin)) return false
+        val childId = preferences.getOrCreateChildDeviceId()
+        viewModelScope.launch {
+            SmartControlVpnService.stop(appContext)
+            GuardianForegroundService.stop(appContext)
+            presenceManager.setExplicitOffline(childId)
+            presenceManager.stopChildPresence()
+            firebaseRepository.unlinkChildDevice(childId)
+            policyDao.clearAll()
+            dailyUsageDao.clearAll()
+            networkUsageDao.clearAll()
+            pendingSyncEventDao.clearAll()
+            preferences.clearChildBinding()
+        }
+        return true
+    }
+
+    fun switchRoleBeforePairing() {
+        preferences.setRole(AppRole.UNASSIGNED)
+    }
+
+    private fun buildPermissionList(): List<PermissionCheckItem> {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryGranted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+        val vpnGranted = VpnService.prepare(appContext) == null
+
+        val list = mutableListOf(
+            PermissionCheckItem(
+                type = ChildPermissionType.DEVICE_ADMIN,
+                stepNumber = 1,
+                title = "Device Admin Protection",
+                subtitle = "Enables instant remote screen locking and uninstall defense.",
+                isGranted = DeviceAdminHelper.isAdminActive(appContext),
+                isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.ACCESSIBILITY,
+                stepNumber = 2,
+                title = "Accessibility Service",
+                subtitle = "Detects social apps, counts Reels/Shorts, and blocks settings tampering.",
+                isGranted = GuardianAccessibilityService.isServiceEnabled(appContext),
+                isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.USAGE_ACCESS,
+                stepNumber = 3,
+                title = "Usage & Network Stats Access",
+                subtitle = "Measures daily screen time and per-app Wi-Fi / Mobile data usage.",
+                isGranted = usageStatsCollector.hasUsageAccessPermission(),
+                isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.OVERLAY,
+                stepNumber = 4,
+                title = "Display Over Other Apps",
+                subtitle = "Shows full-screen lock & daily limit overlays that cannot be swiped away.",
+                isGranted = Settings.canDrawOverlays(appContext),
+                isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.VPN,
+                stepNumber = 5,
+                title = "Local VPN Internet Shield",
+                subtitle = "Drops traffic selectively for parent-blocked social apps without root.",
+                isGranted = vpnGranted,
+                isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.BATTERY_OPTIMIZATION,
+                stepNumber = 6,
+                title = "Unrestricted Background Battery",
+                subtitle = "Prevents Android from putting ShieldGuard services to sleep.",
+                isGranted = batteryGranted,
+                isMandatory = true
+            )
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val notifGranted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            list.add(
+                PermissionCheckItem(
+                    type = ChildPermissionType.NOTIFICATIONS,
+                    stepNumber = 7,
+                    title = "Background Protection Notification",
+                    subtitle = "Required on Android 13+ so Foreground Protection runs reliably.",
+                    isGranted = notifGranted,
+                    isMandatory = false
+                )
+            )
+        }
+        return list
+    }
+
+    private data class TransientChildState(
+        val deviceName: String = "",
+        val childDeviceId: String = "",
+        val isPairingLoading: Boolean = false,
+        val pairingError: String? = null,
+        val inSetupReview: Boolean = false,
+        val pinDialogError: String? = null
+    )
+
+    class Factory(
+        private val context: Context,
+        private val preferences: AppPreferences,
+        private val policyDao: PolicyDao,
+        private val dailyUsageDao: DailyUsageDao,
+        private val networkUsageDao: AppNetworkUsageDao,
+        private val pendingSyncEventDao: PendingSyncEventDao,
+        private val firebaseRepository: FirebaseRepository,
+        private val presenceManager: FirebasePresenceManager,
+        private val usageStatsCollector: UsageStatsCollector
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ChildViewModel(
+                context = context,
+                preferences = preferences,
+                policyDao = policyDao,
+                dailyUsageDao = dailyUsageDao,
+                networkUsageDao = networkUsageDao,
+                pendingSyncEventDao = pendingSyncEventDao,
+                firebaseRepository = firebaseRepository,
+                presenceManager = presenceManager,
+                usageStatsCollector = usageStatsCollector
+            ) as T
+        }
+    }
+}

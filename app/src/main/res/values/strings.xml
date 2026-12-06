@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">ShieldGuard</string>
+    <string name="device_admin_label">ShieldGuard Device Protection</string>
+    <string name="device_admin_description">Allows Parent Mode to lock this child device remotely and prevents unauthorized uninstallation or disabling of protection.</string>
+    <string name="accessibility_service_label">ShieldGuard Reels &amp; App Protection</string>
+    <string name="accessibility_service_description">Monitors active social media apps, counts short-form Reels/Shorts videos against parent limits, enforces app locks, and protects parental settings from tampering.</string>
+    <string name="vpn_service_label">ShieldGuard Selective Internet Control</string>
+</resources>

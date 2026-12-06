@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /pairing_codes/{code} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.parentId == request.auth.uid;
+      allow update: if request.auth != null;
+      allow delete: if request.auth != null && resource.data.parentId == request.auth.uid;
+    }
+
+    match /devices/{childDeviceId} {
+      allow read, write: if request.auth != null;
+
+      match /daily_logs/{dateKey} {
+        allow read, write: if request.auth != null;
+      }
+
+      match /tamper_alerts/{alertId} {
+        allow read, write: if request.auth != null;
+      }
+    }
+  }
+}

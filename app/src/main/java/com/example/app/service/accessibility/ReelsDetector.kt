@@ -1,0 +1,178 @@
+package com.example.app.service.accessibility
+
+import com.example.app.domain.model.SocialApp
+import com.example.app.domain.model.SocialAppCatalog
+
+data class ScreenUiContext(
+    val viewIds: List<String>,
+    val textsAndDescriptions: List<String>,
+    val classNames: List<String>
+)
+
+class ReelsDetector(
+    private val debounceMs: Long = DEFAULT_DEBOUNCE_MS
+) {
+    private var lastCountedElapsedMs: Long = 0L
+    private var lastConfirmedShortFormElapsedMs: Long = 0L
+    private var lastConfirmedPackage: String = ""
+
+    fun updateConfirmedContext(
+        packageName: String,
+        uiContext: ScreenUiContext,
+        nowElapsedMs: Long
+    ): Boolean {
+        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
+        val confirmed = isShortFormFeed(socialApp, uiContext)
+        if (confirmed) {
+            lastConfirmedPackage = socialApp.primaryPackage
+            lastConfirmedShortFormElapsedMs = nowElapsedMs
+        }
+        return confirmed
+    }
+
+    fun isRecentlyInShortFormContext(packageName: String, nowElapsedMs: Long): Boolean {
+        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
+        return lastConfirmedPackage == socialApp.primaryPackage &&
+            (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS
+    }
+
+    fun shouldCountReelScroll(
+        packageName: String,
+        uiContext: ScreenUiContext?,
+        eventClassName: String?,
+        fromIndex: Int,
+        toIndex: Int,
+        scrollX: Int,
+        scrollY: Int,
+        nowElapsedMs: Long
+    ): Boolean {
+        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
+
+        val confirmedNow = if (uiContext != null) {
+            updateConfirmedContext(packageName, uiContext, nowElapsedMs)
+        } else {
+            false
+        }
+        val contextActive = confirmedNow || isRecentlyInShortFormContext(packageName, nowElapsedMs)
+        if (!contextActive) return false
+
+        if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY)) {
+            return false
+        }
+
+        if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
+            return false
+        }
+
+        lastCountedElapsedMs = nowElapsedMs
+        return true
+    }
+
+    fun resetForTest() {
+        lastCountedElapsedMs = 0L
+        lastConfirmedShortFormElapsedMs = 0L
+        lastConfirmedPackage = ""
+    }
+
+    fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
+        val ids = uiContext.viewIds.map { it.lowercase() }
+        val texts = uiContext.textsAndDescriptions.map { it.lowercase() }
+        val classes = uiContext.classNames.map { it.lowercase() }
+
+        val hasVerticalContainer = classes.any {
+            it.contains("viewpager") || it.contains("recyclerview") || it.contains("verticalviewpager")
+        }
+
+        return when (socialApp) {
+            SocialApp.TIKTOK -> {
+                val excluded = texts.any {
+                    it.contains("edit profile") || it.contains("settings and privacy") || it.contains("direct messages")
+                }
+                if (excluded) return false
+                val idMatch = ids.any {
+                    it.contains("viewpager") || it.contains("video") || it.contains("feed") ||
+                        it.contains("digg") || it.contains("comment") || it.contains("share")
+                }
+                val textMatch = texts.any {
+                    it.contains("for you") || it.contains("following") || it.contains("like") ||
+                        it.contains("comment") || it.contains("share") || it.contains("sound") ||
+                        it.contains("original sound")
+                }
+                hasVerticalContainer && (idMatch || textMatch)
+            }
+
+            SocialApp.INSTAGRAM -> {
+                val isStoriesTray = ids.any {
+                    it.contains("reel_tray") || it.contains("stories_tray") || it.contains("story_viewer")
+                }
+                if (isStoriesTray) return false
+                val idMatch = ids.any {
+                    it.contains("clips_video_container") ||
+                        it.contains("clips_viewer") ||
+                        it.contains("clips_ufi") ||
+                        it.contains("clips_") ||
+                        it.contains("reel_viewer")
+                }
+                val textSignals = listOf("reels", "remix", "original audio", "audio", "like", "comment", "share")
+                val textHits = texts.count { text -> textSignals.any { signal -> text.contains(signal) } }
+                idMatch || (hasVerticalContainer && textHits >= 2 && texts.any { it.contains("reel") || it.contains("audio") || it.contains("remix") })
+            }
+
+            SocialApp.YOUTUBE -> {
+                val idMatch = ids.any {
+                    it.contains("reel_watch_player") ||
+                        it.contains("reel_recycler") ||
+                        it.contains("reel_player") ||
+                        it.contains("shorts_player") ||
+                        it.contains("reel_time_bar")
+                }
+                val hasShortsLabel = texts.any { it == "shorts" || it.contains("shorts") || it.contains("remix") }
+                val hasActionRail = texts.any { it.contains("dislike") || it.contains("subscribe") } &&
+                    texts.any { it.contains("comment") || it.contains("share") }
+                idMatch || (hasVerticalContainer && hasShortsLabel && hasActionRail)
+            }
+
+            SocialApp.FACEBOOK -> {
+                val idMatch = ids.any {
+                    it.contains("fb_reels") || it.contains("reels_") || it.contains("short_form_video")
+                }
+                val hasReelsSignal = texts.any {
+                    it == "reels" || it.contains("create reel") || it.contains("original audio") || it.contains("reels")
+                }
+                val hasEngagement = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("comment") || it.contains("share") }
+                idMatch || (hasVerticalContainer && hasReelsSignal && hasEngagement)
+            }
+        }
+    }
+
+    private fun isVerticalReelPagerEvent(
+        eventClassName: String?,
+        fromIndex: Int,
+        toIndex: Int,
+        scrollX: Int,
+        scrollY: Int
+    ): Boolean {
+        val cls = eventClassName?.lowercase().orEmpty()
+        val isPagerOrList = cls.contains("viewpager") ||
+            cls.contains("recyclerview") ||
+            cls.contains("vertical") ||
+            cls.isEmpty()
+
+        if (!isPagerOrList) return false
+
+        // Ignore strictly horizontal carousel swipes
+        if (scrollX != 0 && scrollY == 0 && (fromIndex == toIndex || fromIndex < 0)) {
+            return false
+        }
+
+        return (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) ||
+            scrollY > 0 ||
+            cls.contains("viewpager")
+    }
+
+    companion object {
+        const val DEFAULT_DEBOUNCE_MS = 1_500L
+        const val CONTEXT_STICKINESS_MS = 15_000L
+    }
+}

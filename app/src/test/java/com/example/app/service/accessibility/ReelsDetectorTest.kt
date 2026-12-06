@@ -1,0 +1,144 @@
+package com.example.app.service.accessibility
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ReelsDetectorTest {
+
+    private lateinit var detector: ReelsDetector
+
+    @Before
+    fun setUp() {
+        detector = ReelsDetector(debounceMs = 1_500L)
+    }
+
+    @Test
+    fun `counts Instagram Reels scroll and enforces 1_5s debounce`() {
+        val reelsScreen = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container", "com.instagram.android:id/clips_ufi"),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Original audio"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "androidx.recyclerview.widget.RecyclerView")
+        )
+
+        val first = detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = reelsScreen,
+            eventClassName = "androidx.recyclerview.widget.RecyclerView",
+            fromIndex = 0,
+            toIndex = 1,
+            scrollX = 0,
+            scrollY = 1200,
+            nowElapsedMs = 5_000L
+        )
+        assertTrue(first)
+
+        // Rapid scroll within 1.5s debounce must NOT increment again
+        val rapid = detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = reelsScreen,
+            eventClassName = "androidx.recyclerview.widget.RecyclerView",
+            fromIndex = 1,
+            toIndex = 2,
+            scrollX = 0,
+            scrollY = 1200,
+            nowElapsedMs = 5_900L
+        )
+        assertFalse(rapid)
+
+        // Scroll after >= 1.5s increments properly
+        val next = detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = reelsScreen,
+            eventClassName = "androidx.recyclerview.widget.RecyclerView",
+            fromIndex = 1,
+            toIndex = 2,
+            scrollX = 0,
+            scrollY = 1200,
+            nowElapsedMs = 6_550L
+        )
+        assertTrue(next)
+    }
+
+    @Test
+    fun `ignores horizontal Instagram Stories tray`() {
+        val storiesScreen = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/stories_tray", "com.instagram.android:id/reel_tray"),
+            textsAndDescriptions = listOf("Your story"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+
+        val counted = detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = storiesScreen,
+            eventClassName = "androidx.recyclerview.widget.RecyclerView",
+            fromIndex = 0,
+            toIndex = 1,
+            scrollX = 350,
+            scrollY = 0,
+            nowElapsedMs = 10_000L
+        )
+        assertFalse(counted)
+    }
+
+    @Test
+    fun `counts YouTube Shorts vertical scroll`() {
+        val shortsScreen = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/reel_watch_player", "com.google.android.youtube:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Dislike", "Comment", "Remix"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+
+        val counted = detector.shouldCountReelScroll(
+            packageName = "com.google.android.youtube",
+            uiContext = shortsScreen,
+            eventClassName = "androidx.recyclerview.widget.RecyclerView",
+            fromIndex = 2,
+            toIndex = 3,
+            scrollX = 0,
+            scrollY = 980,
+            nowElapsedMs = 12_000L
+        )
+        assertTrue(counted)
+    }
+
+    @Test
+    fun `counts TikTok and Facebook Reels vertical scrolls`() {
+        val tiktokScreen = ScreenUiContext(
+            viewIds = listOf("com.zhiliaoapp.musically:id/viewpager"),
+            textsAndDescriptions = listOf("For You", "Following", "Like", "Comment", "Share"),
+            classNames = listOf("com.ss.android.ugc.aweme.common.widget.VerticalViewPager")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.zhiliaoapp.musically",
+                uiContext = tiktokScreen,
+                eventClassName = "VerticalViewPager",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 1400,
+                nowElapsedMs = 2_000L
+            )
+        )
+
+        val fbScreen = ScreenUiContext(
+            viewIds = listOf("com.facebook.katana:id/fb_reels_container"),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "Original audio"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbScreen,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 1100,
+                nowElapsedMs = 4_000L
+            )
+        )
+    }
+}
