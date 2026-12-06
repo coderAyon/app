@@ -7,8 +7,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.app.di.AppContainer
@@ -19,6 +24,7 @@ import com.example.app.ui.child.ChildScreenStage
 import com.example.app.ui.child.ChildSetupWizardScreen
 import com.example.app.ui.child.ChildViewModel
 import com.example.app.ui.onboarding.RoleSelectionScreen
+import com.example.app.ui.onboarding.SplashScreen
 import com.example.app.ui.parent.ParentAuthScreen
 import com.example.app.ui.parent.ParentAuthStage
 import com.example.app.ui.parent.ParentDashboardScreen
@@ -35,7 +41,19 @@ class MainActivity : ComponentActivity() {
         val container = (application as GuardianApplication).container
         setContent {
             ShieldGuardTheme {
-                ShieldGuardAppRoot(container = container, activityContext = this)
+                var splashComplete by rememberSaveable { mutableStateOf(false) }
+
+                Crossfade(
+                    targetState = splashComplete,
+                    animationSpec = tween(durationMillis = 420),
+                    label = "splashCrossfade"
+                ) { ready ->
+                    if (!ready) {
+                        SplashScreen(onFinished = { splashComplete = true })
+                    } else {
+                        ShieldGuardAppRoot(container = container, activityContext = this)
+                    }
+                }
             }
         }
     }
@@ -83,6 +101,9 @@ private fun ShieldGuardAppRoot(
                     onOpenPairSheet = parentVm::openPairSheet,
                     onClosePairSheet = parentVm::closePairSheet,
                     onRegeneratePairCode = parentVm::regeneratePairingCode,
+                    onOpenProfileSheet = parentVm::openProfileSheet,
+                    onCloseProfileSheet = parentVm::closeProfileSheet,
+                    onSaveProfile = parentVm::saveParentProfile,
                     onToggleDeviceLock = parentVm::setDeviceLocked,
                     onToggleStudyMode = parentVm::setStudyMode,
                     onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,

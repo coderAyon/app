@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,12 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.OnlineStatusBadge
@@ -84,6 +87,9 @@ fun ParentDashboardScreen(
     onOpenPairSheet: () -> Unit,
     onClosePairSheet: () -> Unit,
     onRegeneratePairCode: () -> Unit,
+    onOpenProfileSheet: () -> Unit,
+    onCloseProfileSheet: () -> Unit,
+    onSaveProfile: (String, String) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
@@ -99,6 +105,10 @@ fun ParentDashboardScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val displayName = uiState.parentNickname.ifBlank {
+        uiState.parentEmail.substringBefore('@').ifBlank { "Parent" }
+    }
+
     LaunchedEffect(uiState.statusBanner) {
         val msg = uiState.statusBanner ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -112,132 +122,161 @@ fun ParentDashboardScreen(
             .fillMaxSize()
             .safeDrawingPadding(),
         topBar = {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MidnightDeep)
-                    .padding(top = 12.dp, bottom = 10.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(MidnightDeep, MidnightSlate.copy(alpha = 0.96f))
+                        )
+                    ),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Row(
+                Column(
                     modifier = Modifier
+                        .widthIn(max = 720.dp)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(top = 12.dp, bottom = 10.dp)
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ElectricIndigo),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenProfileSheet)
+                                .padding(vertical = 2.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
+                            CircularParentAvatar(
+                                nickname = displayName,
+                                avatarBase64 = uiState.parentAvatarBase64,
+                                size = 44.dp
                             )
-                        }
-                        Column {
-                            Text(
-                                text = "ShieldGuard Parent",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = uiState.parentEmail.ifBlank { "Parent Controller" },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onOpenPairSheet),
-                            shape = RoundedCornerShape(12.dp),
-                            color = ElectricIndigo.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.QrCode2,
-                                    contentDescription = "Pair Child",
-                                    tint = IndigoSoft,
-                                    modifier = Modifier.size(18.dp)
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Pair Child",
+                                    text = "Parent Console • Tap to edit",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = IndigoSoft
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        Box {
-                            IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Menu",
-                                    tint = TextPrimary
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false }
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onOpenPairSheet),
+                                shape = RoundedCornerShape(12.dp),
+                                color = ElectricIndigo.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.55f))
                             ) {
-                                if (uiState.selectedChild != null) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = "Pair Child",
+                                        tint = IndigoSoft,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Pair",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IndigoSoft
+                                    )
+                                }
+                            }
+
+                            Box {
+                                IconButton(onClick = { showOverflowMenu = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Menu",
+                                        tint = TextPrimary
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
                                     DropdownMenuItem(
-                                        text = { Text("Unlink Selected Child") },
+                                        text = { Text("Edit Profile & Photo") },
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CrimsonAlert)
+                                            Icon(Icons.Rounded.AccountCircle, contentDescription = null)
                                         },
                                         onClick = {
                                             showOverflowMenu = false
-                                            onUnlinkChild()
+                                            onOpenProfileSheet()
+                                        }
+                                    )
+                                    if (uiState.selectedChild != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Unlink Selected Child") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = CrimsonAlert
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onUnlinkChild()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Switch Role") },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onSwitchRole()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Sign Out") },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onSignOut()
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text("Switch Role") },
-                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onSwitchRole()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Sign Out") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onSignOut()
-                                    }
-                                )
                             }
                         }
                     }
-                }
 
-                if (uiState.pairedDevices.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    TopDeviceSelectorBar(
-                        devices = uiState.pairedDevices,
-                        selectedChildId = uiState.selectedChildId,
-                        onSelectChild = onSelectChild
-                    )
+                    if (uiState.pairedDevices.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        TopDeviceSelectorBar(
+                            devices = uiState.pairedDevices,
+                            selectedChildId = uiState.selectedChildId,
+                            onSelectChild = onSelectChild
+                        )
+                    }
                 }
             }
         },
@@ -279,31 +318,38 @@ fun ParentDashboardScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            val activeChild = uiState.selectedChild
-            if (activeChild == null) {
-                EmptyPairedDevicesState(
-                    onPairNow = onOpenPairSheet,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            } else {
-                when (selectedTab) {
-                    0 -> OverviewTab(
-                        child = activeChild,
-                        onToggleDeviceLock = onToggleDeviceLock,
-                        onToggleStudyMode = onToggleStudyMode,
-                        onToggleCutAllSocialInternet = onToggleCutAllSocialInternet
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize()
+            ) {
+                val activeChild = uiState.selectedChild
+                if (activeChild == null) {
+                    EmptyPairedDevicesState(
+                        onPairNow = onOpenPairSheet,
+                        modifier = Modifier.align(Alignment.Center)
                     )
-                    1 -> SocialControlTab(
-                        child = activeChild,
-                        onApplyReelsLimit = onApplyReelsLimit,
-                        onToggleAppLock = onToggleAppLock
-                    )
-                    2 -> NetworkMonitorTab(
-                        child = activeChild,
-                        onToggleInternetKillSwitch = onToggleInternetKillSwitch
-                    )
+                } else {
+                    when (selectedTab) {
+                        0 -> OverviewTab(
+                            child = activeChild,
+                            onToggleDeviceLock = onToggleDeviceLock,
+                            onToggleStudyMode = onToggleStudyMode,
+                            onToggleCutAllSocialInternet = onToggleCutAllSocialInternet
+                        )
+                        1 -> SocialControlTab(
+                            child = activeChild,
+                            onApplyReelsLimit = onApplyReelsLimit,
+                            onToggleAppLock = onToggleAppLock
+                        )
+                        2 -> NetworkMonitorTab(
+                            child = activeChild,
+                            onToggleInternetKillSwitch = onToggleInternetKillSwitch
+                        )
+                    }
                 }
             }
         }
@@ -316,6 +362,17 @@ fun ParentDashboardScreen(
             errorMessage = uiState.pairingError,
             onRegenerate = onRegeneratePairCode,
             onDismiss = onClosePairSheet
+        )
+    }
+
+    if (uiState.showProfileSheet) {
+        ParentProfileSheet(
+            currentNickname = displayName,
+            currentAvatarBase64 = uiState.parentAvatarBase64,
+            email = uiState.parentEmail,
+            isSaving = uiState.isSavingProfile,
+            onSave = onSaveProfile,
+            onDismiss = onCloseProfileSheet
         )
     }
 }
@@ -411,7 +468,9 @@ private fun EmptyPairedDevicesState(
     modifier: Modifier = Modifier
 ) {
     GuardianCard(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier
+            .widthIn(max = 460.dp)
+            .padding(24.dp),
         borderColor = ElectricIndigo.copy(alpha = 0.45f)
     ) {
         Column(

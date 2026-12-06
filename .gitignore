@@ -12,6 +12,7 @@
 /.idea/deviceManager.xml
 /.idea/appInsightsSettings.xml
 /.idea/AndroidProjectSystem.xml
+/.idea/vcs.xml
 .DS_Store
 /build
 /captures

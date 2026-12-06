@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -105,27 +107,60 @@ fun OverviewTab(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                CircularGauge(
-                    progress = reelsProgress,
-                    primaryValue = "${child.dailyReelsCount}",
-                    secondaryValue = "/ $reelsLimit Reels",
-                    title = "Daily Reels",
-                    accentStart = reelsAccentStart,
-                    accentEnd = reelsAccentEnd
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth < 330.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        CircularGauge(
+                            progress = reelsProgress,
+                            primaryValue = "${child.dailyReelsCount}",
+                            secondaryValue = "/ $reelsLimit Reels",
+                            title = "Daily Reels",
+                            accentStart = reelsAccentStart,
+                            accentEnd = reelsAccentEnd,
+                            size = 122.dp
+                        )
 
-                CircularGauge(
-                    progress = screenTimeProgress,
-                    primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                    secondaryValue = "Today Total",
-                    title = "Screen Time",
-                    accentStart = ElectricIndigo,
-                    accentEnd = EmeraldSafe
-                )
+                        CircularGauge(
+                            progress = screenTimeProgress,
+                            primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                            secondaryValue = "Today Total",
+                            title = "Screen Time",
+                            accentStart = ElectricIndigo,
+                            accentEnd = EmeraldSafe,
+                            size = 122.dp
+                        )
+                    }
+                } else {
+                    val gaugeSize = if (maxWidth >= 460.dp) 146.dp else 130.dp
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        CircularGauge(
+                            progress = reelsProgress,
+                            primaryValue = "${child.dailyReelsCount}",
+                            secondaryValue = "/ $reelsLimit Reels",
+                            title = "Daily Reels",
+                            accentStart = reelsAccentStart,
+                            accentEnd = reelsAccentEnd,
+                            size = gaugeSize
+                        )
+
+                        CircularGauge(
+                            progress = screenTimeProgress,
+                            primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                            secondaryValue = "Today Total",
+                            title = "Screen Time",
+                            accentStart = ElectricIndigo,
+                            accentEnd = EmeraldSafe,
+                            size = gaugeSize
+                        )
+                    }
+                }
             }
         }
 

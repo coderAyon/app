@@ -36,6 +36,8 @@ data class ParentUiState(
     val authStage: ParentAuthStage = ParentAuthStage.LOGIN_OR_REGISTER,
     val parentId: String = "",
     val parentEmail: String = "",
+    val parentNickname: String = "",
+    val parentAvatarBase64: String = "",
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
     val pinError: String? = null,
@@ -45,6 +47,8 @@ data class ParentUiState(
     val isGeneratingPairCode: Boolean = false,
     val pairingError: String? = null,
     val showPairSheet: Boolean = false,
+    val showProfileSheet: Boolean = false,
+    val isSavingProfile: Boolean = false,
     val statusBanner: String? = null
 ) {
     val selectedChild: ChildDeviceDashboardState?
@@ -132,6 +136,8 @@ class ParentViewModel(
             authStage = stage,
             parentId = uid,
             parentEmail = email,
+            parentNickname = preferences.getEffectiveParentDisplayName(),
+            parentAvatarBase64 = preferences.getParentAvatarBase64(),
             selectedChildId = preferences.getSelectedChildId()
         )
     }
@@ -151,6 +157,8 @@ class ParentViewModel(
                             isAuthLoading = false,
                             parentId = uid,
                             parentEmail = email.trim(),
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
                             authStage = if (pinHash.isBlank()) ParentAuthStage.CREATE_PIN else ParentAuthStage.AUTHENTICATED,
                             authError = null
                         )
@@ -167,7 +175,13 @@ class ParentViewModel(
         }
     }
 
-    fun register(email: String, password: String, pin: String) {
+    fun register(
+        email: String,
+        password: String,
+        pin: String,
+        nickname: String = "",
+        avatarBase64: String = ""
+    ) {
         if (email.isBlank() || password.length < 6) {
             _localState.update { it.copy(authError = "Enter a valid email and at least 6-character password.") }
             return
@@ -178,7 +192,7 @@ class ParentViewModel(
         }
         viewModelScope.launch {
             _localState.update { it.copy(isAuthLoading = true, authError = null) }
-            firebaseRepository.registerParent(email, password, pin)
+            firebaseRepository.registerParent(email, password, pin, nickname, avatarBase64)
                 .onSuccess { uid ->
                     parentIdFlow.value = uid
                     _localState.update {
@@ -186,6 +200,8 @@ class ParentViewModel(
                             isAuthLoading = false,
                             parentId = uid,
                             parentEmail = email.trim(),
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
                             authStage = ParentAuthStage.AUTHENTICATED,
                             authError = null
                         )
@@ -196,6 +212,44 @@ class ParentViewModel(
                         it.copy(
                             isAuthLoading = false,
                             authError = err.localizedMessage ?: "Registration failed. Check Firebase Auth setup."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openProfileSheet() {
+        _localState.update { it.copy(showProfileSheet = true) }
+    }
+
+    fun closeProfileSheet() {
+        _localState.update { it.copy(showProfileSheet = false) }
+    }
+
+    fun saveParentProfile(nickname: String, avatarBase64: String) {
+        val pid = _localState.value.parentId
+        viewModelScope.launch {
+            _localState.update { it.copy(isSavingProfile = true) }
+            firebaseRepository.updateParentProfile(pid, nickname, avatarBase64)
+                .onSuccess {
+                    _localState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            showProfileSheet = false,
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
+                            statusBanner = "Profile updated"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            showProfileSheet = false,
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
+                            statusBanner = "Saved locally (${err.localizedMessage ?: "offline"})"
                         )
                     }
                 }

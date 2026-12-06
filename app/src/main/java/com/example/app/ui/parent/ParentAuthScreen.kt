@@ -1,5 +1,8 @@
 package com.example.app.ui.parent
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -41,20 +46,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.AvatarImageCodec
+import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryDialog
-import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoBright
@@ -62,34 +70,62 @@ import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
-import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun ParentAuthScreen(
     uiState: ParentUiState,
     onSignIn: (String, String) -> Unit,
-    onRegister: (String, String, String) -> Unit,
+    onRegister: (email: String, password: String, pin: String, nickname: String, avatarBase64: String) -> Unit,
     onCreatePin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
     onBackToRoles: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var email by remember { mutableStateOf(uiState.parentEmail) }
     var password by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
+    var nickname by remember { mutableStateOf("") }
+    var avatarBase64 by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = AvatarImageCodec.encodePickedImageToBase64(context, uri)
+                if (encoded != null) {
+                    avatarBase64 = encoded
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(MidnightSlate, MidnightDeep)))
-            .safeDrawingPadding()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        ElectricIndigo.copy(alpha = 0.14f),
+                        MidnightSlate,
+                        MidnightDeep
+                    )
+                )
+            )
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 520.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -108,7 +144,7 @@ fun ParentAuthScreen(
                 Text("Switch Role", style = MaterialTheme.typography.titleMedium)
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -140,7 +176,7 @@ fun ParentAuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             when (uiState.authStage) {
                 ParentAuthStage.LOGIN_OR_REGISTER -> {
@@ -170,6 +206,37 @@ fun ParentAuthScreen(
                             focusedTextColor = TextPrimary,
                             unfocusedTextColor = TextPrimary
                         )
+
+                        if (selectedTab == 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularParentAvatar(
+                                    nickname = nickname.ifBlank { email },
+                                    avatarBase64 = avatarBase64,
+                                    size = 62.dp,
+                                    showEditBadge = true,
+                                    onClick = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                                OutlinedTextField(
+                                    value = nickname,
+                                    onValueChange = { if (it.length <= 24) nickname = it },
+                                    label = { Text("Parent Nickname") },
+                                    placeholder = { Text("e.g. Ayon, Dad, Mom") },
+                                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
 
                         OutlinedTextField(
                             value = email,
@@ -247,7 +314,7 @@ fun ParentAuthScreen(
                                 if (selectedTab == 0) {
                                     onSignIn(email, password)
                                 } else {
-                                    onRegister(email, password, pin)
+                                    onRegister(email, password, pin, nickname, avatarBase64)
                                 }
                             },
                             enabled = !uiState.isAuthLoading,
@@ -285,16 +352,28 @@ fun ParentAuthScreen(
 
                 ParentAuthStage.PIN_GATE -> {
                     GuardianCard {
-                        Text(
-                            text = "Parent Session Locked",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Signed in as ${uiState.parentEmail.ifBlank { uiState.parentId }}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularParentAvatar(
+                                nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
+                                avatarBase64 = uiState.parentAvatarBase64,
+                                size = 54.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = uiState.parentEmail.ifBlank { uiState.parentId },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         TextButton(onClick = onSignOut) {
                             Text("Sign out & switch account", color = IndigoBright)
                         }

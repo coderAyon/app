@@ -47,6 +47,25 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_PARENT_EMAIL, email).apply()
     }
 
+    fun getParentNickname(): String = prefs.getString(KEY_PARENT_NICKNAME, "") ?: ""
+
+    fun setParentNickname(nickname: String) {
+        prefs.edit().putString(KEY_PARENT_NICKNAME, nickname.trim()).apply()
+    }
+
+    fun getParentAvatarBase64(): String = prefs.getString(KEY_PARENT_AVATAR_BASE64, "") ?: ""
+
+    fun setParentAvatarBase64(base64: String) {
+        prefs.edit().putString(KEY_PARENT_AVATAR_BASE64, base64).apply()
+    }
+
+    fun getEffectiveParentDisplayName(): String {
+        val nick = getParentNickname().trim()
+        if (nick.isNotBlank()) return nick
+        val emailPrefix = getParentEmail().substringBefore('@').trim()
+        return emailPrefix.ifBlank { "Parent" }
+    }
+
     fun getParentPinHash(): String = prefs.getString(KEY_PARENT_PIN_HASH, "") ?: ""
 
     fun setParentPinHash(hash: String) {
@@ -126,6 +145,8 @@ class AppPreferences(context: Context) {
         prefs.edit()
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_EMAIL)
+            .remove(KEY_PARENT_NICKNAME)
+            .remove(KEY_PARENT_AVATAR_BASE64)
             .remove(KEY_PARENT_PIN_HASH)
             .remove(KEY_SELECTED_CHILD_ID)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
@@ -138,6 +159,8 @@ class AppPreferences(context: Context) {
         private const val KEY_ROLE = "app_role"
         private const val KEY_PARENT_ID = "parent_id"
         private const val KEY_PARENT_EMAIL = "parent_email"
+        private const val KEY_PARENT_NICKNAME = "parent_nickname"
+        private const val KEY_PARENT_AVATAR_BASE64 = "parent_avatar_base64"
         private const val KEY_PARENT_PIN_HASH = "parent_pin_hash"
         private const val KEY_CHILD_DEVICE_ID = "child_device_id"
         private const val KEY_CHILD_DEVICE_NAME = "child_device_name"

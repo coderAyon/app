@@ -52,31 +52,75 @@ class FirebaseRepository(
         val uid = result.user?.uid ?: error("Sign-in succeeded without user ID")
         val userDoc = db.collection(COLLECTION_USERS).document(uid).get().await()
         val pinHash = userDoc.getString("parentPinHash").orEmpty()
+        val nickname = userDoc.getString("parentNickname").orEmpty()
+        val avatarBase64 = userDoc.getString("parentAvatarBase64").orEmpty()
         preferences.setParentId(uid)
         preferences.setParentEmail(email.trim())
+        if (nickname.isNotBlank()) {
+            preferences.setParentNickname(nickname)
+        }
+        if (avatarBase64.isNotBlank()) {
+            preferences.setParentAvatarBase64(avatarBase64)
+        }
         if (pinHash.isNotBlank()) {
             preferences.setParentPinHash(pinHash)
         }
         uid to pinHash
     }
 
-    suspend fun registerParent(email: String, password: String, pin: String): Result<String> = runCatching {
+    suspend fun registerParent(
+        email: String,
+        password: String,
+        pin: String,
+        nickname: String = "",
+        avatarBase64: String = ""
+    ): Result<String> = runCatching {
         require(PinHasher.isValidPinFormat(pin)) { "Parent PIN must be 4 digits" }
         val firebaseAuth = auth() ?: error("Firebase Auth is not initialized")
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val result = firebaseAuth.createUserWithEmailAndPassword(email.trim(), password).await()
         val uid = result.user?.uid ?: error("Registration succeeded without user ID")
         val pinHash = PinHasher.hashPin(pin, uid)
+        val cleanNickname = nickname.trim().ifBlank { email.trim().substringBefore('@') }
         val payload = mapOf(
             "email" to email.trim(),
             "parentPinHash" to pinHash,
+            "parentNickname" to cleanNickname,
+            "parentAvatarBase64" to avatarBase64,
             "createdAt" to System.currentTimeMillis()
         )
         db.collection(COLLECTION_USERS).document(uid).set(payload, SetOptions.merge()).await()
         preferences.setParentId(uid)
         preferences.setParentEmail(email.trim())
+        preferences.setParentNickname(cleanNickname)
+        preferences.setParentAvatarBase64(avatarBase64)
         preferences.setParentPinHash(pinHash)
         uid
+    }
+
+    suspend fun updateParentProfile(
+        parentId: String,
+        nickname: String,
+        avatarBase64: String
+    ): Result<Unit> = runCatching {
+        val cleanNickname = nickname.trim().ifBlank {
+            preferences.getParentEmail().substringBefore('@').ifBlank { "Parent" }
+        }
+        preferences.setParentNickname(cleanNickname)
+        preferences.setParentAvatarBase64(avatarBase64)
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        withTimeout(12_000L) {
+            db.collection(COLLECTION_USERS).document(parentId)
+                .set(
+                    mapOf(
+                        "parentNickname" to cleanNickname,
+                        "parentAvatarBase64" to avatarBase64,
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+        }
     }
 
     suspend fun saveParentPin(parentId: String, pin: String): Result<String> = runCatching {
