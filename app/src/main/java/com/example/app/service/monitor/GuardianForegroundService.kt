@@ -308,7 +308,7 @@ class GuardianForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("ShieldGuard Protection Active")
             .setContentText("Digital wellbeing limits and remote rules are protected.")
             .setOngoing(true)

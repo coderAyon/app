@@ -213,7 +213,7 @@ class SmartControlVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("ShieldGuard Network Shield Active")
             .setContentText("Internet restricted for $blockedCount selected app(s)")
             .setOngoing(true)

@@ -25,11 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.app.ui.components.ShieldGuardLogo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -148,31 +146,12 @@ fun SplashScreen(
                         .border(2.dp, IndigoSoft, CircleShape)
                 )
 
-                Box(
+                ShieldGuardLogo(
+                    size = 84.dp,
                     modifier = Modifier
-                        .size(84.dp)
                         .scale(badgeScale.value)
                         .alpha(badgeAlpha.value)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(ElectricIndigo, IndigoBright)
-                            )
-                        )
-                        .border(
-                            1.5.dp,
-                            Color.White.copy(alpha = 0.28f),
-                            RoundedCornerShape(24.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = "ShieldGuard Logo",
-                        tint = Color.White,
-                        modifier = Modifier.size(44.dp)
-                    )
-                }
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
