@@ -5,10 +5,15 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -203,6 +208,117 @@ class AppPreferences(context: Context) {
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
+    fun saveCachedPairedDevices(parentId: String, devices: List<ChildDeviceDashboardState>) {
+        if (parentId.isBlank()) return
+        val arr = JSONArray()
+        for (item in devices) {
+            val p = item.policy
+            val obj = JSONObject().apply {
+                put("childDeviceId", p.childDeviceId)
+                put("parentId", p.parentId)
+                put("deviceName", p.deviceName)
+                put("deviceManufacturer", p.deviceManufacturer)
+                put("deviceModel", p.deviceModel)
+                put("productName", p.productName)
+                put("androidVersion", p.androidVersion)
+                put("phoneFinish", p.phoneFinish)
+                put("devicePhotoBase64", p.devicePhotoBase64)
+                put("reelsLimit", p.reelsLimit)
+                put("isDeviceLocked", p.isDeviceLocked)
+                put("studyModeEnabled", p.studyModeEnabled)
+                put("cutAllSocialInternet", p.cutAllSocialInternet)
+                put("dnsFilterEnabled", p.dnsFilterEnabled)
+                put("blockSocialWeb", p.blockSocialWeb)
+                put("blockAdultDomains", p.blockAdultDomains)
+                put("doomscrollGuardEnabled", p.doomscrollGuardEnabled)
+                put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
+                put("blockedPackagesCsv", p.blockedPackages.sorted().joinToString(","))
+                put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
+                put("blockedDomainsCsv", p.blockedDomains.sorted().joinToString(","))
+                put("schedulesJson", ScheduleCodec.encode(p.schedules))
+                put("dailyReelsCount", item.dailyReelsCount)
+                put("totalScreenTimeMs", item.totalScreenTimeMs)
+                put("wellbeingScore", item.wellbeingScore)
+                put("lastTelemetryAt", item.lastTelemetryAt)
+                put("batteryLevel", item.presence.batteryLevel)
+                put("isCharging", item.presence.isCharging)
+                put("activeAppPackage", item.presence.activeAppPackage)
+                put("activeAppName", item.presence.activeAppName)
+                put("lastSeen", item.presence.lastSeen)
+            }
+            arr.put(obj)
+        }
+        prefs.edit().putString("$KEY_CACHED_DEVICES_PREFIX$parentId", arr.toString()).apply()
+    }
+
+    fun getCachedPairedDevices(parentId: String): List<ChildDeviceDashboardState> {
+        if (parentId.isBlank()) return emptyList()
+        val raw = prefs.getString("$KEY_CACHED_DEVICES_PREFIX$parentId", null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = ArrayList<ChildDeviceDashboardState>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val cid = obj.optString("childDeviceId")
+                if (cid.isBlank()) continue
+                val policy = ChildDevicePolicy(
+                    childDeviceId = cid,
+                    parentId = obj.optString("parentId").ifBlank { parentId },
+                    deviceName = obj.optString("deviceName", "Child Phone"),
+                    deviceManufacturer = obj.optString("deviceManufacturer"),
+                    deviceModel = obj.optString("deviceModel"),
+                    productName = obj.optString("productName"),
+                    androidVersion = obj.optString("androidVersion"),
+                    phoneFinish = obj.optString("phoneFinish"),
+                    devicePhotoBase64 = obj.optString("devicePhotoBase64"),
+                    reelsLimit = obj.optInt("reelsLimit", 100).coerceIn(1, 500),
+                    isDeviceLocked = obj.optBoolean("isDeviceLocked", false),
+                    studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
+                    cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
+                    blockedPackages = decodeCsvSet(obj.optString("blockedPackagesCsv")),
+                    internetBlockedPackages = decodeCsvSet(obj.optString("internetBlockedPackagesCsv")),
+                    dnsFilterEnabled = obj.optBoolean("dnsFilterEnabled", false),
+                    blockSocialWeb = obj.optBoolean("blockSocialWeb", true),
+                    blockAdultDomains = obj.optBoolean("blockAdultDomains", true),
+                    blockedDomains = decodeCsvSet(obj.optString("blockedDomainsCsv")),
+                    doomscrollGuardEnabled = obj.optBoolean("doomscrollGuardEnabled", true),
+                    mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
+                    schedules = ScheduleCodec.decode(obj.optString("schedulesJson"))
+                )
+                val presence = ChildPresence(
+                    online = false,
+                    lastSeen = obj.optLong("lastSeen", 0L),
+                    batteryLevel = obj.optInt("batteryLevel", -1),
+                    isCharging = obj.optBoolean("isCharging", false),
+                    activeAppPackage = obj.optString("activeAppPackage"),
+                    activeAppName = obj.optString("activeAppName", "Idle")
+                )
+                result.add(
+                    ChildDeviceDashboardState(
+                        policy = policy,
+                        presence = presence,
+                        dailyReelsCount = obj.optInt("dailyReelsCount", 0),
+                        totalScreenTimeMs = obj.optLong("totalScreenTimeMs", 0L),
+                        wellbeingScore = obj.optInt("wellbeingScore", 100),
+                        lastTelemetryAt = obj.optLong("lastTelemetryAt", 0L)
+                    )
+                )
+            }
+            result.sortedBy { it.policy.deviceName }
+        }.getOrDefault(emptyList())
+    }
+
+    fun removeCachedPairedDevice(parentId: String, childDeviceId: String) {
+        if (parentId.isBlank() || childDeviceId.isBlank()) return
+        val remaining = getCachedPairedDevices(parentId)
+            .filterNot { it.policy.childDeviceId == childDeviceId }
+        saveCachedPairedDevices(parentId, remaining)
+    }
+
+    private fun decodeCsvSet(csv: String): Set<String> =
+        csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
     companion object {
         private const val PREFS_NAME = "shieldguard_prefs"
         private const val KEY_ROLE = "app_role"
@@ -217,6 +333,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_SETUP_COMPLETE = "child_setup_complete"
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
+        private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

@@ -28,11 +28,13 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -50,7 +52,7 @@ class FirebaseRepository(
     private fun auth(): FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
     private fun firestore(): FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
 
-    fun currentAuthUid(): String? = auth()?.currentUser?.uid
+    fun currentAuthUid(): String? = auth()?.currentUser?.takeIf { !it.isAnonymous }?.uid
 
     fun currentParentId(): String = currentAuthUid() ?: preferences.getParentId()
 
@@ -306,8 +308,12 @@ class FirebaseRepository(
 
     fun observePairedDevices(parentId: String): Flow<List<ChildDeviceDashboardState>> = callbackFlow {
         val db = firestore()
+        val cached = preferences.getCachedPairedDevices(parentId)
+        if (cached.isNotEmpty()) {
+            trySend(cached)
+        }
         if (db == null || parentId.isBlank()) {
-            trySend(emptyList())
+            if (cached.isEmpty()) trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
@@ -318,7 +324,10 @@ class FirebaseRepository(
                 if (error != null || snapshots == null) return@addSnapshotListener
                 val list = snapshots.documents.mapNotNull { doc -> parseDashboardState(doc) }
                     .sortedBy { it.policy.deviceName }
-                trySend(list)
+                if (list.isNotEmpty() || !snapshots.metadata.isFromCache) {
+                    preferences.saveCachedPairedDevices(parentId, list)
+                    trySend(list)
+                }
             }
         awaitClose { registration.remove() }
     }
@@ -330,20 +339,30 @@ class FirebaseRepository(
             return@callbackFlow
         }
 
-        val registration = db.collection(COLLECTION_DEVICES)
-            .document(childDeviceId)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
-                val policy = parsePolicy(snapshot) ?: return@addSnapshotListener
-                if (policy.parentPinHash.isNotBlank()) {
-                    preferences.setParentPinHash(policy.parentPinHash)
-                }
-                if (policy.deviceName.isNotBlank()) {
-                    preferences.setChildDeviceName(policy.deviceName)
-                }
-                trySend(policy)
+        var registration: ListenerRegistration? = null
+        val authJob = launch {
+            val firebaseAuth = auth()
+            if (firebaseAuth != null && firebaseAuth.currentUser == null) {
+                runCatching { firebaseAuth.signInAnonymously().await() }
             }
-        awaitClose { registration.remove() }
+            registration = db.collection(COLLECTION_DEVICES)
+                .document(childDeviceId)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+                    val policy = parsePolicy(snapshot) ?: return@addSnapshotListener
+                    if (policy.parentPinHash.isNotBlank()) {
+                        preferences.setParentPinHash(policy.parentPinHash)
+                    }
+                    if (policy.deviceName.isNotBlank()) {
+                        preferences.setChildDeviceName(policy.deviceName)
+                    }
+                    trySend(policy)
+                }
+        }
+        awaitClose {
+            authJob.cancel()
+            registration?.remove()
+        }
     }
 
     suspend fun setDeviceLocked(childDeviceId: String, locked: Boolean): Result<Unit> {

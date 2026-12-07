@@ -95,6 +95,12 @@ class ChildViewModel(
 
     private val todayKey = AppPreferences.todayDateKey()
 
+    init {
+        if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
+            runCatching { GuardianForegroundService.start(appContext) }
+        }
+    }
+
     val uiState: StateFlow<ChildUiState> = combine(
         _transientState,
         _permissionsFlow,

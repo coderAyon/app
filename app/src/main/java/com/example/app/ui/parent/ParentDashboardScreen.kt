@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -50,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,6 +123,7 @@ fun ParentDashboardScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showUnlinkConfirmDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val displayName = uiState.parentNickname.ifBlank {
@@ -293,7 +296,7 @@ fun ParentDashboardScreen(
                                             },
                                             onClick = {
                                                 showOverflowMenu = false
-                                                onUnlinkChild()
+                                                showUnlinkConfirmDialog = true
                                             }
                                         )
                                     }
@@ -465,6 +468,36 @@ fun ParentDashboardScreen(
             isSaving = uiState.isSavingDeviceProfile,
             onSave = onSaveDeviceProfile,
             onDismiss = onCloseEditDevice
+        )
+    }
+
+    val unlinkTarget = uiState.selectedChild
+    if (showUnlinkConfirmDialog && unlinkTarget != null) {
+        AlertDialog(
+            onDismissRequest = { showUnlinkConfirmDialog = false },
+            containerColor = SlateCard,
+            title = { Text("Unlink ${unlinkTarget.policy.deviceName}?") },
+            text = {
+                Text(
+                    "Removing this phone deletes its link from your dashboard. Keep it linked if you want to keep managing it without scanning QR again.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnlinkConfirmDialog = false
+                        onUnlinkChild()
+                    }
+                ) {
+                    Text("Unlink", color = CrimsonAlert, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlinkConfirmDialog = false }) {
+                    Text("Keep Linked", color = TextPrimary)
+                }
+            }
         )
     }
 }

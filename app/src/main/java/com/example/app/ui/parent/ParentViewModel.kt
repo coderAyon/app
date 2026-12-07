@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -124,7 +125,9 @@ class ParentViewModel(
                         val presenceFlows: List<Flow<Pair<String, ChildPresence>>> =
                             devices.map { item ->
                                 val id = item.policy.childDeviceId
-                                presenceManager.observeChildPresence(id).map { p -> id to p }
+                                presenceManager.observeChildPresence(id)
+                                    .map { p -> id to p }
+                                    .onStart { emit(id to item.presence) }
                             }
                         combine(presenceFlows) { presenceArray ->
                             val presenceById = presenceArray.toMap()
@@ -532,9 +535,13 @@ class ParentViewModel(
 
     fun unlinkSelectedChild() {
         val child = uiState.value.selectedChild ?: return
+        val parentId = _localState.value.parentId
         viewModelScope.launch {
             firebaseRepository.unlinkChildDevice(child.policy.childDeviceId)
-                .onSuccess { showBanner("${child.policy.deviceName} unlinked") }
+                .onSuccess {
+                    preferences.removeCachedPairedDevice(parentId, child.policy.childDeviceId)
+                    showBanner("${child.policy.deviceName} unlinked")
+                }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to unlink device") }
         }
     }
