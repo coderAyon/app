@@ -91,28 +91,6 @@ class ParentViewModel(
     @Volatile
     private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
 
-    init {
-        viewModelScope.launch {
-            remoteDevicesWithPresence.collect { devices ->
-                if (!_localState.value.showPairSheet) return@collect
-                val newlyPaired = devices.firstOrNull {
-                    it.policy.childDeviceId !in deviceIdsSnapshotBeforePair
-                } ?: return@collect
-
-                deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
-                preferences.setSelectedChildId(newlyPaired.policy.childDeviceId)
-                _localState.update {
-                    it.copy(
-                        selectedChildId = newlyPaired.policy.childDeviceId,
-                        showPairSheet = false,
-                        pairingSession = null,
-                        statusBanner = "${newlyPaired.policy.deviceName} paired!"
-                    )
-                }
-            }
-        }
-    }
-
     private val remoteDevicesWithPresence: Flow<List<ChildDeviceDashboardState>> =
         parentIdFlow.flatMapLatest { pid ->
             if (pid.isBlank()) {
@@ -198,6 +176,30 @@ class ParentViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = _localState.value
     )
+
+    init {
+        viewModelScope.launch {
+            uiState.map { it.pairedDevices }
+                .distinctUntilChanged()
+                .collect { devices ->
+                    if (!_localState.value.showPairSheet) return@collect
+                    val newlyPaired = devices.firstOrNull {
+                        it.policy.childDeviceId !in deviceIdsSnapshotBeforePair
+                    } ?: return@collect
+
+                    deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
+                    preferences.setSelectedChildId(newlyPaired.policy.childDeviceId)
+                    _localState.update {
+                        it.copy(
+                            selectedChildId = newlyPaired.policy.childDeviceId,
+                            showPairSheet = false,
+                            pairingSession = null,
+                            statusBanner = "${newlyPaired.policy.deviceName} paired!"
+                        )
+                    }
+                }
+        }
+    }
 
     private fun initialState(): ParentUiState {
         val uid = firebaseRepository.currentAuthUid() ?: preferences.getParentId()
