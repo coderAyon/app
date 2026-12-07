@@ -26,7 +26,9 @@ enum class LockOverlayMode {
     DEVICE_LOCKED,
     REELS_LIMIT_REACHED,
     APP_BLOCKED,
-    MINDFUL_BREAK
+    MINDFUL_BREAK,
+    TAMPER_PIN_PROMPT,
+    BROWSER_BLOCKED
 }
 
 class OverlayLockManager(
@@ -125,8 +127,56 @@ class OverlayLockManager(
             subtitle = reason,
             showReturnHomeButton = true,
             showBonusRequestButton = false,
+            expandPinByDefault = false,
+            returnHomeLabel = "Return to Home",
             onReturnHome = onReturnHome,
             onRequestBonusReels = onRequestBonusReels,
+            onPinUnlocked = onParentOverride
+        )
+    }
+
+    fun showTamperPinPrompt(
+        actionLabel: String,
+        onReturnHome: () -> Unit,
+        onPinVerified: () -> Unit
+    ) {
+        showInternal(
+            mode = LockOverlayMode.TAMPER_PIN_PROMPT,
+            badgeText = "PARENT PIN REQUIRED",
+            headline = "Protection Locked",
+            subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel (3-minute parent access). Without the PIN, uninstall and clear data remain locked.",
+            showReturnHomeButton = true,
+            showBonusRequestButton = false,
+            expandPinByDefault = true,
+            returnHomeLabel = "Cancel & Return Home",
+            onReturnHome = onReturnHome,
+            onRequestBonusReels = {},
+            onPinUnlocked = onPinVerified
+        )
+    }
+
+    fun showBrowserBlocked(
+        blockedTarget: String,
+        isAdultContent: Boolean,
+        onReturnHome: () -> Unit,
+        onParentOverride: () -> Unit
+    ) {
+        val cleanTarget = blockedTarget.take(64)
+        showInternal(
+            mode = LockOverlayMode.BROWSER_BLOCKED,
+            badgeText = if (isAdultContent) "SAFE BROWSING GUARD" else "WEBSITE RESTRICTED",
+            headline = if (isAdultContent) "Adult Content Blocked" else "Site Blocked by Parent",
+            subtitle = if (isAdultContent) {
+                "Safe browsing & incognito guard blocked \"$cleanTarget\". Ask your parent if you need help."
+            } else {
+                "\"$cleanTarget\" is blocked under your parent's web safety rules."
+            },
+            showReturnHomeButton = true,
+            showBonusRequestButton = false,
+            expandPinByDefault = false,
+            returnHomeLabel = "Close & Return Home",
+            onReturnHome = onReturnHome,
+            onRequestBonusReels = {},
             onPinUnlocked = onParentOverride
         )
     }
@@ -147,6 +197,8 @@ class OverlayLockManager(
         subtitle: String,
         showReturnHomeButton: Boolean,
         showBonusRequestButton: Boolean,
+        expandPinByDefault: Boolean = false,
+        returnHomeLabel: String = "Return to Home",
         onReturnHome: () -> Unit,
         onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
@@ -166,6 +218,8 @@ class OverlayLockManager(
                 subtitle = subtitle,
                 showReturnHomeButton = showReturnHomeButton,
                 showBonusRequestButton = showBonusRequestButton,
+                expandPinByDefault = expandPinByDefault,
+                returnHomeLabel = returnHomeLabel,
                 onReturnHome = {
                     hideOverlay()
                     onReturnHome()
@@ -221,6 +275,8 @@ class OverlayLockManager(
         subtitle: String,
         showReturnHomeButton: Boolean,
         showBonusRequestButton: Boolean,
+        expandPinByDefault: Boolean,
+        returnHomeLabel: String,
         onReturnHome: () -> Unit,
         onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
@@ -292,7 +348,7 @@ class OverlayLockManager(
 
         if (showReturnHomeButton) {
             val homeButton = TextView(appContext).apply {
-                text = "Return to Home"
+                text = returnHomeLabel
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -350,12 +406,16 @@ class OverlayLockManager(
         val pinContainer = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
+            visibility = if (expandPinByDefault) View.VISIBLE else View.GONE
             setPadding(0, dp(8), 0, 0)
         }
 
         val togglePinButton = TextView(appContext).apply {
-            text = if (showReturnHomeButton) "Parent Override (PIN)" else "Emergency Parent PIN Unlock"
+            text = when {
+                expandPinByDefault -> "Parent PIN Verification"
+                showReturnHomeButton -> "Parent Override (PIN)"
+                else -> "Emergency Parent PIN Unlock"
+            }
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -514,7 +574,16 @@ class OverlayLockManager(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
+        card.alpha = 0f
+        card.scaleX = 0.94f
+        card.scaleY = 0.94f
         root.addView(card, cardParams)
+        card.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(180L)
+            .start()
         return root
     }
 

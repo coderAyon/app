@@ -1,5 +1,13 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,6 +48,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +96,7 @@ fun OverviewTab(
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean) -> Unit,
     onOpenSchedules: () -> Unit
 ) {
@@ -105,11 +115,26 @@ fun OverviewTab(
     }
 
     val screenTimeProgress = (child.totalScreenTimeMs.toFloat() / (4f * 3_600_000f)).coerceIn(0f, 1f)
-    val scoreColor = when {
+    val targetScoreColor = when {
         child.wellbeingScore >= 80 -> EmeraldSafe
         child.wellbeingScore >= 55 -> AmberWarn
         else -> CrimsonAlert
     }
+    val scoreColor by animateColorAsState(
+        targetValue = targetScoreColor,
+        animationSpec = tween(400),
+        label = "scoreBadgeColor"
+    )
+    val animatedScore by animateIntAsState(
+        targetValue = child.wellbeingScore,
+        animationSpec = tween(550),
+        label = "wellbeingScoreAnim"
+    )
+    val animatedReels by animateIntAsState(
+        targetValue = child.dailyReelsCount,
+        animationSpec = tween(550),
+        label = "reelsCountAnim"
+    )
 
     Column(
         modifier = Modifier
@@ -126,39 +151,45 @@ fun OverviewTab(
             onOpenAllDevices = onOpenAllDevices
         )
 
-        if (pendingBonusRequests.isNotEmpty()) {
-            val latestReq = pendingBonusRequests.first()
-            GuardianCard(
-                borderColor = EmeraldSafe.copy(alpha = 0.6f),
-                containerColor = EmeraldBg.copy(alpha = 0.35f)
-            ) {
-                Text(
-                    text = "${policy.deviceName} asks for +${latestReq.requestedReels} Bonus Reels",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = latestReq.reason.ifBlank { "Extra Reels requested" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { onRespondToBonusRequest(latestReq, false) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Decline", color = CrimsonAlert)
-                    }
-                    Button(
-                        onClick = { onRespondToBonusRequest(latestReq, true) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Approve", fontWeight = FontWeight.Bold)
+        AnimatedVisibility(
+            visible = pendingBonusRequests.isNotEmpty(),
+            enter = fadeIn(tween(240)) + expandVertically(tween(240)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+        ) {
+            val latestReq = pendingBonusRequests.firstOrNull()
+            if (latestReq != null) {
+                GuardianCard(
+                    borderColor = EmeraldSafe.copy(alpha = 0.6f),
+                    containerColor = EmeraldBg.copy(alpha = 0.35f)
+                ) {
+                    Text(
+                        text = "${policy.deviceName} asks for +${latestReq.requestedReels} Bonus Reels",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = latestReq.reason.ifBlank { "Extra Reels requested" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { onRespondToBonusRequest(latestReq, false) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Decline", color = CrimsonAlert)
+                        }
+                        Button(
+                            onClick = { onRespondToBonusRequest(latestReq, true) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Approve", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -193,7 +224,7 @@ fun OverviewTab(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Score ${child.wellbeingScore} • ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
+                        text = "Score $animatedScore • ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = scoreColor
                     )
@@ -203,58 +234,37 @@ fun OverviewTab(
             Spacer(modifier = Modifier.height(18.dp))
 
             val contentWidth = (windowWidthDp().coerceAtMost(720.dp) - 72.dp)
-            if (contentWidth < 330.dp) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    CircularGauge(
-                        progress = reelsProgress,
-                        primaryValue = "${child.dailyReelsCount}",
-                        secondaryValue = "/ $reelsLimit Reels",
-                        title = "Daily Reels",
-                        accentStart = reelsAccentStart,
-                        accentEnd = reelsAccentEnd,
-                        size = 122.dp
-                    )
+            val gaugeSize = ((contentWidth / 2f) - 16.dp).coerceIn(106.dp, 146.dp)
+            val strokeWidth = if (gaugeSize < 122.dp) 10.dp else 12.dp
 
-                    CircularGauge(
-                        progress = screenTimeProgress,
-                        primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                        secondaryValue = "Today Total",
-                        title = "Screen Time",
-                        accentStart = ElectricIndigo,
-                        accentEnd = EmeraldSafe,
-                        size = 122.dp
-                    )
-                }
-            } else {
-                val gaugeSize = if (contentWidth >= 460.dp) 146.dp else 130.dp
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    CircularGauge(
-                        progress = reelsProgress,
-                        primaryValue = "${child.dailyReelsCount}",
-                        secondaryValue = "/ $reelsLimit Reels",
-                        title = "Daily Reels",
-                        accentStart = reelsAccentStart,
-                        accentEnd = reelsAccentEnd,
-                        size = gaugeSize
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                CircularGauge(
+                    progress = reelsProgress,
+                    primaryValue = "$animatedReels",
+                    secondaryValue = "/ $reelsLimit Reels",
+                    title = "Daily Reels",
+                    accentStart = reelsAccentStart,
+                    accentEnd = reelsAccentEnd,
+                    size = gaugeSize,
+                    strokeWidth = strokeWidth,
+                    modifier = Modifier.weight(1f)
+                )
 
-                    CircularGauge(
-                        progress = screenTimeProgress,
-                        primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                        secondaryValue = "Today Total",
-                        title = "Screen Time",
-                        accentStart = ElectricIndigo,
-                        accentEnd = EmeraldSafe,
-                        size = gaugeSize
-                    )
-                }
+                CircularGauge(
+                    progress = screenTimeProgress,
+                    primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                    secondaryValue = "Today Total",
+                    title = "Screen Time",
+                    accentStart = ElectricIndigo,
+                    accentEnd = EmeraldSafe,
+                    size = gaugeSize,
+                    strokeWidth = strokeWidth,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -358,6 +368,21 @@ fun OverviewTab(
             onCheckedChange = onToggleCutAllSocialInternet
         )
 
+        val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
+        QuickActionToggleCard(
+            title = "Safe Browsing & Incognito Guard",
+            description = if (safeBrowsingOn) {
+                "Blocking adult searches, sites & incognito bypasses across browsers"
+            } else {
+                "Block adult content searches & sites in Chrome and incognito mode"
+            },
+            icon = Icons.Rounded.Search,
+            checked = safeBrowsingOn,
+            activeColor = EmeraldSafe,
+            activeContainer = EmeraldSafe.copy(alpha = 0.14f),
+            onCheckedChange = onToggleSafeBrowsing
+        )
+
         QuickActionToggleCard(
             title = "Smart Doomscroll Cool-Down",
             description = "5-min mindful break if 20+ Reels scrolled in 10 min",
@@ -445,14 +470,24 @@ private fun QuickActionToggleCard(
     activeContainer: Color,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val animatedContainer by animateColorAsState(
+        targetValue = if (checked) activeContainer else SlateCard,
+        animationSpec = tween(260),
+        label = "quickActionBg"
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = if (checked) activeColor.copy(alpha = 0.65f) else SlateBorder,
+        animationSpec = tween(260),
+        label = "quickActionBorder"
+    )
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable { onCheckedChange(!checked) },
         shape = RoundedCornerShape(16.dp),
-        color = if (checked) activeContainer else SlateCard,
-        border = BorderStroke(1.dp, if (checked) activeColor.copy(alpha = 0.65f) else SlateBorder)
+        color = animatedContainer,
+        border = BorderStroke(1.dp, animatedBorder)
     ) {
         Row(
             modifier = Modifier

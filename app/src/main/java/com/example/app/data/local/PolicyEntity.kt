@@ -29,7 +29,7 @@ data class PolicyEntity(
     val blockedPackagesCsv: String,
     val internetBlockedPackagesCsv: String,
     val emergencyUnlockedUntilMs: Long,
-    val dnsFilterEnabled: Boolean = false,
+    val dnsFilterEnabled: Boolean = true,
     val blockSocialWeb: Boolean = true,
     val blockAdultDomains: Boolean = true,
     val blockedDomainsCsv: String = "",

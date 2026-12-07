@@ -260,7 +260,8 @@ class GuardianForegroundService : Service() {
             batteryLevel = batteryLevel,
             isCharging = isCharging,
             activeAppPackage = screenSnapshot.currentForegroundPackage,
-            activeAppName = screenSnapshot.currentForegroundName
+            activeAppName = screenSnapshot.currentForegroundName,
+            extraAppUsageMs = screenSnapshot.packageUsageMs
         )
     }
 

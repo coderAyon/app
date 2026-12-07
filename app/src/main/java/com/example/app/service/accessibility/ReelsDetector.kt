@@ -6,7 +6,8 @@ import com.example.app.domain.model.SocialAppCatalog
 data class ScreenUiContext(
     val viewIds: List<String>,
     val textsAndDescriptions: List<String>,
-    val classNames: List<String>
+    val classNames: List<String>,
+    val inputOrUrlTexts: List<String> = emptyList()
 )
 
 class ReelsDetector(
@@ -26,18 +27,24 @@ class ReelsDetector(
         uiContext: ScreenUiContext,
         nowElapsedMs: Long
     ): Boolean {
-        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
-        val confirmed = isShortFormFeed(socialApp, uiContext)
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
+        val socialApp = SocialAppCatalog.findByPackage(packageName)
+        val confirmed = if (socialApp != null) {
+            isShortFormFeed(socialApp, uiContext)
+        } else {
+            detectGenericShortVideoFeed(uiContext)
+        }
         if (confirmed) {
-            lastConfirmedPackage = socialApp.primaryPackage
+            lastConfirmedPackage = SocialAppCatalog.canonicalPackageFor(packageName)
             lastConfirmedShortFormElapsedMs = nowElapsedMs
         }
         return confirmed
     }
 
     fun isRecentlyInShortFormContext(packageName: String, nowElapsedMs: Long): Boolean {
-        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
-        return lastConfirmedPackage == socialApp.primaryPackage &&
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return lastConfirmedPackage == canonical &&
             (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS
     }
 
@@ -51,7 +58,7 @@ class ReelsDetector(
         scrollY: Int,
         nowElapsedMs: Long
     ): Boolean {
-        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
 
         val confirmedNow = if (uiContext != null) {
             updateConfirmedContext(packageName, uiContext, nowElapsedMs)
@@ -175,7 +182,68 @@ class ReelsDetector(
                     texts.any { it.contains("comment") || it.contains("share") }
                 idMatch || (hasVerticalContainer && hasReelsSignal && hasEngagement)
             }
+
+            SocialApp.SNAPCHAT -> {
+                val idMatch = ids.any { it.contains("spotlight") }
+                val hasSpotlightSignal = texts.any {
+                    it.contains("spotlight") || it.contains("remix") || it.contains("original sound")
+                }
+                val hasEngagement = texts.any { it.contains("subscribe") || it.contains("share") || it.contains("like") }
+                idMatch || (hasVerticalContainer && hasSpotlightSignal && hasEngagement)
+            }
+
+            SocialApp.LIKEE,
+            SocialApp.SNACKVIDEO,
+            SocialApp.MOJ -> {
+                detectGenericShortVideoFeed(uiContext)
+            }
+
+            SocialApp.X_TWITTER,
+            SocialApp.REDDIT,
+            SocialApp.PINTEREST -> {
+                val idMatch = ids.any {
+                    it.contains("immersive_video") ||
+                        it.contains("video_pager") ||
+                        it.contains("watch_pager") ||
+                        it.contains("idea_pin_video")
+                }
+                val hasVideoLabel = texts.any {
+                    it == "watch" || it == "reels" || it == "shorts" || it.contains("watch more")
+                }
+                val hasActionRail = texts.any { it.contains("like") || it.contains("upvote") } &&
+                    texts.any { it.contains("comment") || it.contains("share") || it.contains("repost") }
+                idMatch || (hasVerticalContainer && hasVideoLabel && hasActionRail)
+            }
+
+            SocialApp.THREADS,
+            SocialApp.MESSENGER,
+            SocialApp.TELEGRAM,
+            SocialApp.DISCORD,
+            SocialApp.TWITCH -> false
         }
+    }
+
+    fun detectGenericShortVideoFeed(uiContext: ScreenUiContext): Boolean {
+        val ids = uiContext.viewIds.map { it.lowercase() }
+        val texts = uiContext.textsAndDescriptions.map { it.lowercase() }
+        val classes = uiContext.classNames.map { it.lowercase() }
+
+        val hasVerticalContainer = classes.any {
+            it.contains("viewpager") || it.contains("recyclerview") || it.contains("verticalviewpager")
+        }
+        val hasVideoSurface = classes.any {
+            it.contains("surfaceview") || it.contains("textureview") || it.contains("playerview")
+        } || ids.any {
+            it.contains("player") || it.contains("video") || it.contains("reel") ||
+                it.contains("short") || it.contains("feed_pager")
+        }
+        val hasEngagement = texts.any {
+            it.contains("like") || it.contains("love") || it.contains("follow")
+        } && texts.any {
+            it.contains("comment") || it.contains("share") || it.contains("sound") || it.contains("audio")
+        }
+        return (hasVerticalContainer && hasVideoSurface && hasEngagement) ||
+            (hasVerticalContainer && ids.any { it.contains("reel") || it.contains("short_video") || it.contains("feed_pager") })
     }
 
     private fun isVerticalReelPagerEvent(

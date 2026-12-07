@@ -66,7 +66,7 @@ class NetworkUsageCollector(
             entry.mobileBytes += mobile
         }
 
-        // Always guarantee canonical social apps appear for parent kill-switch control
+        // Guarantee canonical social & short-video apps plus discovered launchable user apps appear for toggle control
         for (socialApp in SocialAppCatalog.entriesList) {
             mergedByPackage.putIfAbsent(
                 socialApp.primaryPackage,
@@ -74,6 +74,18 @@ class NetworkUsageCollector(
                     packageName = socialApp.primaryPackage,
                     appName = socialApp.displayName,
                     isSocial = true
+                )
+            )
+        }
+
+        for ((installedPkg, installedLabel) in usageStatsCollector.listInstalledUserPackages()) {
+            mergedByPackage.putIfAbsent(
+                installedPkg,
+                MutableUsage(
+                    packageName = installedPkg,
+                    appName = installedLabel,
+                    isSocial = SocialAppCatalog.isSocialPackage(installedPkg) ||
+                        SocialAppCatalog.isShortFormCapablePackage(installedPkg)
                 )
             )
         }
@@ -93,7 +105,7 @@ class NetworkUsageCollector(
                     .thenByDescending { it.totalBytes }
                     .thenBy { it.appName }
             )
-            .take(30)
+            .take(40)
     }
 
     private fun queryBytesByUid(
@@ -140,15 +152,30 @@ class NetworkUsageCollector(
     }
 
     private fun defaultSocialPlaceholders(): List<AppNetworkStats> {
-        return SocialAppCatalog.entriesList.map {
-            AppNetworkStats(
-                packageName = it.primaryPackage,
-                appName = it.displayName,
+        val merged = LinkedHashMap<String, AppNetworkStats>()
+        for (app in SocialAppCatalog.entriesList) {
+            merged[app.primaryPackage] = AppNetworkStats(
+                packageName = app.primaryPackage,
+                appName = app.displayName,
                 wifiBytes = 0L,
                 mobileBytes = 0L,
                 isSocialApp = true
             )
         }
+        for ((pkg, label) in usageStatsCollector.listInstalledUserPackages()) {
+            merged.putIfAbsent(
+                pkg,
+                AppNetworkStats(
+                    packageName = pkg,
+                    appName = label,
+                    wifiBytes = 0L,
+                    mobileBytes = 0L,
+                    isSocialApp = SocialAppCatalog.isSocialPackage(pkg) ||
+                        SocialAppCatalog.isShortFormCapablePackage(pkg)
+                )
+            )
+        }
+        return merged.values.take(40)
     }
 
     private data class MutableUsage(

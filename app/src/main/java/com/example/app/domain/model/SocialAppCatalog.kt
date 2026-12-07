@@ -1,39 +1,187 @@
 package com.example.app.domain.model
 
+enum class SocialAppCategory(val label: String) {
+    SHORT_VIDEO("Reels & Short Video"),
+    SOCIAL_NETWORK("Social Network"),
+    MESSAGING("Messaging"),
+    STREAMING("Video & Streaming")
+}
+
 enum class SocialApp(
     val primaryPackage: String,
     val displayName: String,
     val accentHex: Long,
-    val aliases: Set<String>
+    val aliases: Set<String>,
+    val category: SocialAppCategory,
+    val supportsShortFormReels: Boolean
 ) {
     FACEBOOK(
         primaryPackage = "com.facebook.katana",
         displayName = "Facebook",
         accentHex = 0xFF1877F2,
-        aliases = setOf("com.facebook.katana", "com.facebook.lite")
+        aliases = setOf("com.facebook.katana", "com.facebook.lite", "com.facebook.wakizashi"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = true
     ),
     INSTAGRAM(
         primaryPackage = "com.instagram.android",
         displayName = "Instagram",
         accentHex = 0xFFE4405F,
-        aliases = setOf("com.instagram.android")
+        aliases = setOf("com.instagram.android", "com.instagram.lite"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = true
     ),
     YOUTUBE(
         primaryPackage = "com.google.android.youtube",
         displayName = "YouTube",
         accentHex = 0xFFFF2D2D,
-        aliases = setOf("com.google.android.youtube")
+        aliases = setOf(
+            "com.google.android.youtube",
+            "com.google.android.apps.youtube.mango",
+            "app.revanced.android.youtube",
+            "app.rvx.android.youtube"
+        ),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
     ),
     TIKTOK(
         primaryPackage = "com.zhiliaoapp.musically",
         displayName = "TikTok",
         accentHex = 0xFF25F4EE,
-        aliases = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill")
+        aliases = setOf(
+            "com.zhiliaoapp.musically",
+            "com.zhiliaoapp.musically.go",
+            "com.ss.android.ugc.trill",
+            "com.ss.android.ugc.trill.go",
+            "com.ss.android.ugc.aweme"
+        ),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
+    ),
+    SNAPCHAT(
+        primaryPackage = "com.snapchat.android",
+        displayName = "Snapchat",
+        accentHex = 0xFFEAB308,
+        aliases = setOf("com.snapchat.android"),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
+    ),
+    THREADS(
+        primaryPackage = "com.instagram.barcelona",
+        displayName = "Threads",
+        accentHex = 0xFF94A3B8,
+        aliases = setOf("com.instagram.barcelona"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = false
+    ),
+    X_TWITTER(
+        primaryPackage = "com.twitter.android",
+        displayName = "X (Twitter)",
+        accentHex = 0xFF1D9BF0,
+        aliases = setOf("com.twitter.android", "com.twitter.android.lite"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = true
+    ),
+    REDDIT(
+        primaryPackage = "com.reddit.frontpage",
+        displayName = "Reddit",
+        accentHex = 0xFFFF4500,
+        aliases = setOf("com.reddit.frontpage"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = true
+    ),
+    LIKEE(
+        primaryPackage = "video.like",
+        displayName = "Likee",
+        accentHex = 0xFFFF2D78,
+        aliases = setOf("video.like", "video.like.lite"),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
+    ),
+    SNACKVIDEO(
+        primaryPackage = "com.kwai.bulldog",
+        displayName = "SnackVideo",
+        accentHex = 0xFFFF7A00,
+        aliases = setOf("com.kwai.bulldog", "com.kwai.video", "com.smile.gifmaker"),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
+    ),
+    MOJ(
+        primaryPackage = "in.mohalla.video",
+        displayName = "Moj / ShareChat",
+        accentHex = 0xFFFF6D00,
+        aliases = setOf(
+            "in.mohalla.video",
+            "in.mohalla.sharechat",
+            "com.eterno.shortvideos"
+        ),
+        category = SocialAppCategory.SHORT_VIDEO,
+        supportsShortFormReels = true
+    ),
+    MESSENGER(
+        primaryPackage = "com.facebook.orca",
+        displayName = "Messenger",
+        accentHex = 0xFF00B2FF,
+        aliases = setOf("com.facebook.orca", "com.facebook.mlite"),
+        category = SocialAppCategory.MESSAGING,
+        supportsShortFormReels = false
+    ),
+    TELEGRAM(
+        primaryPackage = "org.telegram.messenger",
+        displayName = "Telegram",
+        accentHex = 0xFF26A5E4,
+        aliases = setOf(
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thunderdog.challegram"
+        ),
+        category = SocialAppCategory.MESSAGING,
+        supportsShortFormReels = false
+    ),
+    DISCORD(
+        primaryPackage = "com.discord",
+        displayName = "Discord",
+        accentHex = 0xFF5865F2,
+        aliases = setOf("com.discord"),
+        category = SocialAppCategory.MESSAGING,
+        supportsShortFormReels = false
+    ),
+    PINTEREST(
+        primaryPackage = "com.pinterest",
+        displayName = "Pinterest",
+        accentHex = 0xFFE60023,
+        aliases = setOf("com.pinterest", "com.pinterest.twa"),
+        category = SocialAppCategory.SOCIAL_NETWORK,
+        supportsShortFormReels = true
+    ),
+    TWITCH(
+        primaryPackage = "tv.twitch.android.app",
+        displayName = "Twitch",
+        accentHex = 0xFF9146FF,
+        aliases = setOf("tv.twitch.android.app"),
+        category = SocialAppCategory.STREAMING,
+        supportsShortFormReels = false
     );
 }
 
 object SocialAppCatalog {
     val entriesList: List<SocialApp> = SocialApp.entries.toList()
+
+    private val GENERIC_SHORT_VIDEO_TOKENS = listOf(
+        "reels",
+        "shorts",
+        "tiktok",
+        "kwai",
+        "likee",
+        "triller",
+        "chingari",
+        "josh",
+        "takatak",
+        "roposo",
+        "sharechat",
+        "bitchute",
+        "rumble"
+    )
 
     fun findByPackage(packageName: String?): SocialApp? {
         if (packageName.isNullOrBlank()) return null
@@ -46,6 +194,37 @@ object SocialAppCatalog {
 
     fun isSocialPackage(packageName: String?): Boolean {
         return findByPackage(packageName) != null
+    }
+
+    fun isShortFormCapablePackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        val known = findByPackage(packageName)
+        if (known != null) return known.supportsShortFormReels
+        val lower = packageName.lowercase()
+        return GENERIC_SHORT_VIDEO_TOKENS.any { lower.contains(it) }
+    }
+
+    fun guessCategoryLabel(packageName: String, displayName: String = ""): String {
+        val known = findByPackage(packageName)
+        if (known != null) return known.category.label
+        val lower = "$packageName $displayName".lowercase()
+        return when {
+            lower.contains("browser") || lower.contains("chrome") ||
+                lower.contains("firefox") || lower.contains("opera") ||
+                lower.contains("duckduckgo") || lower.contains("emmx") ||
+                lower.contains("brave") -> "Browsers"
+            lower.contains("whatsapp") || lower.contains("viber") ||
+                lower.contains("imo") || lower.contains("signal") ||
+                lower.contains("line") || lower.contains("chat") -> "Messaging"
+            lower.contains("netflix") || lower.contains("video") ||
+                lower.contains("stream") || lower.contains("reels") ||
+                lower.contains("shorts") || lower.contains("tube") ||
+                lower.contains("spotify") -> "Reels & Video"
+            lower.contains("game") || lower.contains("pubg") ||
+                lower.contains("freefire") || lower.contains("roblox") ||
+                lower.contains("minecraft") -> "Games"
+            else -> "Other Apps"
+        }
     }
 
     fun allPrimaryPackages(): List<String> = entriesList.map { it.primaryPackage }

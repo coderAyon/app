@@ -198,4 +198,43 @@ class ReelsDetectorTest {
         )
         assertFalse(detector.checkAndTriggerDoomscrollBurst(nowMs))
     }
+
+    @Test
+    fun `counts Snapchat Spotlight and generic short-video feeds`() {
+        val snapSpotlight = ScreenUiContext(
+            viewIds = listOf("com.snapchat.android:id/spotlight_feed"),
+            textsAndDescriptions = listOf("Spotlight", "Subscribe", "Share"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.snapchat.android",
+                uiContext = snapSpotlight,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 1200,
+                nowElapsedMs = 3_000L
+            )
+        )
+
+        val unknownReelsApp = ScreenUiContext(
+            viewIds = listOf("com.example.reelsviewer:id/short_video_pager"),
+            textsAndDescriptions = listOf("Like", "Comment", "Share"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.example.shortreels",
+                uiContext = unknownReelsApp,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 1100,
+                nowElapsedMs = 6_000L
+            )
+        )
+    }
 }

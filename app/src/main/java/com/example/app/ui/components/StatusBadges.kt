@@ -1,6 +1,7 @@
 package com.example.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -68,11 +69,23 @@ fun GuardianCard(
     containerColor: Color = SlateCard,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(durationMillis = 260),
+        label = "cardBorder"
+    )
+    val animatedContainer by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = tween(durationMillis = 260),
+        label = "cardContainer"
+    )
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(durationMillis = 240)),
         shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        color = animatedContainer,
+        border = BorderStroke(1.dp, animatedBorder)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

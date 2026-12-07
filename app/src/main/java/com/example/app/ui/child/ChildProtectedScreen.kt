@@ -1,5 +1,11 @@
 package com.example.app.ui.child
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -99,13 +106,35 @@ fun ChildProtectedScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val shieldPulse = rememberInfiniteTransition(label = "childShieldPulse")
+            val shieldScale by shieldPulse.animateFloat(
+                initialValue = 0.96f,
+                targetValue = 1.05f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1600),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "shieldScale"
+            )
+            val animatedReelsCount by animateIntAsState(
+                targetValue = uiState.dailyReelsCount,
+                animationSpec = tween(500),
+                label = "childReelsAnim"
+            )
+            val animatedWellbeing by animateIntAsState(
+                targetValue = uiState.wellbeingScore,
+                animationSpec = tween(500),
+                label = "childWellbeingAnim"
+            )
+
             Spacer(modifier = Modifier.height(10.dp))
 
             Box(
                 modifier = Modifier
-                    .size(84.dp)
+                    .size(88.dp)
+                    .scale(shieldScale)
                     .clip(CircleShape)
-                    .background(EmeraldBg.copy(alpha = 0.7f)),
+                    .background(EmeraldBg.copy(alpha = 0.72f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -152,7 +181,7 @@ fun ChildProtectedScreen(
                 ) {
                     ProtectedStatColumn(
                         label = "Reels Watched",
-                        value = "${uiState.dailyReelsCount} / $reelsLimit",
+                        value = "$animatedReelsCount / $reelsLimit",
                         accent = IndigoSoft
                     )
                     ProtectedStatColumn(
@@ -162,7 +191,7 @@ fun ChildProtectedScreen(
                     )
                     ProtectedStatColumn(
                         label = "Wellbeing",
-                        value = "${uiState.wellbeingScore}/100",
+                        value = "$animatedWellbeing/100",
                         accent = if (uiState.wellbeingScore >= 75) EmeraldSafe else Color(0xFFF59E0B)
                     )
                     ProtectedStatColumn(

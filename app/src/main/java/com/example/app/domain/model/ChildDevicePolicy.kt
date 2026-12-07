@@ -98,7 +98,7 @@ data class ChildDevicePolicy(
     val blockedPackages: Set<String> = emptySet(),
     val internetBlockedPackages: Set<String> = emptySet(),
     val emergencyUnlockedUntilMs: Long = 0L,
-    val dnsFilterEnabled: Boolean = false,
+    val dnsFilterEnabled: Boolean = true,
     val blockSocialWeb: Boolean = true,
     val blockAdultDomains: Boolean = true,
     val blockedDomains: Set<String> = emptySet(),
@@ -136,6 +136,7 @@ data class ChildDevicePolicy(
 
         if (blockAdultDomains) {
             domains.addAll(BlockedDomainsCatalog.ADULT_AND_GAMBLING_DOMAINS)
+            domains.addAll(BlockedDomainsCatalog.DOH_BYPASS_DOMAINS)
         }
 
         if (blockSocialWeb || studyModeEnabled || cutAllSocialInternet || dailyReelsCount >= reelsLimit) {

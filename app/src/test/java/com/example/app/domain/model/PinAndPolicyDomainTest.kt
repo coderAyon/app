@@ -136,4 +136,23 @@ class PinAndPolicyDomainTest {
             )
         )
     }
+
+    @Test
+    fun `default policy enables DNS adult guard including DoH bypass domains`() {
+        val defaultPolicy = ChildDevicePolicy(childDeviceId = "c1", parentId = "p1")
+        assertTrue(defaultPolicy.dnsFilterEnabled)
+        val blockedDomains = defaultPolicy.effectiveBlockedDomains()
+        assertTrue("dns.google" in blockedDomains)
+        assertTrue("cloudflare-dns.com" in blockedDomains)
+        assertTrue("pornhub.com" in blockedDomains)
+    }
+
+    @Test
+    fun `expanded social catalog tracks snapchat x reddit likee and generic short-video apps`() {
+        assertTrue(SocialAppCatalog.isSocialPackage("com.snapchat.android"))
+        assertTrue(SocialAppCatalog.isShortFormCapablePackage("com.snapchat.android"))
+        assertTrue(SocialAppCatalog.isShortFormCapablePackage("video.like"))
+        assertTrue(SocialAppCatalog.isShortFormCapablePackage("com.josh.shortreels.app"))
+        assertFalse(SocialAppCatalog.isShortFormCapablePackage("org.telegram.messenger"))
+    }
 }

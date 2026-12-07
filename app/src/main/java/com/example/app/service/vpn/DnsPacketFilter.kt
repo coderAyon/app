@@ -85,9 +85,17 @@ object DnsPacketFilter {
         return labels.joinToString(".").lowercase()
     }
 
-    fun matchesBlockedDomain(queriedDomain: String, blockedDomains: Set<String>): Boolean {
+    fun matchesBlockedDomain(
+        queriedDomain: String,
+        blockedDomains: Set<String>,
+        blockAdultHeuristics: Boolean = false
+    ): Boolean {
         val clean = queriedDomain.trim().lowercase().trimEnd('.')
-        if (clean.isBlank() || blockedDomains.isEmpty()) return false
+        if (clean.isBlank()) return false
+        if (blockAdultHeuristics && com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost(clean)) {
+            return true
+        }
+        if (blockedDomains.isEmpty()) return false
         for (blocked in blockedDomains) {
             val b = blocked.trim().lowercase().trimEnd('.')
             if (b.isBlank()) continue

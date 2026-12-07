@@ -312,7 +312,7 @@ class FirebaseRepository(
             "blockedPackages" to emptyList<String>(),
             "internetBlockedPackages" to emptyList<String>(),
             "emergencyUnlockedUntilMs" to 0L,
-            "dnsFilterEnabled" to false,
+            "dnsFilterEnabled" to true,
             "blockSocialWeb" to true,
             "blockAdultDomains" to true,
             "blockedDomains" to emptyList<String>(),
@@ -742,19 +742,27 @@ class FirebaseRepository(
         batteryLevel: Int,
         isCharging: Boolean,
         activeAppPackage: String,
-        activeAppName: String
+        activeAppName: String,
+        extraAppUsageMs: Map<String, Long> = emptyMap()
     ): Result<Unit> = runCatching {
         if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
-        val socialUsageMap = dailyUsage.socialUsageMap()
+        val socialUsageMap = dailyUsage.socialUsageMap().toMutableMap().apply {
+            for ((pkg, ms) in extraAppUsageMs) {
+                val existing = this[pkg] ?: 0L
+                if (ms > existing) {
+                    this[pkg] = ms
+                }
+            }
+        }
         val wellbeingScore = WellbeingScorer.computeScore(
             dailyReelsCount = dailyUsage.dailyReelsCount,
             reelsLimit = reelsLimit,
             totalScreenTimeMs = dailyUsage.totalScreenTimeMs,
             doomscrollBurstsToday = dailyUsage.doomscrollBursts
         )
-        val serializedNetwork = networkStats.take(20).map { item ->
+        val serializedNetwork = networkStats.take(35).map { item ->
             mapOf(
                 "packageName" to item.packageName,
                 "appName" to item.appName,
@@ -997,7 +1005,7 @@ class FirebaseRepository(
             blockedPackages = blockedList,
             internetBlockedPackages = internetBlockedList,
             emergencyUnlockedUntilMs = doc.getLong("emergencyUnlockedUntilMs") ?: 0L,
-            dnsFilterEnabled = doc.getBoolean("dnsFilterEnabled") ?: false,
+            dnsFilterEnabled = doc.getBoolean("dnsFilterEnabled") ?: true,
             blockSocialWeb = doc.getBoolean("blockSocialWeb") ?: true,
             blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
             blockedDomains = blockedDomainsList,
@@ -1019,13 +1027,17 @@ class FirebaseRepository(
 
         val rawSocialMap = doc.get("socialAppUsageMs") as? Map<*, *>
         val socialUsage = buildMap {
-            for (app in SocialApp.entries) {
-                val value = if (isToday) {
-                    (rawSocialMap?.get(app.primaryPackage) as? Number)?.toLong() ?: 0L
-                } else {
-                    0L
+            if (isToday && rawSocialMap != null) {
+                for ((k, v) in rawSocialMap) {
+                    val pkg = k as? String ?: continue
+                    val value = (v as? Number)?.toLong() ?: 0L
+                    put(pkg, value)
                 }
-                put(app.primaryPackage, value)
+            }
+            for (app in SocialApp.entries) {
+                if (!containsKey(app.primaryPackage)) {
+                    put(app.primaryPackage, 0L)
+                }
             }
         }
 

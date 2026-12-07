@@ -1,5 +1,6 @@
 package com.example.app.service.accessibility
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,5 +63,47 @@ class AntiTamperDetectorTest {
                 isTamperBypassActive = false
             )
         )
+    }
+
+    @Test
+    fun `blocks sticky uninstall and clear data confirmation dialogs without app title repeated`() {
+        val clearDataModal = listOf("Delete app data?", "All of this app's data will be deleted permanently.", "Cancel", "Delete")
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = clearDataModal,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 14_000L
+            )
+        )
+
+        val oemUninstallModal = listOf("Do you want to uninstall this app?", "Cancel", "OK")
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.samsung.android.packageinstaller",
+                screenTexts = oemUninstallModal,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 18_500L
+            )
+        )
+
+        // Expired context (> 20s) for another unrelated app must NOT falsely trigger
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = oemUninstallModal,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 35_000L
+            )
+        )
+
+        assertEquals("app uninstall", AntiTamperDetector.describeTamperAction(listOf("Do you want to uninstall this app?")))
+        assertEquals("clearing app data", AntiTamperDetector.describeTamperAction(listOf("Delete app data?", "Clear storage")))
     }
 }

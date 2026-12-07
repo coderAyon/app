@@ -1,5 +1,11 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -393,34 +399,51 @@ fun ParentDashboardScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
-                    when (selectedTab) {
-                        0 -> OverviewTab(
-                            child = activeChild,
-                            allDevices = uiState.pairedDevices,
-                            sevenDayLogs = uiState.sevenDayLogs,
-                            pendingBonusRequests = uiState.pendingBonusRequests,
-                            onSelectChild = onSelectChild,
-                            onEditDevice = onOpenEditDevice,
-                            onOpenAllDevices = onOpenAllDevicesSheet,
-                            onRespondToBonusRequest = onRespondToBonusRequest,
-                            onToggleDeviceLock = onToggleDeviceLock,
-                            onToggleStudyMode = onToggleStudyMode,
-                            onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
-                            onToggleDoomscrollGuard = onToggleDoomscrollGuard,
-                            onOpenSchedules = onOpenSchedulesSheet
-                        )
-                        1 -> SocialControlTab(
-                            child = activeChild,
-                            onApplyReelsLimit = onApplyReelsLimit,
-                            onToggleAppLock = onToggleAppLock
-                        )
-                        2 -> NetworkMonitorTab(
-                            child = activeChild,
-                            onToggleInternetKillSwitch = onToggleInternetKillSwitch,
-                            onUpdateDnsShield = onUpdateDnsShield,
-                            onAddBlockedDomain = onAddBlockedDomain,
-                            onRemoveBlockedDomain = onRemoveBlockedDomain
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab to activeChild.policy.childDeviceId,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 20 }) togetherWith
+                                fadeOut(tween(150))
+                        },
+                        label = "parentDashboardTabTransition"
+                    ) { (tab, _) ->
+                        when (tab) {
+                            0 -> OverviewTab(
+                                child = activeChild,
+                                allDevices = uiState.pairedDevices,
+                                sevenDayLogs = uiState.sevenDayLogs,
+                                pendingBonusRequests = uiState.pendingBonusRequests,
+                                onSelectChild = onSelectChild,
+                                onEditDevice = onOpenEditDevice,
+                                onOpenAllDevices = onOpenAllDevicesSheet,
+                                onRespondToBonusRequest = onRespondToBonusRequest,
+                                onToggleDeviceLock = onToggleDeviceLock,
+                                onToggleStudyMode = onToggleStudyMode,
+                                onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
+                                onToggleSafeBrowsing = { enabled ->
+                                    onUpdateDnsShield(
+                                        enabled,
+                                        activeChild.policy.blockSocialWeb,
+                                        enabled,
+                                        activeChild.policy.blockedDomains
+                                    )
+                                },
+                                onToggleDoomscrollGuard = onToggleDoomscrollGuard,
+                                onOpenSchedules = onOpenSchedulesSheet
+                            )
+                            1 -> SocialControlTab(
+                                child = activeChild,
+                                onApplyReelsLimit = onApplyReelsLimit,
+                                onToggleAppLock = onToggleAppLock
+                            )
+                            2 -> NetworkMonitorTab(
+                                child = activeChild,
+                                onToggleInternetKillSwitch = onToggleInternetKillSwitch,
+                                onUpdateDnsShield = onUpdateDnsShield,
+                                onAddBlockedDomain = onAddBlockedDomain,
+                                onRemoveBlockedDomain = onRemoveBlockedDomain
+                            )
+                        }
                     }
                 }
             }

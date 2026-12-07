@@ -78,7 +78,8 @@ class PolicyEnforcementCoordinator(
             SmartControlVpnService.startOrUpdate(
                 context = appContext,
                 blockedPackages = internetBlocked,
-                blockedDomains = blockedDomains
+                blockedDomains = blockedDomains,
+                blockAdultHeuristics = policy.dnsFilterEnabled && policy.blockAdultDomains
             )
         } else {
             SmartControlVpnService.stop(appContext)

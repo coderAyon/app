@@ -1,0 +1,97 @@
+package com.example.app.service.accessibility
+
+import com.example.app.domain.model.ChildDevicePolicy
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BrowserGuardDetectorTest {
+
+    private val defaultPolicy = ChildDevicePolicy(
+        childDeviceId = "child_1",
+        parentId = "parent_1",
+        blockAdultDomains = true,
+        blockSocialWeb = false
+    )
+
+    @Test
+    fun `blocks adult searches and sites in Chrome Incognito and any third-party browser`() {
+        val chromeIncognito = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf(
+                "You've gone incognito",
+                "https://www.google.com/search?q=free+porn+videos&oq=free+porn"
+            ),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=free+porn+videos&oq=free+porn")
+        )
+
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = chromeIncognito,
+            policy = defaultPolicy,
+            dailyReelsCount = 5
+        )
+        assertTrue(decision.blocked)
+        assertTrue(decision.isAdultContent)
+        assertTrue(decision.isIncognitoDetected)
+
+        val firefoxPrivate = ScreenUiContext(
+            viewIds = listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view"),
+            textsAndDescriptions = listOf("Private Browsing", "example.xxx/videos"),
+            classNames = listOf("android.widget.TextView")
+        )
+        val firefoxDecision = BrowserGuardDetector.evaluate(
+            packageName = "org.mozilla.firefox",
+            uiContext = firefoxPrivate,
+            policy = defaultPolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue(firefoxDecision.blocked)
+        assertTrue(firefoxDecision.isAdultContent)
+        assertTrue(firefoxDecision.isIncognitoDetected)
+    }
+
+    @Test
+    fun `never blocks safe words with accidental adult substrings`() {
+        val safeSearch = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf(
+                "https://www.google.com/search?q=sussex+university+classic+cocktail+analytics",
+                "Sussex University",
+                "Classic cocktail recipe",
+                "Sex determination in biology textbook"
+            ),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=sussex+university+classic+cocktail+analytics")
+        )
+
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = safeSearch,
+            policy = defaultPolicy,
+            dailyReelsCount = 10
+        )
+        assertFalse(decision.blocked)
+    }
+
+    @Test
+    fun `blocks social web bypass in browser when blockSocialWeb or app block active`() {
+        val socialPolicy = defaultPolicy.copy(blockSocialWeb = true)
+        val youtubeShortsInBrave = ScreenUiContext(
+            viewIds = listOf("com.brave.browser:id/url_bar"),
+            textsAndDescriptions = listOf("m.youtube.com/shorts/xyz"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("m.youtube.com/shorts/xyz")
+        )
+
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = "com.brave.browser",
+            uiContext = youtubeShortsInBrave,
+            policy = socialPolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue(decision.blocked)
+        assertFalse(decision.isAdultContent)
+    }
+}

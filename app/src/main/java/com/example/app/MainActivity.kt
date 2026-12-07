@@ -7,8 +7,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,115 +71,136 @@ private fun ShieldGuardAppRoot(
 ) {
     val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
 
-    when (activeRole) {
-        AppRole.UNASSIGNED -> {
-            RoleSelectionScreen(
-                onSelectParent = { container.preferences.setRole(AppRole.PARENT) },
-                onSelectChild = { container.preferences.setRole(AppRole.CHILD) }
-            )
-        }
-
-        AppRole.PARENT -> {
-            val parentVm: ParentViewModel = viewModel(
-                factory = ParentViewModel.Factory(
-                    preferences = container.preferences,
-                    firebaseRepository = container.firebaseRepository,
-                    presenceManager = container.presenceManager
-                )
-            )
-            val uiState by parentVm.uiState.collectAsStateWithLifecycle()
-
-            if (uiState.authStage != ParentAuthStage.AUTHENTICATED) {
-                ParentAuthScreen(
-                    uiState = uiState,
-                    onSignIn = parentVm::signIn,
-                    onRegister = parentVm::register,
-                    onCreatePin = parentVm::createParentPin,
-                    onVerifyPin = parentVm::verifyParentPin,
-                    onBackToRoles = parentVm::switchRoleWithoutSignOut,
-                    onSignOut = parentVm::signOutAndSwitchRole
-                )
-            } else {
-                ParentDashboardScreen(
-                    uiState = uiState,
-                    onSelectChild = parentVm::selectChild,
-                    onOpenPairSheet = parentVm::openPairSheet,
-                    onClosePairSheet = parentVm::closePairSheet,
-                    onRegeneratePairCode = parentVm::regeneratePairingCode,
-                    onOpenProfileSheet = parentVm::openProfileSheet,
-                    onCloseProfileSheet = parentVm::closeProfileSheet,
-                    onSaveProfile = parentVm::saveParentProfile,
-                    onOpenEditDevice = parentVm::openEditDeviceSheet,
-                    onCloseEditDevice = parentVm::closeEditDeviceSheet,
-                    onSaveDeviceProfile = parentVm::saveChildDeviceProfile,
-                    onOpenAlertsSheet = parentVm::openAlertsSheet,
-                    onCloseAlertsSheet = parentVm::closeAlertsSheet,
-                    onOpenSchedulesSheet = parentVm::openSchedulesSheet,
-                    onCloseSchedulesSheet = parentVm::closeSchedulesSheet,
-                    onSaveSchedules = parentVm::saveSchedules,
-                    onOpenAllDevicesSheet = parentVm::openAllDevicesSheet,
-                    onCloseAllDevicesSheet = parentVm::closeAllDevicesSheet,
-                    onRespondToBonusRequest = parentVm::respondToBonusRequest,
-                    onToggleDeviceLock = parentVm::setDeviceLocked,
-                    onToggleStudyMode = parentVm::setStudyMode,
-                    onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
-                    onToggleDoomscrollGuard = parentVm::setDoomscrollGuard,
-                    onApplyReelsLimit = parentVm::applyReelsLimit,
-                    onToggleAppLock = parentVm::toggleAppLock,
-                    onToggleInternetKillSwitch = parentVm::toggleInternetKillSwitch,
-                    onUpdateDnsShield = parentVm::updateDnsShield,
-                    onAddBlockedDomain = parentVm::addBlockedDomain,
-                    onRemoveBlockedDomain = parentVm::removeBlockedDomain,
-                    onUnlinkChild = parentVm::unlinkSelectedChild,
-                    onDismissBanner = parentVm::dismissBanner,
-                    onSwitchRole = parentVm::switchRoleWithoutSignOut,
-                    onSignOut = parentVm::signOutAndSwitchRole
+    AnimatedContent(
+        targetState = activeRole,
+        transitionSpec = {
+            (fadeIn(tween(260)) + scaleIn(initialScale = 0.98f, animationSpec = tween(260))) togetherWith
+                fadeOut(tween(180))
+        },
+        label = "roleRootTransition"
+    ) { role ->
+        when (role) {
+            AppRole.UNASSIGNED -> {
+                RoleSelectionScreen(
+                    onSelectParent = { container.preferences.setRole(AppRole.PARENT) },
+                    onSelectChild = { container.preferences.setRole(AppRole.CHILD) }
                 )
             }
-        }
 
-        AppRole.CHILD -> {
-            val childVm: ChildViewModel = viewModel(
-                factory = ChildViewModel.Factory(
-                    application = activityContext.application,
-                    preferences = container.preferences,
-                    policyDao = container.policyDao,
-                    dailyUsageDao = container.dailyUsageDao,
-                    firebaseRepository = container.firebaseRepository,
-                    usageStatsCollector = container.usageStatsCollector,
-                    childUnlinkManager = container.childUnlinkManager
+            AppRole.PARENT -> {
+                val parentVm: ParentViewModel = viewModel(
+                    factory = ParentViewModel.Factory(
+                        preferences = container.preferences,
+                        firebaseRepository = container.firebaseRepository,
+                        presenceManager = container.presenceManager
+                    )
                 )
-            )
-            val uiState by childVm.uiState.collectAsStateWithLifecycle()
+                val uiState by parentVm.uiState.collectAsStateWithLifecycle()
 
-            when (uiState.stage) {
-                ChildScreenStage.PAIRING -> {
-                    ChildPairingScreen(
-                        uiState = uiState,
-                        onPairSubmitted = childVm::pairWithCodeOrQr,
-                        onBackToRoles = childVm::switchRoleBeforePairing
-                    )
-                }
-
-                ChildScreenStage.SETUP_WIZARD -> {
-                    BackHandler(enabled = container.preferences.isChildSetupComplete()) {
-                        childVm.closeSetupReviewIfAlreadyComplete()
+                AnimatedContent(
+                    targetState = uiState.authStage != ParentAuthStage.AUTHENTICATED,
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    label = "parentAuthTransition"
+                ) { needsAuth ->
+                    if (needsAuth) {
+                        ParentAuthScreen(
+                            uiState = uiState,
+                            onSignIn = parentVm::signIn,
+                            onRegister = parentVm::register,
+                            onCreatePin = parentVm::createParentPin,
+                            onVerifyPin = parentVm::verifyParentPin,
+                            onBackToRoles = parentVm::switchRoleWithoutSignOut,
+                            onSignOut = parentVm::signOutAndSwitchRole
+                        )
+                    } else {
+                        ParentDashboardScreen(
+                            uiState = uiState,
+                            onSelectChild = parentVm::selectChild,
+                            onOpenPairSheet = parentVm::openPairSheet,
+                            onClosePairSheet = parentVm::closePairSheet,
+                            onRegeneratePairCode = parentVm::regeneratePairingCode,
+                            onOpenProfileSheet = parentVm::openProfileSheet,
+                            onCloseProfileSheet = parentVm::closeProfileSheet,
+                            onSaveProfile = parentVm::saveParentProfile,
+                            onOpenEditDevice = parentVm::openEditDeviceSheet,
+                            onCloseEditDevice = parentVm::closeEditDeviceSheet,
+                            onSaveDeviceProfile = parentVm::saveChildDeviceProfile,
+                            onOpenAlertsSheet = parentVm::openAlertsSheet,
+                            onCloseAlertsSheet = parentVm::closeAlertsSheet,
+                            onOpenSchedulesSheet = parentVm::openSchedulesSheet,
+                            onCloseSchedulesSheet = parentVm::closeSchedulesSheet,
+                            onSaveSchedules = parentVm::saveSchedules,
+                            onOpenAllDevicesSheet = parentVm::openAllDevicesSheet,
+                            onCloseAllDevicesSheet = parentVm::closeAllDevicesSheet,
+                            onRespondToBonusRequest = parentVm::respondToBonusRequest,
+                            onToggleDeviceLock = parentVm::setDeviceLocked,
+                            onToggleStudyMode = parentVm::setStudyMode,
+                            onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
+                            onToggleDoomscrollGuard = parentVm::setDoomscrollGuard,
+                            onApplyReelsLimit = parentVm::applyReelsLimit,
+                            onToggleAppLock = parentVm::toggleAppLock,
+                            onToggleInternetKillSwitch = parentVm::toggleInternetKillSwitch,
+                            onUpdateDnsShield = parentVm::updateDnsShield,
+                            onAddBlockedDomain = parentVm::addBlockedDomain,
+                            onRemoveBlockedDomain = parentVm::removeBlockedDomain,
+                            onUnlinkChild = parentVm::unlinkSelectedChild,
+                            onDismissBanner = parentVm::dismissBanner,
+                            onSwitchRole = parentVm::switchRoleWithoutSignOut,
+                            onSignOut = parentVm::signOutAndSwitchRole
+                        )
                     }
-                    ChildSetupWizardScreen(
-                        uiState = uiState,
-                        onRefreshPermissions = childVm::refreshPermissions,
-                        onCompleteSetup = childVm::completeSetupWizard
-                    )
                 }
+            }
 
-                ChildScreenStage.PROTECTED_IDLE -> {
-                    ChildProtectedScreen(
-                        uiState = uiState,
-                        onRequestBonusReels = childVm::requestBonusReelsFromParent,
-                        onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
-                        onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
-                        onClearPinError = childVm::clearPinError
+            AppRole.CHILD -> {
+                val childVm: ChildViewModel = viewModel(
+                    factory = ChildViewModel.Factory(
+                        application = activityContext.application,
+                        preferences = container.preferences,
+                        policyDao = container.policyDao,
+                        dailyUsageDao = container.dailyUsageDao,
+                        firebaseRepository = container.firebaseRepository,
+                        usageStatsCollector = container.usageStatsCollector,
+                        childUnlinkManager = container.childUnlinkManager
                     )
+                )
+                val uiState by childVm.uiState.collectAsStateWithLifecycle()
+
+                AnimatedContent(
+                    targetState = uiState.stage,
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    label = "childStageTransition"
+                ) { stage ->
+                    when (stage) {
+                        ChildScreenStage.PAIRING -> {
+                            ChildPairingScreen(
+                                uiState = uiState,
+                                onPairSubmitted = childVm::pairWithCodeOrQr,
+                                onBackToRoles = childVm::switchRoleBeforePairing
+                            )
+                        }
+
+                        ChildScreenStage.SETUP_WIZARD -> {
+                            BackHandler(enabled = container.preferences.isChildSetupComplete()) {
+                                childVm.closeSetupReviewIfAlreadyComplete()
+                            }
+                            ChildSetupWizardScreen(
+                                uiState = uiState,
+                                onRefreshPermissions = childVm::refreshPermissions,
+                                onCompleteSetup = childVm::completeSetupWizard
+                            )
+                        }
+
+                        ChildScreenStage.PROTECTED_IDLE -> {
+                            ChildProtectedScreen(
+                                uiState = uiState,
+                                onRequestBonusReels = childVm::requestBonusReelsFromParent,
+                                onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
+                                onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
+                                onClearPinError = childVm::clearPinError
+                            )
+                        }
+                    }
                 }
             }
         }

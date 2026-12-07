@@ -160,11 +160,11 @@ fun NetworkMonitorTab(
                     }
                     Column {
                         Text(
-                            text = "Web & Browser Shield",
+                            text = "Safe Browsing & Web Shield",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Blocks social & adult sites even inside Chrome",
+                            text = "Blocks adult searches, sites & social bypasses in Chrome & Incognito",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )

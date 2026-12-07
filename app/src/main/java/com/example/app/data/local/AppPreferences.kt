@@ -288,7 +288,7 @@ class AppPreferences(context: Context) {
                     cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
                     blockedPackages = decodeCsvSet(obj.optString("blockedPackagesCsv")),
                     internetBlockedPackages = decodeCsvSet(obj.optString("internetBlockedPackagesCsv")),
-                    dnsFilterEnabled = obj.optBoolean("dnsFilterEnabled", false),
+                    dnsFilterEnabled = obj.optBoolean("dnsFilterEnabled", true),
                     blockSocialWeb = obj.optBoolean("blockSocialWeb", true),
                     blockAdultDomains = obj.optBoolean("blockAdultDomains", true),
                     blockedDomains = decodeCsvSet(obj.optString("blockedDomainsCsv")),

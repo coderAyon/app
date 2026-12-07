@@ -4,6 +4,8 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
@@ -18,7 +20,8 @@ data class ScreenTimeSnapshot(
     val youtubeTimeMs: Long,
     val tiktokTimeMs: Long,
     val currentForegroundPackage: String,
-    val currentForegroundName: String
+    val currentForegroundName: String,
+    val packageUsageMs: Map<String, Long> = emptyMap()
 )
 
 class UsageStatsCollector(private val context: Context) {
@@ -109,16 +112,33 @@ class UsageStatsCollector(private val context: Context) {
         var instagramMs = 0L
         var youtubeMs = 0L
         var tiktokMs = 0L
+        val canonicalUsage = LinkedHashMap<String, Long>()
 
         for ((pkg, duration) in perPackageMs) {
             if (pkg == context.packageName || pkg == "com.android.systemui") continue
             totalMs += duration
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
+            canonicalUsage[canonicalPkg] = (canonicalUsage[canonicalPkg] ?: 0L) + duration
             when (SocialAppCatalog.findByPackage(pkg)) {
                 SocialApp.FACEBOOK -> facebookMs += duration
                 SocialApp.INSTAGRAM -> instagramMs += duration
                 SocialApp.YOUTUBE -> youtubeMs += duration
                 SocialApp.TIKTOK -> tiktokMs += duration
-                null -> Unit
+                else -> Unit
+            }
+        }
+
+        // Guarantee canonical tracked apps always exist in the map, plus top active user apps.
+        val sortedExtra = canonicalUsage.entries
+            .sortedByDescending { it.value }
+            .take(35)
+        val exposedUsageMap = LinkedHashMap<String, Long>()
+        for (app in SocialAppCatalog.entriesList) {
+            exposedUsageMap[app.primaryPackage] = canonicalUsage[app.primaryPackage] ?: 0L
+        }
+        for ((pkg, ms) in sortedExtra) {
+            if (pkg !in exposedUsageMap && !isInfrastructurePackage(pkg)) {
+                exposedUsageMap[pkg] = ms
             }
         }
 
@@ -135,8 +155,61 @@ class UsageStatsCollector(private val context: Context) {
             youtubeTimeMs = youtubeMs,
             tiktokTimeMs = tiktokMs,
             currentForegroundPackage = latestResumedPackage,
-            currentForegroundName = appName
+            currentForegroundName = appName,
+            packageUsageMs = exposedUsageMap
         )
+    }
+
+    fun listInstalledUserPackages(): List<Pair<String, String>> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+        }.getOrDefault(emptyList())
+
+        val result = LinkedHashMap<String, String>()
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (pkg == context.packageName || isInfrastructurePackage(pkg)) continue
+            val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+            if (result.containsKey(canonical)) continue
+            val appInfo = info.activityInfo?.applicationInfo
+            val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val keep = !isSystem || SocialAppCatalog.isSocialPackage(canonical) ||
+                SocialAppCatalog.isShortFormCapablePackage(canonical) ||
+                BrowserGuardDetector_isBrowser(canonical)
+            if (keep) {
+                result[canonical] = resolveAppLabel(canonical)
+            }
+        }
+        return result.entries.map { it.key to it.value }
+    }
+
+    private fun BrowserGuardDetector_isBrowser(pkg: String): Boolean {
+        return com.example.app.service.accessibility.BrowserGuardDetector.isBrowserOrSearchPackage(pkg)
+    }
+
+    private fun isInfrastructurePackage(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        return lower == "com.android.settings" ||
+            lower == "com.android.systemui" ||
+            lower.contains("packageinstaller") ||
+            lower.contains("permissioncontroller") ||
+            lower.contains("launcher") ||
+            lower == "com.miui.home" ||
+            lower == "com.android.dialer" ||
+            lower == "com.google.android.dialer" ||
+            lower == "com.android.contacts" ||
+            lower == "com.android.phone" ||
+            lower == "com.google.android.gms" ||
+            lower == "com.google.android.gsf" ||
+            lower.contains("inputmethod") ||
+            lower.contains("gboard")
     }
 
     fun resolveAppLabel(packageName: String): String {

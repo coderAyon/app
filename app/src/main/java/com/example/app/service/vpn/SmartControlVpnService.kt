@@ -45,6 +45,7 @@ class SmartControlVpnService : VpnService() {
     private var packetLoopJob: Job? = null
     private var currentBlockedPackages: Set<String> = emptySet()
     private var currentBlockedDomains: Set<String> = emptySet()
+    private var currentBlockAdultHeuristics: Boolean = true
     private val tunWriteLock = Any()
     private val upstreamDnsLimiter = Semaphore(24)
     private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
@@ -64,13 +65,14 @@ class SmartControlVpnService : VpnService() {
             ACTION_START_OR_UPDATE, null -> {
                 val packages = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PACKAGES)?.toSet() ?: emptySet()
                 val domains = intent?.getStringArrayListExtra(EXTRA_BLOCKED_DOMAINS)?.toSet() ?: emptySet()
+                val adultHeuristics = intent?.getBooleanExtra(EXTRA_BLOCK_ADULT_HEURISTICS, true) ?: true
                 if (packages.isEmpty() && domains.isEmpty()) {
                     stopVpnTunnel()
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 startForegroundWithNotification(packages.size, domains.size)
-                establishOrRebuildTunnel(packages, domains)
+                establishOrRebuildTunnel(packages, domains, adultHeuristics)
             }
         }
         return START_STICKY
@@ -91,10 +93,12 @@ class SmartControlVpnService : VpnService() {
 
     private fun establishOrRebuildTunnel(
         requestedPackages: Set<String>,
-        requestedDomains: Set<String>
+        requestedDomains: Set<String>,
+        blockAdultHeuristics: Boolean
     ) {
         if (requestedPackages == currentBlockedPackages &&
             requestedDomains == currentBlockedDomains &&
+            blockAdultHeuristics == currentBlockAdultHeuristics &&
             vpnInterface != null
         ) {
             return
@@ -111,7 +115,7 @@ class SmartControlVpnService : VpnService() {
         if (requestedDomains.isEmpty()) {
             startPerAppSinkholeMode(requestedPackages)
         } else {
-            startDnsShieldMode(requestedPackages, requestedDomains)
+            startDnsShieldMode(requestedPackages, requestedDomains, blockAdultHeuristics)
         }
     }
 
@@ -178,7 +182,8 @@ class SmartControlVpnService : VpnService() {
 
     private fun startDnsShieldMode(
         requestedPackages: Set<String>,
-        requestedDomains: Set<String>
+        requestedDomains: Set<String>,
+        blockAdultHeuristics: Boolean
     ) {
         val builder = Builder()
             .setSession("ShieldGuard DNS & Web Shield")
@@ -199,6 +204,7 @@ class SmartControlVpnService : VpnService() {
         vpnInterface = tun
         currentBlockedPackages = requestedPackages
         currentBlockedDomains = requestedDomains
+        currentBlockAdultHeuristics = blockAdultHeuristics
         _blockedPackagesFlow.value = requestedPackages
         _blockedDomainsFlow.value = requestedDomains
         _isVpnRunning.value = true
@@ -214,7 +220,12 @@ class SmartControlVpnService : VpnService() {
                     if (readBytes == 0) continue
 
                     val parsed = DnsPacketFilter.parseIpv4UdpDnsQuery(buffer, readBytes) ?: continue
-                    if (DnsPacketFilter.matchesBlockedDomain(parsed.queriedDomain, currentBlockedDomains)) {
+                    if (DnsPacketFilter.matchesBlockedDomain(
+                            queriedDomain = parsed.queriedDomain,
+                            blockedDomains = currentBlockedDomains,
+                            blockAdultHeuristics = currentBlockAdultHeuristics
+                        )
+                    ) {
                         val responseBytes = DnsPacketFilter.buildBlockedDnsResponse(parsed)
                         writeToTun(tun, output, responseBytes)
                         reportBlockedDomainAttempt(parsed.queriedDomain)
@@ -370,6 +381,7 @@ class SmartControlVpnService : VpnService() {
         const val ACTION_STOP = "com.example.app.vpn.STOP"
         const val EXTRA_BLOCKED_PACKAGES = "extra_blocked_packages"
         const val EXTRA_BLOCKED_DOMAINS = "extra_blocked_domains"
+        const val EXTRA_BLOCK_ADULT_HEURISTICS = "extra_block_adult_heuristics"
 
         private const val VIRTUAL_DNS_IP = "10.111.222.2"
         private const val CHANNEL_ID = "shieldguard_vpn_channel"
@@ -388,7 +400,8 @@ class SmartControlVpnService : VpnService() {
         fun startOrUpdate(
             context: Context,
             blockedPackages: Set<String>,
-            blockedDomains: Set<String> = emptySet()
+            blockedDomains: Set<String> = emptySet(),
+            blockAdultHeuristics: Boolean = true
         ) {
             if (blockedPackages.isEmpty() && blockedDomains.isEmpty()) {
                 stop(context)
@@ -399,6 +412,7 @@ class SmartControlVpnService : VpnService() {
                 action = ACTION_START_OR_UPDATE
                 putStringArrayListExtra(EXTRA_BLOCKED_PACKAGES, ArrayList(blockedPackages))
                 putStringArrayListExtra(EXTRA_BLOCKED_DOMAINS, ArrayList(blockedDomains))
+                putExtra(EXTRA_BLOCK_ADULT_HEURISTICS, blockAdultHeuristics)
             }
             ContextCompat.startForegroundService(context, intent)
         }

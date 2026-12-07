@@ -28,6 +28,11 @@ class DnsPacketFilterTest {
         assertTrue(DnsPacketFilter.matchesBlockedDomain("WWW.PORNHUB.COM.", blocked))
         assertFalse(DnsPacketFilter.matchesBlockedDomain("myyoutube.com", blocked))
         assertFalse(DnsPacketFilter.matchesBlockedDomain("wikipedia.org", blocked))
+
+        assertTrue(DnsPacketFilter.matchesBlockedDomain("newsite.xxx", emptySet(), blockAdultHeuristics = true))
+        assertTrue(DnsPacketFilter.matchesBlockedDomain("video.porn", emptySet(), blockAdultHeuristics = true))
+        assertFalse(DnsPacketFilter.matchesBlockedDomain("sussex.ac.uk", emptySet(), blockAdultHeuristics = true))
+        assertFalse(DnsPacketFilter.matchesBlockedDomain("classic.com", emptySet(), blockAdultHeuristics = true))
     }
 
     @Test

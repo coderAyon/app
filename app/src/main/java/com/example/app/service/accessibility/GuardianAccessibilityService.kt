@@ -19,6 +19,7 @@ import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,10 +39,18 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastTamperActionElapsedMs: Long = 0L
 
     @Volatile
+    private var lastTamperAlertElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastShieldGuardContextElapsedMs: Long = 0L
+
+    @Volatile
     private var lastContentScanElapsedMs: Long = 0L
 
     @Volatile
     private var lastReelsLimitAlertDate: String = ""
+
+    private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -68,18 +77,69 @@ class GuardianAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 currentForegroundPackage = eventPkg
-                val uiContext = extractUiContext(rootInActiveWindow)
+                val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                 handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed)
             }
 
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                val needsImmediateTamperCheck =
+                    AntiTamperDetector.isSettingsOrInstallerPackage(activePkg) ||
+                        AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
+                        AntiTamperDetector.isPlayStorePackage(activePkg)
+                if (needsImmediateTamperCheck ||
+                    AntiTamperDetector.isLauncherUninstallContext(eventPkg, extractEventTexts(event))
+                ) {
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
+                    trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    if (needsImmediateTamperCheck) {
+                        val checkPkg = if (AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg)) eventPkg else activePkg
+                        checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                    }
+                } else if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
+                    if (nowElapsed - lastContentScanElapsedMs >= 180L) {
+                        lastContentScanElapsedMs = nowElapsed
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        checkBrowserGuardAsync(activePkg, uiContext)
+                    }
+                }
+            }
+
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg) ||
+                    BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
+                ) {
+                    if (nowElapsed - lastContentScanElapsedMs >= 180L) {
+                        lastContentScanElapsedMs = nowElapsed
+                        val targetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        checkBrowserGuardAsync(targetPkg, uiContext)
+                    }
+                }
+            }
+
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (AntiTamperDetector.isSettingsOrInstallerPackage(activePkg) ||
+                    AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
+                    AntiTamperDetector.isPlayStorePackage(activePkg)
+                ) {
+                    val checkPkg = if (AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg)) eventPkg else activePkg
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                    return
+                }
+
                 if (nowElapsed - lastContentScanElapsedMs < CONTENT_SCAN_THROTTLE_MS) return
                 lastContentScanElapsedMs = nowElapsed
-                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
-                if (AntiTamperDetector.isSettingsOrInstallerPackage(activePkg)) {
-                    val uiContext = extractUiContext(rootInActiveWindow)
-                    checkAntiTamper(activePkg, uiContext, nowElapsed)
-                } else if (SocialAppCatalog.isSocialPackage(activePkg)) {
+                if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                    checkBrowserGuardAsync(activePkg, uiContext)
+                } else if (SocialAppCatalog.isShortFormCapablePackage(activePkg)) {
                     val uiContext = extractUiContext(rootInActiveWindow)
                     if (reelsDetector.updateConfirmedContext(activePkg, uiContext, nowElapsed)) {
                         checkReelsLimitReachedAsync()
@@ -88,12 +148,12 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                val activePkg = if (SocialAppCatalog.isSocialPackage(eventPkg)) {
+                val activePkg = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
                     eventPkg
                 } else {
                     currentForegroundPackage
                 }
-                if (!SocialAppCatalog.isSocialPackage(activePkg)) return
+                if (!SocialAppCatalog.isShortFormCapablePackage(activePkg)) return
 
                 val uiContext = extractUiContext(rootInActiveWindow)
                 val shouldCount = reelsDetector.shouldCountReelScroll(
@@ -120,7 +180,9 @@ class GuardianAccessibilityService : AccessibilityService() {
         uiContext: ScreenUiContext,
         nowElapsed: Long
     ) {
-        if (AntiTamperDetector.isSettingsOrInstallerPackage(pkg)) {
+        if (AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
+            AntiTamperDetector.isPlayStorePackage(pkg)
+        ) {
             checkAntiTamper(pkg, uiContext, nowElapsed)
             return
         }
@@ -162,7 +224,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
-            if (SocialAppCatalog.isSocialPackage(pkg) && !container.preferences.isTamperBypassActive(now)) {
+            if (BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
+                !container.preferences.isTamperBypassActive(now)
+            ) {
+                evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
+            }
+
+            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isTamperBypassActive(now)) {
                 if (policy.isMindfulBreakActive(now)) {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
@@ -172,6 +240,81 @@ class GuardianAccessibilityService : AccessibilityService() {
                     enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, currentReels)
                 }
             }
+        }
+    }
+
+    private fun checkBrowserGuardAsync(pkg: String, uiContext: ScreenUiContext) {
+        serviceScope.launch {
+            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            val now = System.currentTimeMillis()
+            if (container.preferences.isTamperBypassActive(now)) return@launch
+            val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+            val currentReels = todayUsage?.dailyReelsCount ?: 0
+            evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
+        }
+    }
+
+    private suspend fun evaluateBrowserPolicyAndBlock(
+        pkg: String,
+        uiContext: ScreenUiContext,
+        policy: com.example.app.domain.model.ChildDevicePolicy,
+        currentReels: Int,
+        now: Long
+    ) {
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = pkg,
+            uiContext = uiContext,
+            policy = policy,
+            dailyReelsCount = currentReels,
+            nowMs = now
+        )
+        if (!decision.blocked) return
+
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
+                blockedTarget = decision.matchedTarget,
+                isAdultContent = decision.isAdultContent,
+                onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                onParentOverride = {
+                    container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                }
+            )
+        }
+
+        val alertKey = "${decision.matchedTarget.lowercase()}_${decision.isIncognitoDetected}"
+        val prevAlert = lastBrowserAlertAt[alertKey] ?: 0L
+        if (now - prevAlert >= BROWSER_ALERT_COOLDOWN_MS && container.preferences.isChildPaired()) {
+            lastBrowserAlertAt[alertKey] = now
+            val childId = container.preferences.getOrCreateChildDeviceId()
+            val surface = if (decision.isIncognitoDetected) "Incognito / Private Mode" else "Browser"
+            container.firebaseRepository.pushSecurityAlert(
+                childDeviceId = childId,
+                alert = SecurityAlert(
+                    type = SecurityAlertType.WEBSITE_BLOCKED,
+                    title = if (decision.isAdultContent) {
+                        "Adult Content Search Blocked"
+                    } else {
+                        "Restricted Website Blocked"
+                    },
+                    detail = "Blocked \"${decision.matchedTarget}\" in $surface ($pkg)",
+                    timestamp = now
+                )
+            )
+        }
+    }
+
+    private fun trackShieldGuardSettingsContext(
+        pkg: String,
+        uiContext: ScreenUiContext,
+        nowElapsed: Long
+    ) {
+        val relevantPkg = AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
+            AntiTamperDetector.isPlayStorePackage(pkg) ||
+            AntiTamperDetector.isLauncherUninstallContext(pkg, uiContext.textsAndDescriptions)
+        if (relevantPkg && AntiTamperDetector.mentionsProtectedApp(uiContext.textsAndDescriptions)) {
+            lastShieldGuardContextElapsedMs = nowElapsed
         }
     }
 
@@ -185,20 +328,47 @@ class GuardianAccessibilityService : AccessibilityService() {
             packageName = pkg,
             screenTexts = uiContext.textsAndDescriptions,
             isSetupComplete = prefs.isChildSetupComplete(),
-            isTamperBypassActive = prefs.isTamperBypassActive()
+            isTamperBypassActive = prefs.isTamperBypassActive(),
+            lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
+            nowElapsedMs = nowElapsed
         )
         if (!isTamper) return
-        if (nowElapsed - lastTamperActionElapsedMs < 1_000L) return
+        if (nowElapsed - lastTamperActionElapsedMs < 1_200L) return
         lastTamperActionElapsedMs = nowElapsed
 
+        val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
+
         mainHandler.post {
+            // Dismiss any system confirmation modal ("Delete app data?" / "Uninstall?") immediately.
+            performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
-            Toast.makeText(
-                applicationContext,
-                "ShieldGuard protection is locked by Parent PIN.",
-                Toast.LENGTH_SHORT
-            ).show()
+
+            if (Settings.canDrawOverlays(applicationContext)) {
+                container.policyEnforcementCoordinator.overlayLockManager.showTamperPinPrompt(
+                    actionLabel = actionLabel,
+                    onReturnHome = {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    },
+                    onPinVerified = {
+                        prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                        Toast.makeText(
+                            applicationContext,
+                            "Parent PIN verified — unlocked for 3 minutes",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            } else {
+                Toast.makeText(
+                    applicationContext,
+                    "ShieldGuard $actionLabel requires Parent PIN.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
+
+        if (nowElapsed - lastTamperAlertElapsedMs < TAMPER_ALERT_COOLDOWN_MS) return
+        lastTamperAlertElapsedMs = nowElapsed
 
         val childId = prefs.getOrCreateChildDeviceId()
         serviceScope.launch {
@@ -206,8 +376,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 childDeviceId = childId,
                 alert = SecurityAlert(
                     type = SecurityAlertType.TAMPER_ATTEMPT,
-                    title = "Settings Tamper Blocked",
-                    detail = "Blocked attempt to open ShieldGuard protection settings ($pkg)",
+                    title = "PIN Required: ${actionLabel.replaceFirstChar { it.uppercase() }}",
+                    detail = "Blocked $actionLabel attempt until Parent PIN verification ($pkg)",
                     timestamp = System.currentTimeMillis()
                 )
             )
@@ -329,24 +499,97 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun extractEventTexts(event: AccessibilityEvent): List<String> {
+        val list = ArrayList<String>(4)
+        event.text.forEach { cs ->
+            val s = cs?.toString()?.trim()
+            if (!s.isNullOrBlank()) list.add(s)
+        }
+        event.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let {
+            list.add(it)
+        }
+        return list
+    }
+
+    private fun extractCombinedUiContext(
+        event: AccessibilityEvent,
+        includeAllWindows: Boolean
+    ): ScreenUiContext {
+        val viewIds = ArrayList<String>(36)
+        val texts = ArrayList<String>(64)
+        val classes = ArrayList<String>(24)
+        val inputs = ArrayList<String>(12)
+
+        extractEventTexts(event).forEach {
+            texts.add(it)
+            inputs.add(it)
+        }
+
+        collectTree(rootInActiveWindow, viewIds, texts, classes, inputs)
+
+        if (includeAllWindows) {
+            runCatching {
+                windows?.forEach { win ->
+                    val winRoot = win.root ?: return@forEach
+                    if (winRoot != rootInActiveWindow) {
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = 50)
+                    }
+                }
+            }
+        }
+        return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
+
     private fun extractUiContext(root: AccessibilityNodeInfo?): ScreenUiContext {
         if (root == null) return ScreenUiContext(emptyList(), emptyList(), emptyList())
         val viewIds = ArrayList<String>(32)
         val texts = ArrayList<String>(48)
         val classes = ArrayList<String>(24)
+        val inputs = ArrayList<String>(8)
+        collectTree(root, viewIds, texts, classes, inputs)
+        return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
 
+    private fun collectTree(
+        root: AccessibilityNodeInfo?,
+        viewIds: MutableList<String>,
+        texts: MutableList<String>,
+        classes: MutableList<String>,
+        inputs: MutableList<String>,
+        maxNodes: Int = MAX_INSPECTED_NODES
+    ) {
+        if (root == null) return
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         var visited = 0
 
-        while (queue.isNotEmpty() && visited < MAX_INSPECTED_NODES) {
+        while (queue.isNotEmpty() && visited < maxNodes) {
             val (node, depth) = queue.removeFirst()
             visited++
 
-            node.viewIdResourceName?.takeIf { it.isNotBlank() }?.let { viewIds.add(it) }
-            node.text?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
-            node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
-            node.className?.toString()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
+            val resId = node.viewIdResourceName?.takeIf { it.isNotBlank() }
+            if (resId != null) viewIds.add(resId)
+            val cls = node.className?.toString()?.takeIf { it.isNotBlank() }
+            if (cls != null) classes.add(cls)
+
+            val txt = node.text?.toString()?.takeIf { it.isNotBlank() }
+            val desc = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+            if (txt != null) texts.add(txt)
+            if (desc != null) texts.add(desc)
+
+            val idLower = resId?.lowercase().orEmpty()
+            val clsLower = cls?.lowercase().orEmpty()
+            val isUrlOrSearchNode = node.isEditable ||
+                clsLower.endsWith("edittext") ||
+                idLower.contains("url") ||
+                idLower.contains("omnibox") ||
+                idLower.contains("address") ||
+                idLower.contains("search") ||
+                idLower.contains("query") ||
+                idLower.contains("location_bar")
+            if (isUrlOrSearchNode && txt != null) {
+                inputs.add(txt)
+            }
 
             if (depth < MAX_INSPECTED_DEPTH) {
                 val count = node.childCount
@@ -356,7 +599,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        return ScreenUiContext(viewIds, texts, classes)
     }
 
     private fun isSystemOverlayOrInputPackage(pkg: String): Boolean {
@@ -376,8 +618,11 @@ class GuardianAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_INSPECTED_NODES = 140
         private const val MAX_INSPECTED_DEPTH = 12
-        private const val CONTENT_SCAN_THROTTLE_MS = 450L
+        private const val CONTENT_SCAN_THROTTLE_MS = 320L
         private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L
+        private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
+        private const val TAMPER_ALERT_COOLDOWN_MS = 15_000L
+        private const val BROWSER_ALERT_COOLDOWN_MS = 60_000L
 
         fun isServiceEnabled(context: Context): Boolean {
             val expectedComponent = ComponentName(context, GuardianAccessibilityService::class.java)

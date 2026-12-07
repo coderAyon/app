@@ -1,5 +1,6 @@
 package com.example.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +48,17 @@ fun CircularGauge(
         animationSpec = tween(durationMillis = 650),
         label = "gaugeProgress"
     )
+    val animatedStart by animateColorAsState(
+        targetValue = accentStart,
+        animationSpec = tween(durationMillis = 400),
+        label = "gaugeStart"
+    )
+    val animatedEnd by animateColorAsState(
+        targetValue = accentEnd,
+        animationSpec = tween(durationMillis = 400),
+        label = "gaugeEnd"
+    )
+    val isCompact = size < 122.dp
 
     Column(
         modifier = modifier,
@@ -75,7 +88,7 @@ fun CircularGauge(
                 if (sweep > 0.5f) {
                     drawArc(
                         brush = Brush.sweepGradient(
-                            colors = listOf(accentStart, accentEnd, accentStart)
+                            colors = listOf(animatedStart, animatedEnd, animatedStart)
                         ),
                         startAngle = 135f,
                         sweepAngle = sweep,
@@ -91,17 +104,22 @@ fun CircularGauge(
                 Text(
                     text = primaryValue,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 22.sp,
+                        fontSize = if (isCompact) 18.sp else 22.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFeatureSettings = "tnum"
                     ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = TextPrimary
                 )
                 Text(
                     text = secondaryValue,
                     style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = if (isCompact) 10.sp else 12.sp,
                         fontFeatureSettings = "tnum"
                     ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = TextSecondary
                 )
             }
@@ -109,7 +127,10 @@ fun CircularGauge(
 
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = TextPrimary
         )
     }
