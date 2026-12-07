@@ -13,28 +13,30 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.app.data.local.AppNetworkUsageDao
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.DailyUsageDao
-import com.example.app.data.local.PendingSyncEventDao
 import com.example.app.data.local.PolicyDao
-import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.data.remote.UsageStatsCollector
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPermissionType
+import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.PermissionCheckItem
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
+import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -70,16 +72,15 @@ data class ChildUiState(
         get() = permissions.count { it.isGranted }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ChildViewModel(
     application: Application,
     private val preferences: AppPreferences,
     private val policyDao: PolicyDao,
     private val dailyUsageDao: DailyUsageDao,
-    private val networkUsageDao: AppNetworkUsageDao,
-    private val pendingSyncEventDao: PendingSyncEventDao,
     private val firebaseRepository: FirebaseRepository,
-    private val presenceManager: FirebasePresenceManager,
-    private val usageStatsCollector: UsageStatsCollector
+    private val usageStatsCollector: UsageStatsCollector,
+    private val childUnlinkManager: ChildUnlinkManager
 ) : AndroidViewModel(application) {
 
     private val appContext: Application get() = getApplication()
@@ -99,17 +100,49 @@ class ChildViewModel(
         if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(appContext) }
         }
+        viewModelScope.launch {
+            preferences.childPairedFlow
+                .flatMapLatest { paired ->
+                    if (!paired) {
+                        _transientState.update {
+                            it.copy(
+                                isPairingLoading = false,
+                                pairingError = null,
+                                inSetupReview = false,
+                                bonusRequestMessage = null,
+                                pinDialogError = null
+                            )
+                        }
+                        flowOf(null)
+                    } else {
+                        firebaseRepository.observeChildPolicyEvents(
+                            preferences.getOrCreateChildDeviceId()
+                        )
+                    }
+                }
+                .collect { event ->
+                    if (event is ChildPolicySyncEvent.UnlinkedByParent) {
+                        childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
+                    }
+                }
+        }
+    }
+
+    private val bindingAndPolicyFlow = combine(
+        preferences.childPairedFlow,
+        preferences.setupCompleteFlow,
+        policyDao.observePolicy()
+    ) { paired, setupComplete, policyEntity ->
+        Triple(paired, setupComplete, policyEntity)
     }
 
     val uiState: StateFlow<ChildUiState> = combine(
         _transientState,
         _permissionsFlow,
-        policyDao.observePolicy(),
+        bindingAndPolicyFlow,
         dailyUsageDao.observeByDate(todayKey),
         SmartControlVpnService.isVpnRunning
-    ) { transient, perms, policyEntity, dailyEntity, vpnActive ->
-        val paired = preferences.isChildPaired()
-        val setupComplete = preferences.isChildSetupComplete()
+    ) { transient, perms, (paired, setupComplete, policyEntity), dailyEntity, vpnActive ->
         val stage = when {
             !paired -> ChildScreenStage.PAIRING
             !setupComplete || transient.inSetupReview -> ChildScreenStage.SETUP_WIZARD
@@ -239,18 +272,8 @@ class ChildViewModel(
 
     fun unlinkDeviceWithPin(pin: String): Boolean {
         if (!verifyParentPin(pin)) return false
-        val childId = preferences.getOrCreateChildDeviceId()
         viewModelScope.launch {
-            SmartControlVpnService.stop(appContext)
-            GuardianForegroundService.stop(appContext)
-            presenceManager.setExplicitOffline(childId)
-            presenceManager.stopChildPresence()
-            firebaseRepository.unlinkChildDevice(childId)
-            policyDao.clearAll()
-            dailyUsageDao.clearAll()
-            networkUsageDao.clearAll()
-            pendingSyncEventDao.clearAll()
-            preferences.clearChildBinding()
+            childUnlinkManager.unlinkLocally(deleteRemoteDocument = true)
         }
         return true
     }
@@ -371,11 +394,9 @@ class ChildViewModel(
         private val preferences: AppPreferences,
         private val policyDao: PolicyDao,
         private val dailyUsageDao: DailyUsageDao,
-        private val networkUsageDao: AppNetworkUsageDao,
-        private val pendingSyncEventDao: PendingSyncEventDao,
         private val firebaseRepository: FirebaseRepository,
-        private val presenceManager: FirebasePresenceManager,
-        private val usageStatsCollector: UsageStatsCollector
+        private val usageStatsCollector: UsageStatsCollector,
+        private val childUnlinkManager: ChildUnlinkManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -384,11 +405,9 @@ class ChildViewModel(
                 preferences = preferences,
                 policyDao = policyDao,
                 dailyUsageDao = dailyUsageDao,
-                networkUsageDao = networkUsageDao,
-                pendingSyncEventDao = pendingSyncEventDao,
                 firebaseRepository = firebaseRepository,
-                presenceManager = presenceManager,
-                usageStatsCollector = usageStatsCollector
+                usageStatsCollector = usageStatsCollector,
+                childUnlinkManager = childUnlinkManager
             ) as T
         }
     }

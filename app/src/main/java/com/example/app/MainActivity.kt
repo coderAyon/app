@@ -140,11 +140,9 @@ private fun ShieldGuardAppRoot(
                     preferences = container.preferences,
                     policyDao = container.policyDao,
                     dailyUsageDao = container.dailyUsageDao,
-                    networkUsageDao = container.appNetworkUsageDao,
-                    pendingSyncEventDao = container.pendingSyncEventDao,
                     firebaseRepository = container.firebaseRepository,
-                    presenceManager = container.presenceManager,
-                    usageStatsCollector = container.usageStatsCollector
+                    usageStatsCollector = container.usageStatsCollector,
+                    childUnlinkManager = container.childUnlinkManager
                 )
             )
             val uiState by childVm.uiState.collectAsStateWithLifecycle()

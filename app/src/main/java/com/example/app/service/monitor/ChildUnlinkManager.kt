@@ -1,0 +1,65 @@
+package com.example.app.service.monitor
+
+import android.content.Context
+import com.example.app.data.local.AppNetworkUsageDao
+import com.example.app.data.local.AppPreferences
+import com.example.app.data.local.DailyUsageDao
+import com.example.app.data.local.PendingSyncEventDao
+import com.example.app.data.local.PolicyDao
+import com.example.app.data.remote.FirebasePresenceManager
+import com.example.app.data.remote.FirebaseRepository
+import com.example.app.service.admin.DeviceAdminHelper
+import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Coordinates idempotent teardown of child protection state whether triggered locally by PIN or
+ * remotely when the parent deletes the device link.
+ */
+class ChildUnlinkManager(
+    private val context: Context,
+    private val preferences: AppPreferences,
+    private val policyDao: PolicyDao,
+    private val dailyUsageDao: DailyUsageDao,
+    private val networkUsageDao: AppNetworkUsageDao,
+    private val pendingSyncEventDao: PendingSyncEventDao,
+    private val firebaseRepository: FirebaseRepository,
+    private val presenceManager: FirebasePresenceManager,
+    private val overlayLockManager: OverlayLockManager
+) {
+    private val appContext = context.applicationContext
+    private val mutex = Mutex()
+
+    suspend fun unlinkLocally(deleteRemoteDocument: Boolean) = mutex.withLock {
+        val childId = preferences.getOrCreateChildDeviceId()
+        val currentlyPaired = preferences.isChildPaired()
+        val hasLocalPolicy = policyDao.getPolicy() != null
+        if (!deleteRemoteDocument && !currentlyPaired && !hasLocalPolicy) {
+            return@withLock
+        }
+
+        overlayLockManager.hideOverlay()
+        DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
+        SmartControlVpnService.stop(appContext)
+        presenceManager.setExplicitOffline(childId)
+        presenceManager.stopChildPresence()
+        policyDao.clearAll()
+        dailyUsageDao.clearAll()
+        networkUsageDao.clearAll()
+        pendingSyncEventDao.clearAll()
+        preferences.clearChildBinding()
+        GuardianForegroundService.stop(appContext)
+
+        if (deleteRemoteDocument && childId.isNotBlank()) {
+            withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
+                firebaseRepository.unlinkChildDevice(childId)
+            }
+        }
+    }
+
+    companion object {
+        private const val REMOTE_DELETE_TIMEOUT_MS = 5_000L
+    }
+}

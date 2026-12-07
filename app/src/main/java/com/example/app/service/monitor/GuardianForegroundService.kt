@@ -88,14 +88,12 @@ class GuardianForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            container.presenceManager.stopChildPresence()
-            container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
-            stopSelf()
+            stopSelfWithCleanup()
             return START_NOT_STICKY
         }
 
         if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
-            stopSelf()
+            stopSelfWithCleanup()
             return START_NOT_STICKY
         }
 
@@ -156,15 +154,35 @@ class GuardianForegroundService : Service() {
 
         if (policyObserverJob?.isActive == true) return
         policyObserverJob = serviceScope.launch {
-            container.firebaseRepository.observeChildPolicy(childId).collectLatest { remotePolicy ->
-                container.policyDao.upsertPolicy(PolicyEntity.fromDomain(remotePolicy))
-                val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
-                container.policyEnforcementCoordinator.applyPolicy(
-                    remotePolicy,
-                    today?.dailyReelsCount ?: 0
-                )
+            container.firebaseRepository.observeChildPolicyEvents(childId).collectLatest { event ->
+                when (event) {
+                    is com.example.app.domain.model.ChildPolicySyncEvent.Updated -> {
+                        val remotePolicy = event.policy
+                        container.policyDao.upsertPolicy(PolicyEntity.fromDomain(remotePolicy))
+                        val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+                        container.policyEnforcementCoordinator.applyPolicy(
+                            remotePolicy,
+                            today?.dailyReelsCount ?: 0
+                        )
+                    }
+
+                    com.example.app.domain.model.ChildPolicySyncEvent.UnlinkedByParent -> {
+                        container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
+                        stopSelfWithCleanup()
+                    }
+                }
             }
         }
+    }
+
+    private fun stopSelfWithCleanup() {
+        policyObserverJob?.cancel()
+        localEnforcementJob?.cancel()
+        telemetryLoopJob?.cancel()
+        container.presenceManager.stopChildPresence()
+        container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun startTelemetryLoop() {

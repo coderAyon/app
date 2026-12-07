@@ -7,6 +7,7 @@ import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.data.remote.NetworkUsageCollector
 import com.example.app.data.remote.UsageStatsCollector
+import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.OverlayLockManager
 import com.example.app.service.monitor.PolicyEnforcementCoordinator
 
@@ -48,6 +49,20 @@ class AppContainer(context: Context) {
             preferences = preferences,
             policyDao = policyDao,
             firebaseRepository = firebaseRepository,
+            overlayLockManager = overlayLockManager
+        )
+    }
+
+    val childUnlinkManager: ChildUnlinkManager by lazy {
+        ChildUnlinkManager(
+            context = appContext,
+            preferences = preferences,
+            policyDao = policyDao,
+            dailyUsageDao = dailyUsageDao,
+            networkUsageDao = appNetworkUsageDao,
+            pendingSyncEventDao = pendingSyncEventDao,
+            firebaseRepository = firebaseRepository,
+            presenceManager = presenceManager,
             overlayLockManager = overlayLockManager
         )
     }

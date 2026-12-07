@@ -214,3 +214,22 @@ data class PairingCodeSession(
     val createdAt: Long,
     val expiresAt: Long
 )
+
+sealed class ChildPolicySyncEvent {
+    data class Updated(val policy: ChildDevicePolicy) : ChildPolicySyncEvent()
+    data object UnlinkedByParent : ChildPolicySyncEvent()
+}
+
+object ChildRemoteSyncEvaluator {
+    fun evaluateDocumentSnapshot(
+        exists: Boolean,
+        isFromCache: Boolean,
+        hasParentId: Boolean,
+        parsedPolicy: ChildDevicePolicy?
+    ): ChildPolicySyncEvent? {
+        if (!exists || !hasParentId) {
+            return if (!isFromCache) ChildPolicySyncEvent.UnlinkedByParent else null
+        }
+        return parsedPolicy?.let { ChildPolicySyncEvent.Updated(it) }
+    }
+}

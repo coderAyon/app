@@ -59,4 +59,13 @@ object DeviceAdminHelper {
             )
         }
     }
+
+    fun removeActiveAdminIfEnabled(context: Context) {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return
+        val component = componentName(context)
+        if (dpm.isAdminActive(component)) {
+            runCatching { dpm.removeActiveAdmin(component) }
+        }
+    }
 }

@@ -78,4 +78,62 @@ class PinAndPolicyDomainTest {
         assertTrue("pornhub.com" in domains)
         assertFalse("youtube.com" in domains)
     }
+
+    @Test
+    fun `remote sync evaluator unlinks only on server confirmation not offline cache miss`() {
+        val samplePolicy = ChildDevicePolicy(childDeviceId = "c1", parentId = "p1")
+
+        // Cached miss while offline must wait for server instead of falsely unlinking
+        assertNull(
+            ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                exists = false,
+                isFromCache = true,
+                hasParentId = false,
+                parsedPolicy = null
+            )
+        )
+
+        // Server confirming deleted device document triggers UnlinkedByParent
+        assertEquals(
+            ChildPolicySyncEvent.UnlinkedByParent,
+            ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                exists = false,
+                isFromCache = false,
+                hasParentId = false,
+                parsedPolicy = null
+            )
+        )
+
+        // Server confirming orphan document missing parentId also triggers UnlinkedByParent
+        assertEquals(
+            ChildPolicySyncEvent.UnlinkedByParent,
+            ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                exists = true,
+                isFromCache = false,
+                hasParentId = false,
+                parsedPolicy = null
+            )
+        )
+
+        // Cached partial doc missing parentId while offline must wait for server
+        assertNull(
+            ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                exists = true,
+                isFromCache = true,
+                hasParentId = false,
+                parsedPolicy = null
+            )
+        )
+
+        // Valid policy document emits Updated
+        assertEquals(
+            ChildPolicySyncEvent.Updated(samplePolicy),
+            ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                exists = true,
+                isFromCache = false,
+                hasParentId = true,
+                parsedPolicy = samplePolicy
+            )
+        )
+    }
 }

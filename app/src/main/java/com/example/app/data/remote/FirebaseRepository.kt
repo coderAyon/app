@@ -14,7 +14,9 @@ import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.ChildPresence
+import com.example.app.domain.model.ChildRemoteSyncEvaluator
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PairingPayloadParser
@@ -29,11 +31,14 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
@@ -269,7 +274,7 @@ class FirebaseRepository(
         )
 
         db.collection(COLLECTION_DEVICES).document(childDeviceId)
-            .set(buildInitialDeviceDocument(initialPolicy, now), SetOptions.merge())
+            .set(buildInitialDeviceDocument(initialPolicy, now))
             .await()
 
         codeRef.update(
@@ -350,7 +355,7 @@ class FirebaseRepository(
         awaitClose { registration.remove() }
     }
 
-    fun observeChildPolicy(childDeviceId: String): Flow<ChildDevicePolicy> = callbackFlow {
+    fun observeChildPolicyEvents(childDeviceId: String): Flow<ChildPolicySyncEvent> = callbackFlow {
         val db = firestore()
         if (db == null || childDeviceId.isBlank()) {
             awaitClose {}
@@ -360,21 +365,36 @@ class FirebaseRepository(
         var registration: ListenerRegistration? = null
         val authJob = launch {
             val firebaseAuth = auth()
-            if (firebaseAuth != null && firebaseAuth.currentUser == null) {
-                runCatching { firebaseAuth.signInAnonymously().await() }
+            if (firebaseAuth != null) {
+                while (firebaseAuth.currentUser == null) {
+                    val signedIn = runCatching { firebaseAuth.signInAnonymously().await() }.isSuccess
+                    if (!signedIn) {
+                        delay(5_000L)
+                    }
+                }
             }
             registration = db.collection(COLLECTION_DEVICES)
                 .document(childDeviceId)
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
-                    val policy = parsePolicy(snapshot) ?: return@addSnapshotListener
-                    if (policy.parentPinHash.isNotBlank()) {
-                        preferences.setParentPinHash(policy.parentPinHash)
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val parsedPolicy = if (snapshot.exists()) parsePolicy(snapshot) else null
+                    val hasParentId = !snapshot.getString("parentId").isNullOrBlank()
+                    val event = ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+                        exists = snapshot.exists(),
+                        isFromCache = snapshot.metadata.isFromCache,
+                        hasParentId = hasParentId,
+                        parsedPolicy = parsedPolicy
+                    ) ?: return@addSnapshotListener
+
+                    if (event is ChildPolicySyncEvent.Updated) {
+                        if (event.policy.parentPinHash.isNotBlank()) {
+                            preferences.setParentPinHash(event.policy.parentPinHash)
+                        }
+                        if (event.policy.deviceName.isNotBlank()) {
+                            preferences.setChildDeviceName(event.policy.deviceName)
+                        }
                     }
-                    if (policy.deviceName.isNotBlank()) {
-                        preferences.setChildDeviceName(policy.deviceName)
-                    }
-                    trySend(policy)
+                    trySend(event)
                 }
         }
         awaitClose {
@@ -382,6 +402,10 @@ class FirebaseRepository(
             registration?.remove()
         }
     }
+
+    fun observeChildPolicy(childDeviceId: String): Flow<ChildDevicePolicy> =
+        observeChildPolicyEvents(childDeviceId)
+            .mapNotNull { (it as? ChildPolicySyncEvent.Updated)?.policy }
 
     suspend fun setDeviceLocked(childDeviceId: String, locked: Boolean): Result<Unit> {
         val fields = mutableMapOf<String, Any>(
@@ -594,6 +618,7 @@ class FirebaseRepository(
         requestedReels: Int = 15,
         reason: String = "Extra Reels requested"
     ): Result<Unit> = runCatching {
+        if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         db.collection(COLLECTION_DEVICES)
@@ -617,6 +642,7 @@ class FirebaseRepository(
         approved: Boolean,
         currentReelsLimit: Int
     ): Result<Unit> = runCatching {
+        if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val newStatus = if (approved) BonusRequestStatus.APPROVED else BonusRequestStatus.DECLINED
@@ -718,6 +744,7 @@ class FirebaseRepository(
         activeAppPackage: String,
         activeAppName: String
     ): Result<Unit> = runCatching {
+        if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val socialUsageMap = dailyUsage.socialUsageMap()
@@ -758,9 +785,10 @@ class FirebaseRepository(
         if (hw.model.isNotBlank()) summaryUpdate["deviceModel"] = hw.model
         if (hw.androidVersion.isNotBlank()) summaryUpdate["androidVersion"] = hw.androidVersion
 
+        // Update (rather than merge-set) so delayed child telemetry cannot recreate a deleted link
         db.collection(COLLECTION_DEVICES)
             .document(childDeviceId)
-            .set(summaryUpdate, SetOptions.merge())
+            .update(summaryUpdate)
             .await()
 
         val logPayload = mapOf(
@@ -840,7 +868,7 @@ class FirebaseRepository(
 
     suspend fun flushPendingEvents(childDeviceId: String) {
         val db = firestore() ?: return
-        if (childDeviceId.isBlank()) return
+        if (childDeviceId.isBlank() || !preferences.isChildPaired()) return
 
         // Flush unsynced daily usage history docs first
         val unsyncedDays = dailyUsageDao.getUnsyncedEntries()
@@ -879,6 +907,7 @@ class FirebaseRepository(
         // Flush queued command/alert events
         val events = pendingSyncEventDao.getAll()
         for (event in events) {
+            if (!preferences.isChildPaired()) break
             val ok = runCatching {
                 val json = JSONObject(event.payloadJson)
                 when (event.eventType) {
@@ -886,13 +915,12 @@ class FirebaseRepository(
                         val until = json.optLong("unlockedUntilMs", 0L)
                         db.collection(COLLECTION_DEVICES)
                             .document(childDeviceId)
-                            .set(
+                            .update(
                                 mapOf(
                                     "isDeviceLocked" to false,
                                     "emergencyUnlockedUntilMs" to until,
                                     "updatedAt" to System.currentTimeMillis()
-                                ),
-                                SetOptions.merge()
+                                )
                             )
                             .await()
                     }
@@ -942,7 +970,7 @@ class FirebaseRepository(
 
     private fun parsePolicy(doc: DocumentSnapshot): ChildDevicePolicy? {
         val childId = doc.getString("childDeviceId") ?: doc.id
-        val parentId = doc.getString("parentId") ?: return null
+        val parentId = doc.getString("parentId")?.takeIf { it.isNotBlank() } ?: return null
         val blockedList = (doc.get("blockedPackages") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val internetBlockedList = (doc.get("internetBlockedPackages") as? List<*>)

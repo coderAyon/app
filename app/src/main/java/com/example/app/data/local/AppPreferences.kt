@@ -30,6 +30,9 @@ class AppPreferences(context: Context) {
     private val _setupCompleteFlow = MutableStateFlow(isChildSetupComplete())
     val setupCompleteFlow: StateFlow<Boolean> = _setupCompleteFlow.asStateFlow()
 
+    private val _childPairedFlow = MutableStateFlow(readChildPaired())
+    val childPairedFlow: StateFlow<Boolean> = _childPairedFlow.asStateFlow()
+
     fun getRole(): AppRole = _roleFlow.value
 
     fun setRole(role: AppRole) {
@@ -47,6 +50,7 @@ class AppPreferences(context: Context) {
 
     fun setParentId(parentId: String) {
         prefs.edit().putString(KEY_PARENT_ID, parentId).apply()
+        _childPairedFlow.value = readChildPaired()
     }
 
     fun getParentEmail(): String = prefs.getString(KEY_PARENT_EMAIL, "") ?: ""
@@ -150,10 +154,14 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_CHILD_DEVICE_NAME, name).apply()
     }
 
-    fun isChildPaired(): Boolean = getParentId().isNotBlank() && prefs.getBoolean(KEY_CHILD_PAIRED, false)
+    private fun readChildPaired(): Boolean =
+        getParentId().isNotBlank() && prefs.getBoolean(KEY_CHILD_PAIRED, false)
+
+    fun isChildPaired(): Boolean = readChildPaired()
 
     fun setChildPaired(paired: Boolean) {
         prefs.edit().putBoolean(KEY_CHILD_PAIRED, paired).apply()
+        _childPairedFlow.value = readChildPaired()
     }
 
     fun isChildSetupComplete(): Boolean = prefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false)
@@ -192,6 +200,7 @@ class AppPreferences(context: Context) {
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .apply()
         _setupCompleteFlow.value = false
+        _childPairedFlow.value = false
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
@@ -205,6 +214,7 @@ class AppPreferences(context: Context) {
             .remove(KEY_SELECTED_CHILD_ID)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .apply()
+        _childPairedFlow.value = false
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
