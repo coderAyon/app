@@ -20,8 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,10 +30,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,8 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.app.domain.model.DeviceHardwareCatalog
-import com.example.app.ui.components.DevicePreviewCard
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
@@ -63,12 +61,11 @@ import com.example.app.ui.theme.TextSecondary
 @Composable
 fun ChildPairingScreen(
     uiState: ChildUiState,
-    onDeviceNameChange: (String) -> Unit,
     onPairSubmitted: (String) -> Unit,
     onBackToRoles: () -> Unit
 ) {
     var pairingCode by remember { mutableStateOf("") }
-    var showQrScanner by remember { mutableStateOf(false) }
+    var showFullScannerDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -102,7 +99,7 @@ fun ChildPairingScreen(
                 Text("Switch Role", style = MaterialTheme.typography.titleMedium)
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -116,7 +113,7 @@ fun ChildPairingScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PhoneAndroid,
+                        imageVector = Icons.Rounded.QrCodeScanner,
                         contentDescription = null,
                         tint = EmeraldSafe,
                         modifier = Modifier.size(28.dp)
@@ -128,80 +125,45 @@ fun ChildPairingScreen(
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = "Step 1 of 2 • Link permanently to Parent",
+                        text = "Step 1 of 2 • Scan Parent QR or enter 6-digit code",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            val livePairingPreview = remember(
-                uiState.childDeviceId,
-                uiState.deviceName,
-                uiState.hardwareManufacturer,
-                uiState.hardwareModel,
-                uiState.hardwareAndroidVersion
-            ) {
-                DeviceHardwareCatalog.resolveProfile(
-                    childDeviceId = uiState.childDeviceId,
-                    deviceName = uiState.deviceName,
-                    manufacturer = uiState.hardwareManufacturer,
-                    model = uiState.hardwareModel,
-                    androidVersion = uiState.hardwareAndroidVersion
-                )
-            }
-
-            DevicePreviewCard(
-                profile = livePairingPreview,
-                devicePhotoBase64 = "",
-                isOnline = true,
-                batteryLevel = -1,
-                isSelected = true,
-                showSelectionHighlight = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             GuardianCard {
-                Text(
-                    text = "Device Label",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val fieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = EmeraldSafe,
-                    unfocusedBorderColor = SlateBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                )
-
-                OutlinedTextField(
-                    value = uiState.deviceName,
-                    onValueChange = onDeviceNameChange,
-                    label = { Text("Child Phone Name (shown on Parent Dashboard)") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Button(
-                    onClick = { showQrScanner = true },
-                    enabled = !uiState.isPairingLoading,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scan Parent QR Code", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Scan Parent QR",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    TextButton(onClick = { showFullScannerDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = null,
+                            tint = EmeraldSafe,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Full View", color = EmeraldSafe)
+                    }
                 }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                BuiltInQrScannerView(
+                    onQrScanned = { scanned -> onPairSubmitted(scanned) },
+                    height = 240.dp,
+                    isPaused = uiState.isPairingLoading || showFullScannerDialog,
+                    resetKey = uiState.pairingError,
+                    autoRequestPermission = false
+                )
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -215,7 +177,7 @@ fun ChildPairingScreen(
                     HorizontalDivider(modifier = Modifier.weight(1f), color = SlateBorder)
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedTextField(
                     value = pairingCode,
@@ -231,7 +193,12 @@ fun ChildPairingScreen(
                         letterSpacing = 4.sp,
                         fontFeatureSettings = "tnum"
                     ),
-                    colors = fieldColors,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EmeraldSafe,
+                        unfocusedBorderColor = SlateBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -252,19 +219,20 @@ fun ChildPairingScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                OutlinedButton(
+                Button(
                     onClick = { onPairSubmitted(pairingCode) },
                     enabled = pairingCode.length == 6 && !uiState.isPairingLoading,
                     shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
                 ) {
                     if (uiState.isPairingLoading) {
                         CircularProgressIndicator(
-                            color = ElectricIndigo,
+                            color = Color.White,
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp
                         )
@@ -278,13 +246,13 @@ fun ChildPairingScreen(
         }
     }
 
-    if (showQrScanner) {
+    if (showFullScannerDialog) {
         QrScannerDialog(
             onQrScanned = { scanned ->
-                showQrScanner = false
+                showFullScannerDialog = false
                 onPairSubmitted(scanned)
             },
-            onDismiss = { showQrScanner = false }
+            onDismiss = { showFullScannerDialog = false }
         )
     }
 }

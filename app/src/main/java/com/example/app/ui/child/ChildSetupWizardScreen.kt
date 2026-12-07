@@ -140,7 +140,7 @@ fun ChildSetupWizardScreen(
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "Complete these one-time permissions so Parent Mode can manage ${uiState.deviceName} with zero touch afterward.",
+                text = "Complete these one-time permissions so Parent Mode can protect this device with zero touch afterward.",
                 style = MaterialTheme.typography.bodyMedium
             )
 

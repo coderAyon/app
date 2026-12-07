@@ -112,6 +112,8 @@ private fun ShieldGuardAppRoot(
                     onOpenSchedulesSheet = parentVm::openSchedulesSheet,
                     onCloseSchedulesSheet = parentVm::closeSchedulesSheet,
                     onSaveSchedules = parentVm::saveSchedules,
+                    onOpenAllDevicesSheet = parentVm::openAllDevicesSheet,
+                    onCloseAllDevicesSheet = parentVm::closeAllDevicesSheet,
                     onRespondToBonusRequest = parentVm::respondToBonusRequest,
                     onToggleDeviceLock = parentVm::setDeviceLocked,
                     onToggleStudyMode = parentVm::setStudyMode,
@@ -151,7 +153,6 @@ private fun ShieldGuardAppRoot(
                 ChildScreenStage.PAIRING -> {
                     ChildPairingScreen(
                         uiState = uiState,
-                        onDeviceNameChange = childVm::updateDeviceName,
                         onPairSubmitted = childVm::pairWithCodeOrQr,
                         onBackToRoles = childVm::switchRoleBeforePairing
                     )

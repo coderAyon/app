@@ -23,23 +23,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +89,7 @@ fun OverviewTab(
     pendingBonusRequests: List<BonusRequest>,
     onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
+    onOpenAllDevices: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
@@ -118,7 +129,8 @@ fun OverviewTab(
             devices = allDevices.ifEmpty { listOf(child) },
             selectedChildId = policy.childDeviceId,
             onSelectChild = onSelectChild,
-            onEditDevice = onEditDevice
+            onEditDevice = onEditDevice,
+            onOpenAllDevices = onOpenAllDevices
         )
 
         if (pendingBonusRequests.isNotEmpty()) {
@@ -497,7 +509,8 @@ private fun PairedDevicesPreviewSection(
     devices: List<ChildDeviceDashboardState>,
     selectedChildId: String,
     onSelectChild: (String) -> Unit,
-    onEditDevice: (String) -> Unit
+    onEditDevice: (String) -> Unit,
+    onOpenAllDevices: () -> Unit
 ) {
     if (devices.isEmpty()) return
 
@@ -516,9 +529,14 @@ private fun PairedDevicesPreviewSection(
         return
     }
 
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredDevices = remember(devices, searchQuery) {
+        filterPairedDevices(devices, searchQuery)
+    }
+
     val listState = rememberLazyListState()
-    val selectedIndex = devices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
-    LaunchedEffect(selectedIndex) {
+    val selectedIndex = filteredDevices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
+    LaunchedEffect(selectedIndex, searchQuery) {
         if (selectedIndex >= 0) {
             listState.animateScrollToItem(selectedIndex)
         }
@@ -526,7 +544,7 @@ private fun PairedDevicesPreviewSection(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -538,36 +556,110 @@ private fun PairedDevicesPreviewSection(
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary
             )
-            Text(
-                text = "Tap to switch",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = ElectricIndigo.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenAllDevices)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = IndigoSoft,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "View All (${devices.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IndigoSoft
+                    )
+                }
+            }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val cardWidth = (maxWidth * 0.85f).coerceIn(272.dp, 336.dp)
-            LazyRow(
-                state = listState,
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search child by name, model, or ID...") },
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = SlateCard,
+                unfocusedContainerColor = SlateCard,
+                focusedBorderColor = ElectricIndigo,
+                unfocusedBorderColor = SlateBorder,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (filteredDevices.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SlateCard,
+                border = BorderStroke(1.dp, SlateBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                items(
-                    items = devices,
-                    key = { it.policy.childDeviceId }
-                ) { device ->
-                    val isSelected = device.policy.childDeviceId == selectedChildId
-                    DevicePreviewCard(
-                        profile = device.policy.resolvePhoneProfile(),
-                        devicePhotoBase64 = device.policy.devicePhotoBase64,
-                        isOnline = device.presence.online,
-                        batteryLevel = device.presence.batteryLevel,
-                        isSelected = isSelected,
-                        showSelectionHighlight = true,
-                        onSelect = { onSelectChild(device.policy.childDeviceId) },
-                        onEditClick = { onEditDevice(device.policy.childDeviceId) },
-                        modifier = Modifier.width(cardWidth)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "No device matching \"${searchQuery.trim()}\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
                     )
+                    TextButton(onClick = { searchQuery = "" }) {
+                        Text("Clear", color = IndigoSoft)
+                    }
+                }
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val cardWidth = (maxWidth * 0.85f).coerceIn(272.dp, 336.dp)
+                LazyRow(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(
+                        items = filteredDevices,
+                        key = { it.policy.childDeviceId }
+                    ) { device ->
+                        val isSelected = device.policy.childDeviceId == selectedChildId
+                        DevicePreviewCard(
+                            profile = device.policy.resolvePhoneProfile(),
+                            devicePhotoBase64 = device.policy.devicePhotoBase64,
+                            isOnline = device.presence.online,
+                            batteryLevel = device.presence.batteryLevel,
+                            isSelected = isSelected,
+                            showSelectionHighlight = true,
+                            onSelect = { onSelectChild(device.policy.childDeviceId) },
+                            onEditClick = { onEditDevice(device.policy.childDeviceId) },
+                            modifier = Modifier.width(cardWidth)
+                        )
+                    }
                 }
             }
         }

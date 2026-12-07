@@ -268,18 +268,39 @@ class FirebaseRepository(
             updatedAt = now
         )
 
-        val deviceDoc = mutableMapOf<String, Any>(
-            "childDeviceId" to initialPolicy.childDeviceId,
-            "parentId" to initialPolicy.parentId,
-            "deviceName" to initialPolicy.deviceName,
-            "deviceManufacturer" to initialPolicy.deviceManufacturer,
-            "deviceModel" to initialPolicy.deviceModel,
-            "productName" to initialPolicy.productName,
-            "androidVersion" to initialPolicy.androidVersion,
-            "phoneFinish" to initialPolicy.phoneFinish,
-            "devicePhotoBase64" to initialPolicy.devicePhotoBase64,
-            "parentPinHash" to initialPolicy.parentPinHash,
-            "reelsLimit" to initialPolicy.reelsLimit,
+        db.collection(COLLECTION_DEVICES).document(childDeviceId)
+            .set(buildInitialDeviceDocument(initialPolicy, now), SetOptions.merge())
+            .await()
+
+        codeRef.update(
+            mapOf(
+                "used" to true,
+                "claimedByDeviceId" to childDeviceId,
+                "claimedAt" to now
+            )
+        ).await()
+
+        preferences.setParentId(parentId)
+        preferences.setParentPinHash(parentPinHash)
+        preferences.setChildDeviceName(deviceName)
+        preferences.setChildPaired(true)
+        policyDao.upsertPolicy(PolicyEntity.fromDomain(initialPolicy))
+        initialPolicy
+    }
+
+    private fun buildInitialDeviceDocument(policy: ChildDevicePolicy, now: Long): Map<String, Any> {
+        return mapOf(
+            "childDeviceId" to policy.childDeviceId,
+            "parentId" to policy.parentId,
+            "deviceName" to policy.deviceName,
+            "deviceManufacturer" to policy.deviceManufacturer,
+            "deviceModel" to policy.deviceModel,
+            "productName" to policy.productName,
+            "androidVersion" to policy.androidVersion,
+            "phoneFinish" to policy.phoneFinish,
+            "devicePhotoBase64" to policy.devicePhotoBase64,
+            "parentPinHash" to policy.parentPinHash,
+            "reelsLimit" to policy.reelsLimit,
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
             "cutAllSocialInternet" to false,
@@ -304,25 +325,6 @@ class FirebaseRepository(
             "activeAppName" to "Protected Idle",
             "lastTelemetryAt" to now
         )
-
-        db.collection(COLLECTION_DEVICES).document(childDeviceId)
-            .set(deviceDoc, SetOptions.merge())
-            .await()
-
-        codeRef.update(
-            mapOf(
-                "used" to true,
-                "claimedByDeviceId" to childDeviceId,
-                "claimedAt" to now
-            )
-        ).await()
-
-        preferences.setParentId(parentId)
-        preferences.setParentPinHash(parentPinHash)
-        preferences.setChildDeviceName(deviceName)
-        preferences.setChildPaired(true)
-        policyDao.upsertPolicy(PolicyEntity.fromDomain(initialPolicy))
-        initialPolicy
     }
 
     fun observePairedDevices(parentId: String): Flow<List<ChildDeviceDashboardState>> = callbackFlow {

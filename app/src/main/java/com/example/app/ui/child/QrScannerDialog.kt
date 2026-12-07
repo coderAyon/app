@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -24,9 +25,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,7 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -69,9 +76,13 @@ import java.util.concurrent.Executors
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
-fun QrScannerDialog(
+fun BuiltInQrScannerView(
     onQrScanned: (String) -> Unit,
-    onDismiss: () -> Unit
+    modifier: Modifier = Modifier,
+    height: Dp = 250.dp,
+    isPaused: Boolean = false,
+    resetKey: Any? = null,
+    autoRequestPermission: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -89,12 +100,209 @@ fun QrScannerDialog(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
+    LaunchedEffect(autoRequestPermission) {
+        if (autoRequestPermission && !hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
+    if (!hasCameraPermission) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height),
+            shape = RoundedCornerShape(18.dp),
+            color = MidnightSlate,
+            border = BorderStroke(1.dp, SlateBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldSafe.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CameraAlt,
+                        contentDescription = null,
+                        tint = EmeraldSafe
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Built-in QR Scanner",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Allow camera access to scan the Parent pairing QR directly here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe)
+                ) {
+                    Text("Enable Camera Scanner", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        return
+    }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val scanner = remember {
+        BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+        )
+    }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var handledScan by remember(resetKey) { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { cameraProviderRef?.unbindAll() }
+            runCatching { scanner.close() }
+            runCatching { analysisExecutor.shutdown() }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.Black)
+            .border(1.dp, EmeraldSafe.copy(alpha = 0.4f), RoundedCornerShape(18.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                val previewView = PreviewView(ctx).apply {
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
+                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+
+                cameraProviderFuture.addListener({
+                    val cameraProvider = runCatching { cameraProviderFuture.get() }
+                        .getOrNull() ?: return@addListener
+                    cameraProviderRef = cameraProvider
+
+                    val preview = Preview.Builder().build().apply {
+                        surfaceProvider = previewView.surfaceProvider
+                    }
+
+                    val imageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .apply {
+                            setAnalyzer(analysisExecutor) { imageProxy ->
+                                val mediaImage = imageProxy.image
+                                if (mediaImage != null && !handledScan && !isPaused) {
+                                    val inputImage = InputImage.fromMediaImage(
+                                        mediaImage,
+                                        imageProxy.imageInfo.rotationDegrees
+                                    )
+                                    scanner.process(inputImage)
+                                        .addOnSuccessListener { barcodes ->
+                                            val match = barcodes.firstNotNullOfOrNull {
+                                                it.rawValue?.takeIf { raw -> raw.isNotBlank() }
+                                            }
+                                            if (match != null && !handledScan && !isPaused) {
+                                                handledScan = true
+                                                onQrScanned(match)
+                                            }
+                                        }
+                                        .addOnCompleteListener {
+                                            imageProxy.close()
+                                        }
+                                } else {
+                                    imageProxy.close()
+                                }
+                            }
+                        }
+
+                    runCatching {
+                        cameraProvider.unbindAll()
+                        cameraRef = cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            imageAnalysis
+                        )
+                    }
+                }, ContextCompat.getMainExecutor(ctx))
+
+                previewView
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Box(
+            modifier = Modifier
+                .size((height.value * 0.62f).dp)
+                .border(2.dp, EmeraldSafe, RoundedCornerShape(16.dp))
+        )
+
+        if (cameraRef?.cameraInfo?.hasFlashUnit() == true) {
+            IconButton(
+                onClick = {
+                    val next = !torchEnabled
+                    torchEnabled = next
+                    runCatching { cameraRef?.cameraControl?.enableTorch(next) }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+            ) {
+                Icon(
+                    imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                    contentDescription = "Toggle Flash",
+                    tint = if (torchEnabled) EmeraldSafe else Color.White
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Color.Black.copy(alpha = 0.58f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp)
+        ) {
+            Text(
+                text = "Align Parent QR code inside frame",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun QrScannerDialog(
+    onQrScanned: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -137,128 +345,19 @@ fun QrScannerDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (!hasCameraPermission) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MidnightSlate)
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Camera permission is required to scan the Parent pairing QR code.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
-                            ) {
-                                Text("Grant Camera Permission")
-                            }
-                        }
-                    }
-                } else {
-                    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-                    var handledScan by remember { mutableStateOf(false) }
+                BuiltInQrScannerView(
+                    onQrScanned = onQrScanned,
+                    height = 310.dp,
+                    autoRequestPermission = true
+                )
 
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            analysisExecutor.shutdown()
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(310.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val previewView = PreviewView(ctx)
-                                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                                val scanner = BarcodeScanning.getClient(
-                                    BarcodeScannerOptions.Builder()
-                                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                                        .build()
-                                )
-
-                                cameraProviderFuture.addListener({
-                                    val cameraProvider = runCatching { cameraProviderFuture.get() }
-                                        .getOrNull() ?: return@addListener
-
-                                    val preview = Preview.Builder().build().apply {
-                                        surfaceProvider = previewView.surfaceProvider
-                                    }
-
-                                    val imageAnalysis = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .build()
-                                        .apply {
-                                            setAnalyzer(analysisExecutor) { imageProxy ->
-                                                val mediaImage = imageProxy.image
-                                                if (mediaImage != null && !handledScan) {
-                                                    val inputImage = InputImage.fromMediaImage(
-                                                        mediaImage,
-                                                        imageProxy.imageInfo.rotationDegrees
-                                                    )
-                                                    scanner.process(inputImage)
-                                                        .addOnSuccessListener { barcodes ->
-                                                            val match = barcodes.firstNotNullOfOrNull {
-                                                                it.rawValue?.takeIf { raw -> raw.isNotBlank() }
-                                                            }
-                                                            if (match != null && !handledScan) {
-                                                                handledScan = true
-                                                                onQrScanned(match)
-                                                            }
-                                                        }
-                                                        .addOnCompleteListener {
-                                                            imageProxy.close()
-                                                        }
-                                                } else {
-                                                    imageProxy.close()
-                                                }
-                                            }
-                                        }
-
-                                    runCatching {
-                                        cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
-                                            lifecycleOwner,
-                                            CameraSelector.DEFAULT_BACK_CAMERA,
-                                            preview,
-                                            imageAnalysis
-                                        )
-                                    }
-                                }, ContextCompat.getMainExecutor(ctx))
-
-                                previewView
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size(190.dp)
-                                .border(2.dp, EmeraldSafe, RoundedCornerShape(18.dp))
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Point the camera at the QR code shown in Parent Mode",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Point the camera at the QR code shown in Parent Mode",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }

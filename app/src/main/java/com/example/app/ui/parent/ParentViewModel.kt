@@ -57,6 +57,7 @@ data class ParentUiState(
     val showProfileSheet: Boolean = false,
     val showAlertsSheet: Boolean = false,
     val showSchedulesSheet: Boolean = false,
+    val showAllDevicesSheet: Boolean = false,
     val editingChildDeviceId: String? = null,
     val isSavingProfile: Boolean = false,
     val isSavingDeviceProfile: Boolean = false,
@@ -586,6 +587,14 @@ class ParentViewModel(
 
     fun closeSchedulesSheet() {
         _localState.update { it.copy(showSchedulesSheet = false) }
+    }
+
+    fun openAllDevicesSheet() {
+        _localState.update { it.copy(showAllDevicesSheet = true) }
+    }
+
+    fun closeAllDevicesSheet() {
+        _localState.update { it.copy(showAllDevicesSheet = false) }
     }
 
     fun setDoomscrollGuard(enabled: Boolean) {

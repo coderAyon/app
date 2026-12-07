@@ -1,5 +1,6 @@
 package com.example.app.domain.model
 
+import com.example.app.ui.parent.filterPairedDevices
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -125,5 +126,37 @@ class DeviceHardwareCatalogTest {
         )
         assertEquals("Android Virtual Device", emulator.productName)
         assertEquals("Android Emulator", emulator.modelName)
+    }
+
+    @Test
+    fun `filters multiple paired child devices by name, product, model, or shield ID`() {
+        val devA = ChildDeviceDashboardState(
+            policy = ChildDevicePolicy(
+                childDeviceId = "child_8f3a2c91",
+                parentId = "p1",
+                deviceName = "Ayon's A36",
+                deviceManufacturer = "Samsung",
+                deviceModel = "SM-A366B/DS",
+                productName = "Galaxy A36 5G"
+            )
+        )
+        val devB = ChildDeviceDashboardState(
+            policy = ChildDevicePolicy(
+                childDeviceId = "child_19a4b7c0",
+                parentId = "p1",
+                deviceName = "Supti's Mi A2",
+                deviceManufacturer = "Xiaomi",
+                deviceModel = "Mi A2",
+                productName = "Mi A2"
+            )
+        )
+        val all = listOf(devA, devB)
+
+        assertEquals(2, filterPairedDevices(all, "").size)
+        assertEquals(listOf(devA), filterPairedDevices(all, "ayon"))
+        assertEquals(listOf(devA), filterPairedDevices(all, "SM-A366B"))
+        assertEquals(listOf(devB), filterPairedDevices(all, "mi a2"))
+        assertEquals(listOf(devB), filterPairedDevices(all, "SG-19A4"))
+        assertEquals(0, filterPairedDevices(all, "iphone 16").size)
     }
 }

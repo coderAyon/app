@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +106,8 @@ fun ParentDashboardScreen(
     onOpenSchedulesSheet: () -> Unit,
     onCloseSchedulesSheet: () -> Unit,
     onSaveSchedules: (List<ScheduleRule>) -> Unit,
+    onOpenAllDevicesSheet: () -> Unit,
+    onCloseAllDevicesSheet: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
@@ -330,7 +333,8 @@ fun ParentDashboardScreen(
                         TopDeviceSelectorBar(
                             devices = uiState.pairedDevices,
                             selectedChildId = uiState.selectedChildId,
-                            onSelectChild = onSelectChild
+                            onSelectChild = onSelectChild,
+                            onOpenAllDevices = onOpenAllDevicesSheet
                         )
                     }
                 }
@@ -397,6 +401,7 @@ fun ParentDashboardScreen(
                             pendingBonusRequests = uiState.pendingBonusRequests,
                             onSelectChild = onSelectChild,
                             onEditDevice = onOpenEditDevice,
+                            onOpenAllDevices = onOpenAllDevicesSheet,
                             onRespondToBonusRequest = onRespondToBonusRequest,
                             onToggleDeviceLock = onToggleDeviceLock,
                             onToggleStudyMode = onToggleStudyMode,
@@ -471,6 +476,16 @@ fun ParentDashboardScreen(
         )
     }
 
+    if (uiState.showAllDevicesSheet && uiState.pairedDevices.isNotEmpty()) {
+        AllDevicesSheet(
+            devices = uiState.pairedDevices,
+            selectedChildId = uiState.selectedChildId,
+            onSelectChild = onSelectChild,
+            onEditDevice = onOpenEditDevice,
+            onDismiss = onCloseAllDevicesSheet
+        )
+    }
+
     val unlinkTarget = uiState.selectedChild
     if (showUnlinkConfirmDialog && unlinkTarget != null) {
         AlertDialog(
@@ -506,15 +521,45 @@ fun ParentDashboardScreen(
 private fun TopDeviceSelectorBar(
     devices: List<ChildDeviceDashboardState>,
     selectedChildId: String,
-    onSelectChild: (String) -> Unit
+    onSelectChild: (String) -> Unit,
+    onOpenAllDevices: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (devices.size > 1) {
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenAllDevices),
+                shape = RoundedCornerShape(14.dp),
+                color = ElectricIndigo.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search devices",
+                        tint = IndigoSoft,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Find (${devices.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IndigoSoft
+                    )
+                }
+            }
+        }
         devices.forEach { device ->
             val selected = device.policy.childDeviceId == selectedChildId
             val presence = device.presence
