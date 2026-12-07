@@ -7,17 +7,23 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.BlockedDomainsCatalog
+import com.example.app.domain.model.BonusRequest
+import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildPresence
+import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.SecurityAlert
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -48,12 +54,20 @@ data class ParentUiState(
     val pairingError: String? = null,
     val showPairSheet: Boolean = false,
     val showProfileSheet: Boolean = false,
+    val showAlertsSheet: Boolean = false,
+    val showSchedulesSheet: Boolean = false,
     val isSavingProfile: Boolean = false,
+    val securityAlerts: List<SecurityAlert> = emptyList(),
+    val bonusRequests: List<BonusRequest> = emptyList(),
+    val sevenDayLogs: List<DailyLogPoint> = emptyList(),
     val statusBanner: String? = null
 ) {
     val selectedChild: ChildDeviceDashboardState?
         get() = pairedDevices.firstOrNull { it.policy.childDeviceId == selectedChildId }
             ?: pairedDevices.firstOrNull()
+
+    val pendingBonusRequests: List<BonusRequest>
+        get() = bonusRequests.filter { it.status == BonusRequestStatus.PENDING }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -105,17 +119,44 @@ class ParentViewModel(
             }
         }
 
+    private val activeSelectedChildIdFlow: Flow<String> = combine(
+        _localState.map { it.selectedChildId },
+        remoteDevicesWithPresence
+    ) { picked, devices ->
+        val fallback = picked.ifBlank { preferences.getSelectedChildId() }
+        devices.firstOrNull { it.policy.childDeviceId == fallback }?.policy?.childDeviceId
+            ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
+    }.distinctUntilChanged()
+
+    private val alertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
+        if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSecurityAlerts(cid)
+    }
+
+    private val bonusRequestsFlow: Flow<List<BonusRequest>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
+        if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeBonusRequests(cid)
+    }
+
+    private val sevenDayLogsFlow: Flow<List<DailyLogPoint>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
+        if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSevenDayLogs(cid)
+    }
+
     val uiState: StateFlow<ParentUiState> = combine(
         _localState,
-        remoteDevicesWithPresence
-    ) { state, devices ->
+        remoteDevicesWithPresence,
+        alertsFlow,
+        bonusRequestsFlow,
+        sevenDayLogsFlow
+    ) { state, devices, alerts, requests, logs ->
         val savedSelection = state.selectedChildId.ifBlank { preferences.getSelectedChildId() }
         val effectiveSelection = devices.firstOrNull { it.policy.childDeviceId == savedSelection }
             ?.policy?.childDeviceId
             ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
         state.copy(
             pairedDevices = devices,
-            selectedChildId = effectiveSelection
+            selectedChildId = effectiveSelection,
+            securityAlerts = alerts,
+            bonusRequests = requests,
+            sevenDayLogs = logs
         )
     }.stateIn(
         scope = viewModelScope,
@@ -421,6 +462,107 @@ class ParentViewModel(
                 .onSuccess { showBanner("${child.policy.deviceName} unlinked") }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to unlink device") }
         }
+    }
+
+    fun openAlertsSheet() {
+        _localState.update { it.copy(showAlertsSheet = true) }
+    }
+
+    fun closeAlertsSheet() {
+        _localState.update { it.copy(showAlertsSheet = false) }
+    }
+
+    fun openSchedulesSheet() {
+        _localState.update { it.copy(showSchedulesSheet = true) }
+    }
+
+    fun closeSchedulesSheet() {
+        _localState.update { it.copy(showSchedulesSheet = false) }
+    }
+
+    fun setDoomscrollGuard(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setDoomscrollGuard(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "Smart Doomscroll Guard enabled"
+                        else "Smart Doomscroll Guard paused"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Doomscroll Guard") }
+        }
+    }
+
+    fun saveSchedules(schedules: List<ScheduleRule>) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.saveSchedules(child.policy.childDeviceId, schedules)
+                .onSuccess { showBanner("Offline schedules updated") }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to save schedules") }
+        }
+    }
+
+    fun respondToBonusRequest(request: BonusRequest, approved: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.respondToBonusRequest(
+                childDeviceId = child.policy.childDeviceId,
+                request = request,
+                approved = approved,
+                currentReelsLimit = child.policy.reelsLimit
+            ).onSuccess {
+                showBanner(
+                    if (approved) "Approved +${request.requestedReels} bonus Reels"
+                    else "Bonus request declined"
+                )
+            }.onFailure { showBanner(it.localizedMessage ?: "Failed to respond to request") }
+        }
+    }
+
+    fun updateDnsShield(
+        enabled: Boolean,
+        blockSocialWeb: Boolean,
+        blockAdultDomains: Boolean,
+        blockedDomains: Set<String>
+    ) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setDnsFilterConfig(
+                childDeviceId = child.policy.childDeviceId,
+                enabled = enabled,
+                blockSocialWeb = blockSocialWeb,
+                blockAdultDomains = blockAdultDomains,
+                blockedDomains = blockedDomains
+            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update Web Shield") }
+        }
+    }
+
+    fun addBlockedDomain(rawDomain: String) {
+        val child = uiState.value.selectedChild ?: return
+        val normalized = BlockedDomainsCatalog.normalizeDomain(rawDomain)
+        if (normalized.isBlank()) {
+            showBanner("Enter a valid domain like example.com")
+            return
+        }
+        val updated = child.policy.blockedDomains + normalized
+        updateDnsShield(
+            enabled = true,
+            blockSocialWeb = child.policy.blockSocialWeb,
+            blockAdultDomains = child.policy.blockAdultDomains,
+            blockedDomains = updated
+        )
+    }
+
+    fun removeBlockedDomain(domain: String) {
+        val child = uiState.value.selectedChild ?: return
+        val updated = child.policy.blockedDomains - domain
+        updateDnsShield(
+            enabled = child.policy.dnsFilterEnabled,
+            blockSocialWeb = child.policy.blockSocialWeb,
+            blockAdultDomains = child.policy.blockAdultDomains,
+            blockedDomains = updated
+        )
     }
 
     fun dismissBanner() {

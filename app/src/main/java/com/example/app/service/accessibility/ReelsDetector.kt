@@ -10,11 +10,16 @@ data class ScreenUiContext(
 )
 
 class ReelsDetector(
-    private val debounceMs: Long = DEFAULT_DEBOUNCE_MS
+    private val debounceMs: Long = DEFAULT_DEBOUNCE_MS,
+    private val burstWindowMs: Long = DEFAULT_BURST_WINDOW_MS,
+    private val burstThreshold: Int = DEFAULT_BURST_THRESHOLD,
+    private val burstCooldownMs: Long = DEFAULT_BURST_COOLDOWN_MS
 ) {
     private var lastCountedElapsedMs: Long = 0L
     private var lastConfirmedShortFormElapsedMs: Long = 0L
     private var lastConfirmedPackage: String = ""
+    private var lastBurstTriggeredElapsedMs: Long = 0L
+    private val recentScrollTimestamps = ArrayDeque<Long>()
 
     fun updateConfirmedContext(
         packageName: String,
@@ -65,13 +70,40 @@ class ReelsDetector(
         }
 
         lastCountedElapsedMs = nowElapsedMs
+        recentScrollTimestamps.addLast(nowElapsedMs)
+        pruneScrollWindow(nowElapsedMs)
         return true
+    }
+
+    fun checkAndTriggerDoomscrollBurst(nowElapsedMs: Long): Boolean {
+        pruneScrollWindow(nowElapsedMs)
+        if (recentScrollTimestamps.size < burstThreshold) return false
+        if (lastBurstTriggeredElapsedMs > 0L &&
+            (nowElapsedMs - lastBurstTriggeredElapsedMs) < burstCooldownMs
+        ) {
+            return false
+        }
+        lastBurstTriggeredElapsedMs = nowElapsedMs
+        recentScrollTimestamps.clear()
+        return true
+    }
+
+    fun recentScrollCountInWindow(): Int = recentScrollTimestamps.size
+
+    private fun pruneScrollWindow(nowElapsedMs: Long) {
+        while (recentScrollTimestamps.isNotEmpty() &&
+            (nowElapsedMs - recentScrollTimestamps.first()) > burstWindowMs
+        ) {
+            recentScrollTimestamps.removeFirst()
+        }
     }
 
     fun resetForTest() {
         lastCountedElapsedMs = 0L
         lastConfirmedShortFormElapsedMs = 0L
         lastConfirmedPackage = ""
+        lastBurstTriggeredElapsedMs = 0L
+        recentScrollTimestamps.clear()
     }
 
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
@@ -174,5 +206,8 @@ class ReelsDetector(
     companion object {
         const val DEFAULT_DEBOUNCE_MS = 1_500L
         const val CONTEXT_STICKINESS_MS = 15_000L
+        const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L
+        const val DEFAULT_BURST_THRESHOLD = 20
+        const val DEFAULT_BURST_COOLDOWN_MS = 15 * 60_000L
     }
 }

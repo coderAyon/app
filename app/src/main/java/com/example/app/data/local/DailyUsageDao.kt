@@ -15,6 +15,9 @@ interface DailyUsageDao {
     @Query("SELECT * FROM daily_usage WHERE date = :date LIMIT 1")
     suspend fun getByDate(date: String): DailyUsageEntity?
 
+    @Query("SELECT * FROM daily_usage ORDER BY date DESC LIMIT :limit")
+    fun observeRecentDays(limit: Int = 7): Flow<List<DailyUsageEntity>>
+
     @Query("SELECT * FROM daily_usage WHERE syncedToRemote = 0")
     suspend fun getUnsyncedEntries(): List<DailyUsageEntity>
 
@@ -32,6 +35,16 @@ interface DailyUsageDao {
         insertIfAbsent(DailyUsageEntity(date = date, lastUpdatedAt = nowMs))
         incrementReelsInternal(date = date, nowMs = nowMs)
         return getByDate(date) ?: DailyUsageEntity(date = date, dailyReelsCount = 1, lastUpdatedAt = nowMs)
+    }
+
+    @Query("UPDATE daily_usage SET doomscrollBursts = doomscrollBursts + 1, lastUpdatedAt = :nowMs, syncedToRemote = 0 WHERE date = :date")
+    suspend fun incrementDoomscrollBurstsInternal(date: String, nowMs: Long)
+
+    @Transaction
+    suspend fun incrementDoomscrollBursts(date: String, nowMs: Long): DailyUsageEntity {
+        insertIfAbsent(DailyUsageEntity(date = date, lastUpdatedAt = nowMs))
+        incrementDoomscrollBurstsInternal(date = date, nowMs = nowMs)
+        return getByDate(date) ?: DailyUsageEntity(date = date, doomscrollBursts = 1, lastUpdatedAt = nowMs)
     }
 
     @Transaction

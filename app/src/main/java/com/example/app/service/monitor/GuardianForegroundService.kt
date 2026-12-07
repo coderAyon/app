@@ -220,10 +220,16 @@ class GuardianForegroundService : Service() {
             activeAppName = screenSnapshot.currentForegroundName
         )
 
+        val policy = container.policyDao.getPolicy()?.toDomain()
+        if (policy != null) {
+            container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
+        }
+
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
             dailyUsage = dailyEntity,
+            reelsLimit = policy?.reelsLimit ?: 100,
             networkStats = networkStats,
             batteryLevel = batteryLevel,
             isCharging = isCharging,

@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
         AppNetworkUsageEntity::class,
         PendingSyncEventEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class GuardianDatabase : RoomDatabase() {

@@ -17,13 +17,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PublicOff
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -32,33 +38,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.app.data.local.AppPreferences
+import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.DailyLogPoint
+import com.example.app.domain.model.WellbeingScorer
 import com.example.app.ui.components.CircularGauge
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.components.SevenDayTrendCard
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 
 @Composable
 fun OverviewTab(
     child: ChildDeviceDashboardState,
+    sevenDayLogs: List<DailyLogPoint>,
+    pendingBonusRequests: List<BonusRequest>,
+    onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
-    onToggleCutAllSocialInternet: (Boolean) -> Unit
+    onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onToggleDoomscrollGuard: (Boolean) -> Unit,
+    onOpenSchedules: () -> Unit
 ) {
     val policy = child.policy
     val reelsLimit = policy.reelsLimit.coerceAtLeast(1)
@@ -74,8 +91,12 @@ fun OverviewTab(
         else -> IndigoBright
     }
 
-    // 4-hour soft reference ring for daily screen time gauge
     val screenTimeProgress = (child.totalScreenTimeMs.toFloat() / (4f * 3_600_000f)).coerceIn(0f, 1f)
+    val scoreColor = when {
+        child.wellbeingScore >= 80 -> EmeraldSafe
+        child.wellbeingScore >= 55 -> AmberWarn
+        else -> CrimsonAlert
+    }
 
     Column(
         modifier = Modifier
@@ -84,25 +105,78 @@ fun OverviewTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (pendingBonusRequests.isNotEmpty()) {
+            val latestReq = pendingBonusRequests.first()
+            GuardianCard(
+                borderColor = EmeraldSafe.copy(alpha = 0.6f),
+                containerColor = EmeraldBg.copy(alpha = 0.35f)
+            ) {
+                Text(
+                    text = "${policy.deviceName} asks for +${latestReq.requestedReels} Bonus Reels",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = latestReq.reason.ifBlank { "Extra Reels requested" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { onRespondToBonusRequest(latestReq, false) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Decline", color = CrimsonAlert)
+                    }
+                    Button(
+                        onClick = { onRespondToBonusRequest(latestReq, true) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Approve", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         GuardianCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Today's Digital Wellbeing",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = if (child.lastTelemetryAt > 0L) {
-                        "Synced ${Formatters.formatLastSeen(child.lastTelemetryAt)}"
-                    } else {
-                        "Awaiting telemetry"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Today's Wellbeing",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = if (child.lastTelemetryAt > 0L) {
+                            "Synced ${Formatters.formatLastSeen(child.lastTelemetryAt)}"
+                        } else {
+                            "Awaiting telemetry"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(scoreColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "Score ${child.wellbeingScore} • ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scoreColor
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
@@ -208,8 +282,16 @@ fun OverviewTab(
             }
         }
 
+        SevenDayTrendCard(
+            logs = sevenDayLogs,
+            reelsLimit = reelsLimit,
+            todayReelsFallback = child.dailyReelsCount,
+            todayScreenTimeFallback = child.totalScreenTimeMs,
+            todayDateKey = AppPreferences.todayDateKey()
+        )
+
         Text(
-            text = "Instant Remote Controls",
+            text = "Controls & Smart Guards",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(top = 4.dp)
         )
@@ -217,9 +299,9 @@ fun OverviewTab(
         QuickActionToggleCard(
             title = "Instant Phone Lock",
             description = if (policy.isDeviceLocked) {
-                "Screen locked via Device Admin + un-closable PIN overlay active"
+                "Screen locked via Device Admin + PIN overlay active"
             } else {
-                "Immediately lock child screen and require Parent PIN"
+                "Immediately lock child phone and require Parent PIN"
             },
             icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
             checked = policy.isDeviceLocked,
@@ -231,9 +313,9 @@ fun OverviewTab(
         QuickActionToggleCard(
             title = "Study Mode (Block All Social)",
             description = if (policy.studyModeEnabled) {
-                "Facebook, Instagram, YouTube & TikTok are blocked right now"
+                "Facebook, Instagram, YouTube & TikTok are blocked"
             } else {
-                "Pause all social media & short-video apps for focus time"
+                "Pause all social media apps for focus time"
             },
             icon = Icons.AutoMirrored.Rounded.MenuBook,
             checked = policy.studyModeEnabled,
@@ -245,9 +327,9 @@ fun OverviewTab(
         QuickActionToggleCard(
             title = "Cut All Social Internet",
             description = if (policy.cutAllSocialInternet) {
-                "Local VPN firewall is dropping traffic for all social apps"
+                "VPN firewall dropping traffic for all social apps"
             } else {
-                "Disable Wi-Fi & mobile data strictly for social media apps"
+                "Disable Wi-Fi & mobile data strictly for social apps"
             },
             icon = Icons.Rounded.PublicOff,
             checked = policy.cutAllSocialInternet,
@@ -255,6 +337,73 @@ fun OverviewTab(
             activeContainer = AmberWarn.copy(alpha = 0.14f),
             onCheckedChange = onToggleCutAllSocialInternet
         )
+
+        QuickActionToggleCard(
+            title = "Smart Doomscroll Cool-Down",
+            description = "5-min mindful break if 20+ Reels scrolled in 10 min",
+            icon = Icons.Rounded.Speed,
+            checked = policy.doomscrollGuardEnabled,
+            activeColor = EmeraldSafe,
+            activeContainer = EmeraldSafe.copy(alpha = 0.13f),
+            onCheckedChange = onToggleDoomscrollGuard
+        )
+
+        // Compact Bedtime & Study Schedules launcher card
+        val enabledSchedules = policy.schedules.count { it.enabled }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpenSchedules),
+            shape = RoundedCornerShape(16.dp),
+            color = SlateCard,
+            border = BorderStroke(
+                1.dp,
+                if (enabledSchedules > 0) ElectricIndigo.copy(alpha = 0.55f) else SlateBorder
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ElectricIndigo.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = IndigoSoft
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Bedtime & Study Schedules",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = if (enabledSchedules > 0) {
+                            "$enabledSchedules offline routine(s) active"
+                        } else {
+                            "Set automatic sleep lock & focus hours"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = TextMuted
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
     }

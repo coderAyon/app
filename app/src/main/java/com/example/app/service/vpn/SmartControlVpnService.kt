@@ -13,8 +13,11 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.app.GuardianApplication
 import com.example.app.MainActivity
 import com.example.app.R
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +29,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 
 class SmartControlVpnService : VpnService() {
 
@@ -34,6 +42,9 @@ class SmartControlVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var packetLoopJob: Job? = null
     private var currentBlockedPackages: Set<String> = emptySet()
+    private var currentBlockedDomains: Set<String> = emptySet()
+    private val tunWriteLock = Any()
+    private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -49,20 +60,21 @@ class SmartControlVpnService : VpnService() {
             }
             ACTION_START_OR_UPDATE, null -> {
                 val packages = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PACKAGES)?.toSet() ?: emptySet()
-                if (packages.isEmpty()) {
+                val domains = intent?.getStringArrayListExtra(EXTRA_BLOCKED_DOMAINS)?.toSet() ?: emptySet()
+                if (packages.isEmpty() && domains.isEmpty()) {
                     stopVpnTunnel()
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundWithNotification(packages.size)
-                establishOrRebuildTunnel(packages)
+                startForegroundWithNotification(packages.size, domains.size)
+                establishOrRebuildTunnel(packages, domains)
             }
         }
         return START_STICKY
     }
 
-    private fun startForegroundWithNotification(blockedCount: Int) {
-        val notification = buildNotification(blockedCount)
+    private fun startForegroundWithNotification(blockedApps: Int, blockedDomains: Int) {
+        val notification = buildNotification(blockedApps, blockedDomains)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -74,8 +86,14 @@ class SmartControlVpnService : VpnService() {
         }
     }
 
-    private fun establishOrRebuildTunnel(requestedPackages: Set<String>) {
-        if (requestedPackages == currentBlockedPackages && vpnInterface != null) {
+    private fun establishOrRebuildTunnel(
+        requestedPackages: Set<String>,
+        requestedDomains: Set<String>
+    ) {
+        if (requestedPackages == currentBlockedPackages &&
+            requestedDomains == currentBlockedDomains &&
+            vpnInterface != null
+        ) {
             return
         }
 
@@ -87,6 +105,14 @@ class SmartControlVpnService : VpnService() {
 
         tearDownInterfaceOnly()
 
+        if (requestedDomains.isEmpty()) {
+            startPerAppSinkholeMode(requestedPackages)
+        } else {
+            startDnsShieldMode(requestedPackages, requestedDomains)
+        }
+    }
+
+    private fun startPerAppSinkholeMode(requestedPackages: Set<String>) {
         val builder = Builder()
             .setSession("ShieldGuard Selective Firewall")
             .setMtu(1500)
@@ -99,8 +125,6 @@ class SmartControlVpnService : VpnService() {
             builder.addRoute("::", 0)
         }
 
-        // CRITICAL: addAllowedApplication() puts ONLY blocked social apps onto the sinkhole TUN.
-        // If 0 packages succeed, we MUST NOT call establish(), otherwise all device traffic would route here.
         var addedCount = 0
         val effectiveSet = LinkedHashSet<String>()
         for (pkg in requestedPackages) {
@@ -114,27 +138,23 @@ class SmartControlVpnService : VpnService() {
         }
 
         if (addedCount == 0) {
-            currentBlockedPackages = emptySet()
-            _blockedPackagesFlow.value = emptySet()
-            _isVpnRunning.value = false
-            stopForegroundCompat()
+            stopVpnTunnel()
             stopSelf()
             return
         }
 
         val tun = runCatching { builder.establish() }.getOrNull()
         if (tun == null) {
-            currentBlockedPackages = emptySet()
-            _blockedPackagesFlow.value = emptySet()
-            _isVpnRunning.value = false
-            stopForegroundCompat()
+            stopVpnTunnel()
             stopSelf()
             return
         }
 
         vpnInterface = tun
         currentBlockedPackages = effectiveSet
+        currentBlockedDomains = emptySet()
         _blockedPackagesFlow.value = effectiveSet
+        _blockedDomainsFlow.value = emptySet()
         _isVpnRunning.value = true
 
         packetLoopJob = serviceScope.launch {
@@ -144,13 +164,128 @@ class SmartControlVpnService : VpnService() {
                 while (isActive && vpnInterface === tun) {
                     val readBytes = input.read(buffer)
                     if (readBytes < 0) break
-                    // Packets from internet-blocked social apps are intentionally discarded here.
                 }
             } catch (_: IOException) {
-                // Expected when interface closes during stop/rebuild
+                // Expected on interface teardown
             } finally {
                 runCatching { input.close() }
             }
+        }
+    }
+
+    private fun startDnsShieldMode(
+        requestedPackages: Set<String>,
+        requestedDomains: Set<String>
+    ) {
+        val builder = Builder()
+            .setSession("ShieldGuard DNS & Web Shield")
+            .setMtu(1500)
+            .addAddress("10.111.222.1", 30)
+            .addDnsServer(VIRTUAL_DNS_IP)
+            .addRoute(VIRTUAL_DNS_IP, 32)
+
+        runCatching { builder.addDisallowedApplication(packageName) }
+
+        val tun = runCatching { builder.establish() }.getOrNull()
+        if (tun == null) {
+            stopVpnTunnel()
+            stopSelf()
+            return
+        }
+
+        vpnInterface = tun
+        currentBlockedPackages = requestedPackages
+        currentBlockedDomains = requestedDomains
+        _blockedPackagesFlow.value = requestedPackages
+        _blockedDomainsFlow.value = requestedDomains
+        _isVpnRunning.value = true
+
+        packetLoopJob = serviceScope.launch {
+            val buffer = ByteArray(32_767)
+            val input = FileInputStream(tun.fileDescriptor)
+            val output = FileOutputStream(tun.fileDescriptor)
+            try {
+                while (isActive && vpnInterface === tun) {
+                    val readBytes = input.read(buffer)
+                    if (readBytes < 0) break
+                    if (readBytes == 0) continue
+
+                    val parsed = DnsPacketFilter.parseIpv4UdpDnsQuery(buffer, readBytes) ?: continue
+                    if (DnsPacketFilter.matchesBlockedDomain(parsed.queriedDomain, currentBlockedDomains)) {
+                        val responseBytes = DnsPacketFilter.buildBlockedDnsResponse(parsed)
+                        writeToTun(output, responseBytes)
+                        reportBlockedDomainAttempt(parsed.queriedDomain)
+                    } else {
+                        launch {
+                            val upstreamReply = forwardDnsUpstream(parsed.dnsPayload)
+                            if (upstreamReply != null && vpnInterface === tun) {
+                                val wrapped = DnsPacketFilter.wrapDnsResponseInIpv4Udp(parsed, upstreamReply)
+                                writeToTun(output, wrapped)
+                            }
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Expected on interface teardown
+            } finally {
+                runCatching { input.close() }
+                runCatching { output.close() }
+            }
+        }
+    }
+
+    private fun writeToTun(output: FileOutputStream, packet: ByteArray) {
+        synchronized(tunWriteLock) {
+            runCatching {
+                output.write(packet)
+            }
+        }
+    }
+
+    private fun forwardDnsUpstream(dnsQuery: ByteArray): ByteArray? {
+        for (upstreamIp in listOf("8.8.8.8", "1.1.1.1")) {
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket()
+                protect(socket)
+                socket.soTimeout = 2_500
+                val addr = InetAddress.getByName(upstreamIp)
+                val reqPacket = DatagramPacket(dnsQuery, dnsQuery.size, addr, 53)
+                socket.send(reqPacket)
+
+                val respBuf = ByteArray(4096)
+                val respPacket = DatagramPacket(respBuf, respBuf.size)
+                socket.receive(respPacket)
+                return respBuf.copyOf(respPacket.length)
+            } catch (_: Exception) {
+                // Try secondary upstream resolver
+            } finally {
+                runCatching { socket?.close() }
+            }
+        }
+        return null
+    }
+
+    private fun reportBlockedDomainAttempt(domain: String) {
+        val now = System.currentTimeMillis()
+        val prev = lastDomainAlertAt[domain] ?: 0L
+        if (now - prev < DOMAIN_ALERT_COOLDOWN_MS) return
+        lastDomainAlertAt[domain] = now
+
+        val app = application as? GuardianApplication ?: return
+        val prefs = app.container.preferences
+        if (!prefs.isChildPaired()) return
+        val childId = prefs.getOrCreateChildDeviceId()
+        serviceScope.launch {
+            app.container.firebaseRepository.pushSecurityAlert(
+                childDeviceId = childId,
+                alert = SecurityAlert(
+                    type = SecurityAlertType.WEBSITE_BLOCKED,
+                    title = "Blocked Website Visit",
+                    detail = "Browser attempt to reach $domain was blocked by ShieldGuard DNS",
+                    timestamp = now
+                )
+            )
         }
     }
 
@@ -164,7 +299,9 @@ class SmartControlVpnService : VpnService() {
     private fun stopVpnTunnel() {
         tearDownInterfaceOnly()
         currentBlockedPackages = emptySet()
+        currentBlockedDomains = emptySet()
         _blockedPackagesFlow.value = emptySet()
+        _blockedDomainsFlow.value = emptySet()
         _isVpnRunning.value = false
         stopForegroundCompat()
     }
@@ -197,14 +334,14 @@ class SmartControlVpnService : VpnService() {
                 "ShieldGuard Selective Network Shield",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Selectively restricts internet for parent-blocked social media apps."
+                description = "Restricts internet for blocked social apps and unsafe websites."
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(blockedCount: Int): Notification {
+    private fun buildNotification(blockedApps: Int, blockedDomains: Int): Notification {
         val launchIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -212,10 +349,15 @@ class SmartControlVpnService : VpnService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val subtitle = when {
+            blockedApps > 0 && blockedDomains > 0 -> "Filtering $blockedApps app(s) & web domains"
+            blockedDomains > 0 -> "Web & Browser DNS Shield active"
+            else -> "Internet restricted for $blockedApps selected app(s)"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("ShieldGuard Network Shield Active")
-            .setContentText("Internet restricted for $blockedCount selected app(s)")
+            .setContentText(subtitle)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)
@@ -226,9 +368,12 @@ class SmartControlVpnService : VpnService() {
         const val ACTION_START_OR_UPDATE = "com.example.app.vpn.START_OR_UPDATE"
         const val ACTION_STOP = "com.example.app.vpn.STOP"
         const val EXTRA_BLOCKED_PACKAGES = "extra_blocked_packages"
+        const val EXTRA_BLOCKED_DOMAINS = "extra_blocked_domains"
 
+        private const val VIRTUAL_DNS_IP = "10.111.222.2"
         private const val CHANNEL_ID = "shieldguard_vpn_channel"
         private const val NOTIFICATION_ID = 4202
+        private const val DOMAIN_ALERT_COOLDOWN_MS = 120_000L
 
         private val _isVpnRunning = MutableStateFlow(false)
         val isVpnRunning: StateFlow<Boolean> = _isVpnRunning.asStateFlow()
@@ -236,8 +381,15 @@ class SmartControlVpnService : VpnService() {
         private val _blockedPackagesFlow = MutableStateFlow<Set<String>>(emptySet())
         val blockedPackagesFlow: StateFlow<Set<String>> = _blockedPackagesFlow.asStateFlow()
 
-        fun startOrUpdate(context: Context, blockedPackages: Set<String>) {
-            if (blockedPackages.isEmpty()) {
+        private val _blockedDomainsFlow = MutableStateFlow<Set<String>>(emptySet())
+        val blockedDomainsFlow: StateFlow<Set<String>> = _blockedDomainsFlow.asStateFlow()
+
+        fun startOrUpdate(
+            context: Context,
+            blockedPackages: Set<String>,
+            blockedDomains: Set<String> = emptySet()
+        ) {
+            if (blockedPackages.isEmpty() && blockedDomains.isEmpty()) {
                 stop(context)
                 return
             }
@@ -245,6 +397,7 @@ class SmartControlVpnService : VpnService() {
             val intent = Intent(context, SmartControlVpnService::class.java).apply {
                 action = ACTION_START_OR_UPDATE
                 putStringArrayListExtra(EXTRA_BLOCKED_PACKAGES, ArrayList(blockedPackages))
+                putStringArrayListExtra(EXTRA_BLOCKED_DOMAINS, ArrayList(blockedDomains))
             }
             ContextCompat.startForegroundService(context, intent)
         }

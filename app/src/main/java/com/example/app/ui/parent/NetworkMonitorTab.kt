@@ -1,9 +1,12 @@
 package com.example.app.ui.parent
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,16 +17,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,12 +60,18 @@ import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkMonitorTab(
     child: ChildDeviceDashboardState,
-    onToggleInternetKillSwitch: (String, Boolean) -> Unit
+    onToggleInternetKillSwitch: (String, Boolean) -> Unit,
+    onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
+    onAddBlockedDomain: (String) -> Unit,
+    onRemoveBlockedDomain: (String) -> Unit
 ) {
     val policy = child.policy
+    var domainInput by remember { mutableStateOf("") }
+
     val statsList = if (child.appNetworkStats.isNotEmpty()) {
         child.appNetworkStats
     } else {
@@ -106,6 +128,162 @@ fun NetworkMonitorTab(
                     accent = IndigoSoft,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Browser Bypass & DNS Domain Blocker Card (clean & minimal)
+        GuardianCard(
+            borderColor = if (policy.dnsFilterEnabled) EmeraldSafe.copy(alpha = 0.55f) else SlateBorder
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EmeraldSafe.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = EmeraldSafe
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Web & Browser Shield",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Blocks social & adult sites even inside Chrome",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                Switch(
+                    checked = policy.dnsFilterEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateDnsShield(
+                            enabled,
+                            policy.blockSocialWeb,
+                            policy.blockAdultDomains,
+                            policy.blockedDomains
+                        )
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = EmeraldSafe
+                    )
+                )
+            }
+
+            if (policy.dnsFilterEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = policy.blockSocialWeb,
+                        onClick = {
+                            onUpdateDnsShield(
+                                true,
+                                !policy.blockSocialWeb,
+                                policy.blockAdultDomains,
+                                policy.blockedDomains
+                            )
+                        },
+                        label = { Text("Block Social Web") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricIndigo,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                    FilterChip(
+                        selected = policy.blockAdultDomains,
+                        onClick = {
+                            onUpdateDnsShield(
+                                true,
+                                policy.blockSocialWeb,
+                                !policy.blockAdultDomains,
+                                policy.blockedDomains
+                            )
+                        },
+                        label = { Text("Adult & Gambling") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CrimsonAlert,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = domainInput,
+                        onValueChange = { domainInput = it },
+                        placeholder = { Text("Block site (e.g. reddit.com)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricIndigo,
+                            unfocusedBorderColor = SlateBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    IconButton(
+                        onClick = {
+                            if (domainInput.isNotBlank()) {
+                                onAddBlockedDomain(domainInput)
+                                domainInput = ""
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add domain",
+                            tint = IndigoSoft
+                        )
+                    }
+                }
+
+                if (policy.blockedDomains.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        policy.blockedDomains.sorted().forEach { domain ->
+                            InputChip(
+                                selected = true,
+                                onClick = { onRemoveBlockedDomain(domain) },
+                                label = { Text(domain) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 

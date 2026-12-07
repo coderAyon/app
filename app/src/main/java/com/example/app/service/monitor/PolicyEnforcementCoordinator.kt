@@ -6,6 +6,7 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.CoroutineScope
@@ -24,20 +25,29 @@ class PolicyEnforcementCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    private var lastRemoteLockState: Boolean = false
+    private var lastLockActiveState: Boolean = false
 
     fun applyPolicy(policy: ChildDevicePolicy, dailyReelsCount: Int) {
         val now = System.currentTimeMillis()
-        val shouldLockDevice = policy.isRemoteLockActive(now)
+        val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+        val shouldLockDevice = policy.isAnyDeviceLockActive(
+            nowMs = now,
+            scheduleLockActive = scheduleState.isBedtimeLocked
+        )
 
         if (shouldLockDevice) {
-            if (!lastRemoteLockState) {
+            if (!lastLockActiveState) {
                 DeviceAdminHelper.lockNow(appContext)
             }
             if (!overlayLockManager.isShowing() ||
                 overlayLockManager.currentMode() != LockOverlayMode.DEVICE_LOCKED
             ) {
-                overlayLockManager.showDeviceLocked {
+                val scheduleMsg = if (!policy.isDeviceLocked && scheduleState.isBedtimeLocked) {
+                    "Bedtime Lock schedule is active. Enter Parent PIN to unlock early."
+                } else {
+                    null
+                }
+                overlayLockManager.showDeviceLocked(subtitleOverride = scheduleMsg) {
                     handleEmergencyPinUnlock(policy.childDeviceId)
                 }
             }
@@ -46,7 +56,7 @@ class PolicyEnforcementCoordinator(
                 overlayLockManager.hideOverlay()
             }
         }
-        lastRemoteLockState = shouldLockDevice
+        lastLockActiveState = shouldLockDevice
 
         if (overlayLockManager.currentMode() == LockOverlayMode.REELS_LIMIT_REACHED &&
             dailyReelsCount < policy.reelsLimit
@@ -54,17 +64,37 @@ class PolicyEnforcementCoordinator(
             overlayLockManager.hideOverlay()
         }
 
+        if (overlayLockManager.currentMode() == LockOverlayMode.MINDFUL_BREAK &&
+            !policy.isMindfulBreakActive(now)
+        ) {
+            overlayLockManager.hideOverlay()
+        }
+
         val internetBlocked = policy.effectiveInternetBlockedPackages()
-        if (internetBlocked.isNotEmpty() && VpnService.prepare(appContext) == null) {
-            SmartControlVpnService.startOrUpdate(appContext, internetBlocked)
+        val blockedDomains = policy.effectiveBlockedDomains(dailyReelsCount)
+        if ((internetBlocked.isNotEmpty() || blockedDomains.isNotEmpty()) &&
+            VpnService.prepare(appContext) == null
+        ) {
+            SmartControlVpnService.startOrUpdate(
+                context = appContext,
+                blockedPackages = internetBlocked,
+                blockedDomains = blockedDomains
+            )
         } else {
             SmartControlVpnService.stop(appContext)
         }
     }
 
     fun ensureDeviceLockOverlayIfNeeded(policy: ChildDevicePolicy) {
-        if (policy.isRemoteLockActive()) {
-            overlayLockManager.showDeviceLocked {
+        val now = System.currentTimeMillis()
+        val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+        if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
+            val scheduleMsg = if (!policy.isDeviceLocked && scheduleState.isBedtimeLocked) {
+                "Bedtime Lock schedule is active. Enter Parent PIN to unlock early."
+            } else {
+                null
+            }
+            overlayLockManager.showDeviceLocked(subtitleOverride = scheduleMsg) {
                 handleEmergencyPinUnlock(policy.childDeviceId)
             }
         }
@@ -74,13 +104,14 @@ class PolicyEnforcementCoordinator(
         val now = System.currentTimeMillis()
         val unlockedUntil = now + EMERGENCY_UNLOCK_DURATION_MS
         preferences.grantTamperBypass(EMERGENCY_UNLOCK_DURATION_MS)
-        lastRemoteLockState = false
+        lastLockActiveState = false
         scope.launch {
             policyDao.updateLockState(
                 locked = false,
                 unlockedUntilMs = unlockedUntil,
                 updatedAt = now
             )
+            policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = now)
             if (childDeviceId.isNotBlank()) {
                 firebaseRepository.pushEmergencyUnlock(childDeviceId, unlockedUntil)
             }
@@ -88,7 +119,22 @@ class PolicyEnforcementCoordinator(
     }
 
     fun grantShortOverrideBypass() {
+        val now = System.currentTimeMillis()
         preferences.grantTamperBypass(OVERRIDE_BYPASS_DURATION_MS)
+        scope.launch {
+            policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = now)
+        }
+    }
+
+    fun requestBonusReels(childDeviceId: String, requestedReels: Int = 15, reason: String = "Limit reached") {
+        if (childDeviceId.isBlank()) return
+        scope.launch {
+            firebaseRepository.submitBonusRequest(
+                childDeviceId = childDeviceId,
+                requestedReels = requestedReels,
+                reason = reason
+            )
+        }
     }
 
     companion object {

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -64,7 +65,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.ScheduleRule
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
@@ -90,12 +93,22 @@ fun ParentDashboardScreen(
     onOpenProfileSheet: () -> Unit,
     onCloseProfileSheet: () -> Unit,
     onSaveProfile: (String, String) -> Unit,
+    onOpenAlertsSheet: () -> Unit,
+    onCloseAlertsSheet: () -> Unit,
+    onOpenSchedulesSheet: () -> Unit,
+    onCloseSchedulesSheet: () -> Unit,
+    onSaveSchedules: (List<ScheduleRule>) -> Unit,
+    onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onToggleDoomscrollGuard: (Boolean) -> Unit,
     onApplyReelsLimit: (Int) -> Unit,
     onToggleAppLock: (String, Boolean) -> Unit,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
+    onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
+    onAddBlockedDomain: (String) -> Unit,
+    onRemoveBlockedDomain: (String) -> Unit,
     onUnlinkChild: () -> Unit,
     onDismissBanner: () -> Unit,
     onSwitchRole: () -> Unit,
@@ -179,6 +192,31 @@ fun ParentDashboardScreen(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (uiState.selectedChild != null) {
+                                Box(modifier = Modifier.padding(end = 2.dp)) {
+                                    IconButton(onClick = onOpenAlertsSheet) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Notifications,
+                                            contentDescription = "Alerts & Requests",
+                                            tint = TextPrimary
+                                        )
+                                    }
+                                    if (uiState.pendingBonusRequests.isNotEmpty() || uiState.securityAlerts.isNotEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 10.dp, end = 10.dp)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (uiState.pendingBonusRequests.isNotEmpty()) EmeraldSafe
+                                                    else CrimsonAlert
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+
                             Surface(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
@@ -336,9 +374,14 @@ fun ParentDashboardScreen(
                     when (selectedTab) {
                         0 -> OverviewTab(
                             child = activeChild,
+                            sevenDayLogs = uiState.sevenDayLogs,
+                            pendingBonusRequests = uiState.pendingBonusRequests,
+                            onRespondToBonusRequest = onRespondToBonusRequest,
                             onToggleDeviceLock = onToggleDeviceLock,
                             onToggleStudyMode = onToggleStudyMode,
-                            onToggleCutAllSocialInternet = onToggleCutAllSocialInternet
+                            onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
+                            onToggleDoomscrollGuard = onToggleDoomscrollGuard,
+                            onOpenSchedules = onOpenSchedulesSheet
                         )
                         1 -> SocialControlTab(
                             child = activeChild,
@@ -347,7 +390,10 @@ fun ParentDashboardScreen(
                         )
                         2 -> NetworkMonitorTab(
                             child = activeChild,
-                            onToggleInternetKillSwitch = onToggleInternetKillSwitch
+                            onToggleInternetKillSwitch = onToggleInternetKillSwitch,
+                            onUpdateDnsShield = onUpdateDnsShield,
+                            onAddBlockedDomain = onAddBlockedDomain,
+                            onRemoveBlockedDomain = onRemoveBlockedDomain
                         )
                     }
                 }
@@ -373,6 +419,24 @@ fun ParentDashboardScreen(
             isSaving = uiState.isSavingProfile,
             onSave = onSaveProfile,
             onDismiss = onCloseProfileSheet
+        )
+    }
+
+    if (uiState.showAlertsSheet && uiState.selectedChild != null) {
+        AlertsAndRequestsSheet(
+            childName = uiState.selectedChild!!.policy.deviceName,
+            alerts = uiState.securityAlerts,
+            bonusRequests = uiState.bonusRequests,
+            onRespondToRequest = onRespondToBonusRequest,
+            onDismiss = onCloseAlertsSheet
+        )
+    }
+
+    if (uiState.showSchedulesSheet && uiState.selectedChild != null) {
+        SchedulesSheet(
+            schedules = uiState.selectedChild!!.policy.schedules,
+            onSaveSchedules = onSaveSchedules,
+            onDismiss = onCloseSchedulesSheet
         )
     }
 }

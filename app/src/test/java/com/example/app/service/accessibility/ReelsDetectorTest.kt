@@ -1,5 +1,6 @@
 package com.example.app.service.accessibility
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -140,5 +141,61 @@ class ReelsDetectorTest {
                 nowElapsedMs = 4_000L
             )
         )
+    }
+
+    @Test
+    fun `triggers doomscroll burst at 20 rapid reels and respects cooldown`() {
+        val reelsScreen = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Original audio"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+
+        var nowMs = 10_000L
+        for (i in 1..19) {
+            val counted = detector.shouldCountReelScroll(
+                packageName = "com.instagram.android",
+                uiContext = reelsScreen,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = i - 1,
+                toIndex = i,
+                scrollX = 0,
+                scrollY = 1200,
+                nowElapsedMs = nowMs
+            )
+            assertTrue(counted)
+            assertFalse(detector.checkAndTriggerDoomscrollBurst(nowMs))
+            nowMs += 2_000L
+        }
+
+        assertEquals(19, detector.recentScrollCountInWindow())
+
+        // 20th reel within 10-minute window triggers doomscroll burst
+        val twentieth = detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = reelsScreen,
+            eventClassName = "androidx.viewpager2.widget.ViewPager2",
+            fromIndex = 19,
+            toIndex = 20,
+            scrollX = 0,
+            scrollY = 1200,
+            nowElapsedMs = nowMs
+        )
+        assertTrue(twentieth)
+        assertTrue(detector.checkAndTriggerDoomscrollBurst(nowMs))
+
+        // During 15-minute cooldown, additional scrolls do not immediately re-trigger
+        nowMs += 2_000L
+        detector.shouldCountReelScroll(
+            packageName = "com.instagram.android",
+            uiContext = reelsScreen,
+            eventClassName = "androidx.viewpager2.widget.ViewPager2",
+            fromIndex = 20,
+            toIndex = 21,
+            scrollX = 0,
+            scrollY = 1200,
+            nowElapsedMs = nowMs
+        )
+        assertFalse(detector.checkAndTriggerDoomscrollBurst(nowMs))
     }
 }

@@ -8,18 +8,27 @@ import com.example.app.data.local.PendingSyncEventDao
 import com.example.app.data.local.PendingSyncEventEntity
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.local.PolicyEntity
+import com.example.app.data.local.ScheduleCodec
 import com.example.app.domain.model.AppNetworkStats
+import com.example.app.domain.model.BonusRequest
+import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPresence
+import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialApp
+import com.example.app.domain.model.WellbeingScorer
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -243,6 +252,14 @@ class FirebaseRepository(
             "blockedPackages" to emptyList<String>(),
             "internetBlockedPackages" to emptyList<String>(),
             "emergencyUnlockedUntilMs" to 0L,
+            "dnsFilterEnabled" to false,
+            "blockSocialWeb" to true,
+            "blockAdultDomains" to true,
+            "blockedDomains" to emptyList<String>(),
+            "doomscrollGuardEnabled" to true,
+            "mindfulBreakUntilMs" to 0L,
+            "schedulesJson" to ScheduleCodec.encode(ScheduleRule.defaults()),
+            "wellbeingScore" to 100,
             "pairedAt" to now,
             "updatedAt" to now,
             "dailyReelsCount" to 0,
@@ -396,10 +413,232 @@ class FirebaseRepository(
         db.collection(COLLECTION_DEVICES).document(childDeviceId).delete().await()
     }
 
+    suspend fun setDnsFilterConfig(
+        childDeviceId: String,
+        enabled: Boolean,
+        blockSocialWeb: Boolean,
+        blockAdultDomains: Boolean,
+        blockedDomains: Set<String>
+    ): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "dnsFilterEnabled" to enabled,
+                "blockSocialWeb" to blockSocialWeb,
+                "blockAdultDomains" to blockAdultDomains,
+                "blockedDomains" to blockedDomains.sorted(),
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setDoomscrollGuard(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        val fields = mutableMapOf<String, Any>(
+            "doomscrollGuardEnabled" to enabled,
+            "updatedAt" to System.currentTimeMillis()
+        )
+        if (!enabled) {
+            fields["mindfulBreakUntilMs"] = 0L
+        }
+        return updateDeviceFields(childDeviceId, fields)
+    }
+
+    suspend fun saveSchedules(childDeviceId: String, schedules: List<ScheduleRule>): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "schedulesJson" to ScheduleCodec.encode(schedules),
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun observeSecurityAlerts(childDeviceId: String): Flow<List<SecurityAlert>> = callbackFlow {
+        val db = firestore()
+        if (db == null || childDeviceId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val reg = db.collection(COLLECTION_DEVICES)
+            .document(childDeviceId)
+            .collection(SUBCOLLECTION_SECURITY_ALERTS)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snapshots, error ->
+                if (error != null || snapshots == null) return@addSnapshotListener
+                val list = snapshots.documents.mapNotNull { doc ->
+                    val type = runCatching {
+                        SecurityAlertType.valueOf(doc.getString("type") ?: SecurityAlertType.TAMPER_ATTEMPT.name)
+                    }.getOrDefault(SecurityAlertType.TAMPER_ATTEMPT)
+                    SecurityAlert(
+                        id = doc.id,
+                        type = type,
+                        title = doc.getString("title") ?: "Security Event",
+                        detail = doc.getString("detail").orEmpty(),
+                        timestamp = doc.getLong("timestamp") ?: 0L
+                    )
+                }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeBonusRequests(childDeviceId: String): Flow<List<BonusRequest>> = callbackFlow {
+        val db = firestore()
+        if (db == null || childDeviceId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val reg = db.collection(COLLECTION_DEVICES)
+            .document(childDeviceId)
+            .collection(SUBCOLLECTION_BONUS_REQUESTS)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(15)
+            .addSnapshotListener { snapshots, error ->
+                if (error != null || snapshots == null) return@addSnapshotListener
+                val list = snapshots.documents.map { doc ->
+                    val status = runCatching {
+                        BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
+                    }.getOrDefault(BonusRequestStatus.PENDING)
+                    BonusRequest(
+                        id = doc.id,
+                        childDeviceId = doc.getString("childDeviceId") ?: childDeviceId,
+                        requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt(),
+                        reason = doc.getString("reason").orEmpty(),
+                        status = status,
+                        createdAt = doc.getLong("createdAt") ?: 0L
+                    )
+                }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun submitBonusRequest(
+        childDeviceId: String,
+        requestedReels: Int = 15,
+        reason: String = "Extra Reels requested"
+    ): Result<Unit> = runCatching {
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val now = System.currentTimeMillis()
+        db.collection(COLLECTION_DEVICES)
+            .document(childDeviceId)
+            .collection(SUBCOLLECTION_BONUS_REQUESTS)
+            .add(
+                mapOf(
+                    "childDeviceId" to childDeviceId,
+                    "requestedReels" to requestedReels,
+                    "reason" to reason,
+                    "status" to BonusRequestStatus.PENDING.name,
+                    "createdAt" to now
+                )
+            )
+            .await()
+    }
+
+    suspend fun respondToBonusRequest(
+        childDeviceId: String,
+        request: BonusRequest,
+        approved: Boolean,
+        currentReelsLimit: Int
+    ): Result<Unit> = runCatching {
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val now = System.currentTimeMillis()
+        val newStatus = if (approved) BonusRequestStatus.APPROVED else BonusRequestStatus.DECLINED
+        db.collection(COLLECTION_DEVICES)
+            .document(childDeviceId)
+            .collection(SUBCOLLECTION_BONUS_REQUESTS)
+            .document(request.id)
+            .update(
+                mapOf(
+                    "status" to newStatus.name,
+                    "resolvedAt" to now
+                )
+            )
+            .await()
+
+        if (approved) {
+            val newLimit = (currentReelsLimit + request.requestedReels).coerceIn(1, 500)
+            updateDeviceFields(
+                childDeviceId,
+                mapOf(
+                    "reelsLimit" to newLimit,
+                    "updatedAt" to now
+                )
+            ).getOrThrow()
+        }
+    }
+
+    fun observeSevenDayLogs(childDeviceId: String): Flow<List<DailyLogPoint>> = callbackFlow {
+        val db = firestore()
+        if (db == null || childDeviceId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val reg = db.collection(COLLECTION_DEVICES)
+            .document(childDeviceId)
+            .collection(SUBCOLLECTION_DAILY_LOGS)
+            .orderBy("date", Query.Direction.DESCENDING)
+            .limit(7)
+            .addSnapshotListener { snapshots, error ->
+                if (error != null || snapshots == null) return@addSnapshotListener
+                val points = snapshots.documents.mapNotNull { doc ->
+                    val date = doc.getString("date") ?: doc.id
+                    DailyLogPoint(
+                        date = date,
+                        dailyReelsCount = (doc.getLong("dailyReelsCount") ?: 0L).toInt(),
+                        totalScreenTimeMs = doc.getLong("totalScreenTimeMs") ?: 0L,
+                        wellbeingScore = (doc.getLong("wellbeingScore") ?: 100L).toInt()
+                    )
+                }.sortedBy { it.date }
+                trySend(points)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun pushSecurityAlert(childDeviceId: String, alert: SecurityAlert) {
+        val db = firestore()
+        val ts = if (alert.timestamp > 0L) alert.timestamp else System.currentTimeMillis()
+        if (db == null || childDeviceId.isBlank()) return
+        val sent = runCatching {
+            db.collection(COLLECTION_DEVICES)
+                .document(childDeviceId)
+                .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                .add(
+                    mapOf(
+                        "type" to alert.type.name,
+                        "title" to alert.title,
+                        "detail" to alert.detail,
+                        "timestamp" to ts
+                    )
+                )
+                .await()
+        }.isSuccess
+        if (!sent) {
+            val payload = JSONObject().apply {
+                put("type", alert.type.name)
+                put("title", alert.title)
+                put("detail", alert.detail)
+                put("timestamp", ts)
+            }.toString()
+            pendingSyncEventDao.insert(
+                PendingSyncEventEntity(
+                    eventType = EVENT_SECURITY_ALERT,
+                    payloadJson = payload,
+                    createdAt = ts
+                )
+            )
+        }
+    }
+
     suspend fun pushChildTelemetry(
         childDeviceId: String,
         dateKey: String,
         dailyUsage: DailyUsageEntity,
+        reelsLimit: Int = 100,
         networkStats: List<AppNetworkStats>,
         batteryLevel: Int,
         isCharging: Boolean,
@@ -409,6 +648,12 @@ class FirebaseRepository(
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val socialUsageMap = dailyUsage.socialUsageMap()
+        val wellbeingScore = WellbeingScorer.computeScore(
+            dailyReelsCount = dailyUsage.dailyReelsCount,
+            reelsLimit = reelsLimit,
+            totalScreenTimeMs = dailyUsage.totalScreenTimeMs,
+            doomscrollBurstsToday = dailyUsage.doomscrollBursts
+        )
         val serializedNetwork = networkStats.take(20).map { item ->
             mapOf(
                 "packageName" to item.packageName,
@@ -423,6 +668,8 @@ class FirebaseRepository(
             "currentDateKey" to dateKey,
             "dailyReelsCount" to dailyUsage.dailyReelsCount,
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
+            "doomscrollBursts" to dailyUsage.doomscrollBursts,
+            "wellbeingScore" to wellbeingScore,
             "socialAppUsageMs" to socialUsageMap,
             "networkStats" to serializedNetwork,
             "batteryLevel" to batteryLevel,
@@ -441,6 +688,8 @@ class FirebaseRepository(
             "date" to dateKey,
             "dailyReelsCount" to dailyUsage.dailyReelsCount,
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
+            "doomscrollBursts" to dailyUsage.doomscrollBursts,
+            "wellbeingScore" to wellbeingScore,
             "socialAppUsageMs" to socialUsageMap,
             "networkStats" to serializedNetwork,
             "updatedAt" to now
@@ -571,10 +820,25 @@ class FirebaseRepository(
                     EVENT_TAMPER_ALERT -> {
                         db.collection(COLLECTION_DEVICES)
                             .document(childDeviceId)
-                            .collection(SUBCOLLECTION_TAMPER_ALERTS)
+                            .collection(SUBCOLLECTION_SECURITY_ALERTS)
                             .add(
                                 mapOf(
-                                    "packageName" to json.optString("packageName"),
+                                    "type" to SecurityAlertType.TAMPER_ATTEMPT.name,
+                                    "title" to "Settings Tamper Blocked",
+                                    "detail" to json.optString("detail"),
+                                    "timestamp" to json.optLong("timestamp", event.createdAt)
+                                )
+                            )
+                            .await()
+                    }
+                    EVENT_SECURITY_ALERT -> {
+                        db.collection(COLLECTION_DEVICES)
+                            .document(childDeviceId)
+                            .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                            .add(
+                                mapOf(
+                                    "type" to json.optString("type", SecurityAlertType.TAMPER_ATTEMPT.name),
+                                    "title" to json.optString("title", "Security Event"),
                                     "detail" to json.optString("detail"),
                                     "timestamp" to json.optLong("timestamp", event.createdAt)
                                 )
@@ -604,6 +868,9 @@ class FirebaseRepository(
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val internetBlockedList = (doc.get("internetBlockedPackages") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
+            ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val schedulesJson = doc.getString("schedulesJson").orEmpty()
 
         return ChildDevicePolicy(
             childDeviceId = childId,
@@ -617,6 +884,13 @@ class FirebaseRepository(
             blockedPackages = blockedList,
             internetBlockedPackages = internetBlockedList,
             emergencyUnlockedUntilMs = doc.getLong("emergencyUnlockedUntilMs") ?: 0L,
+            dnsFilterEnabled = doc.getBoolean("dnsFilterEnabled") ?: false,
+            blockSocialWeb = doc.getBoolean("blockSocialWeb") ?: true,
+            blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
+            blockedDomains = blockedDomainsList,
+            doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
+            mindfulBreakUntilMs = doc.getLong("mindfulBreakUntilMs") ?: 0L,
+            schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )
     }
@@ -672,6 +946,12 @@ class FirebaseRepository(
             activeAppName = doc.getString("activeAppName") ?: "Idle"
         )
 
+        val wellbeingScore = if (isToday) {
+            (doc.getLong("wellbeingScore") ?: WellbeingScorer.computeScore(reelsCount, policy.reelsLimit, totalScreenTime).toLong()).toInt()
+        } else {
+            100
+        }
+
         return ChildDeviceDashboardState(
             policy = policy,
             presence = presence,
@@ -679,6 +959,7 @@ class FirebaseRepository(
             totalScreenTimeMs = totalScreenTime,
             socialAppUsageMs = socialUsage,
             appNetworkStats = networkStats,
+            wellbeingScore = wellbeingScore,
             lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L
         )
     }
@@ -689,9 +970,12 @@ class FirebaseRepository(
         private const val COLLECTION_PAIRING_CODES = "pairing_codes"
         private const val SUBCOLLECTION_DAILY_LOGS = "daily_logs"
         private const val SUBCOLLECTION_TAMPER_ALERTS = "tamper_alerts"
+        private const val SUBCOLLECTION_SECURITY_ALERTS = "security_alerts"
+        private const val SUBCOLLECTION_BONUS_REQUESTS = "bonus_requests"
 
         private const val EVENT_EMERGENCY_UNLOCK = "EMERGENCY_UNLOCK"
         private const val EVENT_TAMPER_ALERT = "TAMPER_ALERT"
+        private const val EVENT_SECURITY_ALERT = "SECURITY_ALERT"
         private const val PAIRING_CODE_TTL_MS = 15 * 60_000L
     }
 }

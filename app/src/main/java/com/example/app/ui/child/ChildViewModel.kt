@@ -24,6 +24,7 @@ import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPermissionType
 import com.example.app.domain.model.PermissionCheckItem
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.WellbeingScorer
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.monitor.GuardianForegroundService
@@ -52,7 +53,9 @@ data class ChildUiState(
     val policy: ChildDevicePolicy? = null,
     val dailyReelsCount: Int = 0,
     val totalScreenTimeMs: Long = 0L,
+    val wellbeingScore: Int = 100,
     val isVpnActive: Boolean = false,
+    val bonusRequestMessage: String? = null,
     val pinDialogError: String? = null
 ) {
     val allMandatoryGranted: Boolean
@@ -101,6 +104,17 @@ class ChildViewModel(
             else -> ChildScreenStage.PROTECTED_IDLE
         }
 
+        val policy = policyEntity?.toDomain()
+        val reelsCount = dailyEntity?.dailyReelsCount ?: 0
+        val screenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L
+        val bursts = dailyEntity?.doomscrollBursts ?: 0
+        val wellbeing = WellbeingScorer.computeScore(
+            dailyReelsCount = reelsCount,
+            reelsLimit = policy?.reelsLimit ?: 100,
+            totalScreenTimeMs = screenTimeMs,
+            doomscrollBurstsToday = bursts
+        )
+
         ChildUiState(
             stage = stage,
             deviceName = transient.deviceName,
@@ -108,10 +122,12 @@ class ChildViewModel(
             isPairingLoading = transient.isPairingLoading,
             pairingError = transient.pairingError,
             permissions = perms,
-            policy = policyEntity?.toDomain(),
-            dailyReelsCount = dailyEntity?.dailyReelsCount ?: 0,
-            totalScreenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L,
+            policy = policy,
+            dailyReelsCount = reelsCount,
+            totalScreenTimeMs = screenTimeMs,
+            wellbeingScore = wellbeing,
             isVpnActive = vpnActive,
+            bonusRequestMessage = transient.bonusRequestMessage,
             pinDialogError = transient.pinDialogError
         )
     }.stateIn(
@@ -224,6 +240,28 @@ class ChildViewModel(
         preferences.setRole(AppRole.UNASSIGNED)
     }
 
+    fun requestBonusReelsFromParent() {
+        val childId = preferences.getOrCreateChildDeviceId()
+        if (!preferences.isChildPaired() || childId.isBlank()) return
+        viewModelScope.launch {
+            firebaseRepository.submitBonusRequest(
+                childDeviceId = childId,
+                requestedReels = 15,
+                reason = "Requested +15 extra Reels from device screen"
+            ).onSuccess {
+                _transientState.update { it.copy(bonusRequestMessage = "Request sent to Parent!") }
+            }.onFailure { err ->
+                _transientState.update {
+                    it.copy(bonusRequestMessage = err.localizedMessage ?: "Failed to send request")
+                }
+            }
+        }
+    }
+
+    fun clearBonusRequestMessage() {
+        _transientState.update { it.copy(bonusRequestMessage = null) }
+    }
+
     private fun buildPermissionList(): List<PermissionCheckItem> {
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batteryGranted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
@@ -305,6 +343,7 @@ class ChildViewModel(
         val isPairingLoading: Boolean = false,
         val pairingError: String? = null,
         val inSetupReview: Boolean = false,
+        val bonusRequestMessage: String? = null,
         val pinDialogError: String? = null
     )
 

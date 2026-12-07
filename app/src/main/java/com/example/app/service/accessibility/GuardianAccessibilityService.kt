@@ -15,6 +15,9 @@ import android.widget.Toast
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ScheduleEvaluator
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastContentScanElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastReelsLimitAlertDate: String = ""
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -76,7 +82,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else if (SocialAppCatalog.isSocialPackage(activePkg)) {
                     val uiContext = extractUiContext(rootInActiveWindow)
                     if (reelsDetector.updateConfirmedContext(activePkg, uiContext, nowElapsed)) {
-                        checkReelsLimitReachedAsync(activePkg)
+                        checkReelsLimitReachedAsync()
                     }
                 }
             }
@@ -101,7 +107,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     nowElapsedMs = nowElapsed
                 )
                 if (shouldCount) {
-                    recordReelWatchedAndEnforce()
+                    recordReelWatchedAndEnforce(nowElapsed)
                 }
             }
         }
@@ -119,24 +125,33 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            val todayKey = AppPreferences.todayDateKey()
+            val now = System.currentTimeMillis()
+            val todayKey = AppPreferences.todayDateKey(now)
             val todayUsage = container.dailyUsageDao.getByDate(todayKey)
             val currentReels = todayUsage?.dailyReelsCount ?: 0
 
-            if (policy.isRemoteLockActive()) {
+            val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+            if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
                 return@launch
             }
 
-            val blockedSet = policy.effectiveBlockedPackages()
-            if (pkg in blockedSet && !container.preferences.isTamperBypassActive()) {
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+            if (pkg in blockedSet && !container.preferences.isTamperBypassActive(now)) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
-                        studyModeActive = policy.studyModeEnabled,
+                        studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                         onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                        onRequestBonusReels = {
+                            container.policyEnforcementCoordinator.requestBonusReels(
+                                childDeviceId = policy.childDeviceId,
+                                requestedReels = 15,
+                                reason = "Requested access to $appName"
+                            )
+                        },
                         onParentOverride = {
                             container.policyEnforcementCoordinator.grantShortOverrideBypass()
                         }
@@ -145,10 +160,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
-            if (SocialAppCatalog.isSocialPackage(pkg)) {
+            if (SocialAppCatalog.isSocialPackage(pkg) && !container.preferences.isTamperBypassActive(now)) {
+                if (policy.isMindfulBreakActive(now)) {
+                    enforceMindfulBreak(policy.mindfulBreakUntilMs)
+                    return@launch
+                }
                 val inShortForm = reelsDetector.updateConfirmedContext(pkg, uiContext, nowElapsed)
-                if (inShortForm && currentReels >= policy.reelsLimit && !container.preferences.isTamperBypassActive()) {
-                    enforceReelsLimitExceeded(policy.reelsLimit, currentReels)
+                if (inShortForm && currentReels >= policy.reelsLimit) {
+                    enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, currentReels)
                 }
             }
         }
@@ -181,47 +200,89 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         val childId = prefs.getOrCreateChildDeviceId()
         serviceScope.launch {
-            container.firebaseRepository.pushTamperAlert(
+            container.firebaseRepository.pushSecurityAlert(
                 childDeviceId = childId,
-                packageName = pkg,
-                detail = "Attempted to open protected ShieldGuard system setting"
+                alert = SecurityAlert(
+                    type = SecurityAlertType.TAMPER_ATTEMPT,
+                    title = "Settings Tamper Blocked",
+                    detail = "Blocked attempt to open ShieldGuard protection settings ($pkg)",
+                    timestamp = System.currentTimeMillis()
+                )
             )
         }
     }
 
-    private fun checkReelsLimitReachedAsync(pkg: String) {
+    private fun checkReelsLimitReachedAsync() {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+            val now = System.currentTimeMillis()
+            if (container.preferences.isTamperBypassActive(now)) return@launch
+
+            if (policy.isMindfulBreakActive(now)) {
+                enforceMindfulBreak(policy.mindfulBreakUntilMs)
+                return@launch
+            }
+
+            val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val count = today?.dailyReelsCount ?: 0
-            if (count >= policy.reelsLimit && !container.preferences.isTamperBypassActive()) {
-                enforceReelsLimitExceeded(policy.reelsLimit, count)
+            if (count >= policy.reelsLimit) {
+                enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, count)
             }
         }
     }
 
-    private fun recordReelWatchedAndEnforce() {
+    private fun recordReelWatchedAndEnforce(nowElapsed: Long) {
         serviceScope.launch {
             val now = System.currentTimeMillis()
             val dateKey = AppPreferences.todayDateKey(now)
-            val updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
+            var updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
             val policy = container.policyDao.getPolicy()?.toDomain()
+            val childId = container.preferences.getOrCreateChildDeviceId()
 
-            if (policy != null &&
-                updated.dailyReelsCount >= policy.reelsLimit &&
-                !container.preferences.isTamperBypassActive()
-            ) {
-                enforceReelsLimitExceeded(policy.reelsLimit, updated.dailyReelsCount)
+            if (policy != null && !container.preferences.isTamperBypassActive(now)) {
+                if (policy.doomscrollGuardEnabled &&
+                    reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
+                ) {
+                    val breakUntil = now + MINDFUL_BREAK_DURATION_MS
+                    container.policyDao.updateMindfulBreak(breakUntil, now)
+                    updated = container.dailyUsageDao.incrementDoomscrollBursts(dateKey, now)
+                    enforceMindfulBreak(breakUntil)
+                    if (container.preferences.isChildPaired()) {
+                        container.firebaseRepository.pushSecurityAlert(
+                            childDeviceId = childId,
+                            alert = SecurityAlert(
+                                type = SecurityAlertType.DOOMSCROLL_BURST,
+                                title = "Doomscrolling Cool-Down",
+                                detail = "Triggered 5-min Mindful Break after 20+ rapid Reels in 10 min",
+                                timestamp = now
+                            )
+                        )
+                    }
+                } else if (updated.dailyReelsCount >= policy.reelsLimit) {
+                    enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, updated.dailyReelsCount)
+                    if (lastReelsLimitAlertDate != dateKey && container.preferences.isChildPaired()) {
+                        lastReelsLimitAlertDate = dateKey
+                        container.firebaseRepository.pushSecurityAlert(
+                            childDeviceId = childId,
+                            alert = SecurityAlert(
+                                type = SecurityAlertType.REELS_LIMIT_REACHED,
+                                title = "Daily Reels Limit Reached",
+                                detail = "Reached daily allowance of ${policy.reelsLimit} Reels",
+                                timestamp = now
+                            )
+                        )
+                    }
+                }
             }
 
             if (container.preferences.isChildPaired()) {
-                val childId = container.preferences.getOrCreateChildDeviceId()
                 val networkStats = container.appNetworkUsageDao.getByDate(dateKey).map { it.toDomain() }
                 val activeAppName = container.usageStatsCollector.resolveAppLabel(currentForegroundPackage)
                 container.firebaseRepository.pushChildTelemetry(
                     childDeviceId = childId,
                     dateKey = dateKey,
                     dailyUsage = updated,
+                    reelsLimit = policy?.reelsLimit ?: 100,
                     networkStats = networkStats,
                     batteryLevel = -1,
                     isCharging = false,
@@ -232,12 +293,32 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun enforceReelsLimitExceeded(reelsLimit: Int, currentCount: Int) {
+    private fun enforceReelsLimitExceeded(childDeviceId: String, reelsLimit: Int, currentCount: Int) {
         mainHandler.post {
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,
+                onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                onRequestBonusReels = {
+                    container.policyEnforcementCoordinator.requestBonusReels(
+                        childDeviceId = childDeviceId,
+                        requestedReels = 15,
+                        reason = "Completed $currentCount/$reelsLimit Reels"
+                    )
+                },
+                onParentOverride = {
+                    container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                }
+            )
+        }
+    }
+
+    private fun enforceMindfulBreak(untilMs: Long) {
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            container.policyEnforcementCoordinator.overlayLockManager.showMindfulBreak(
+                untilMs = untilMs,
                 onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
                 onParentOverride = {
                     container.policyEnforcementCoordinator.grantShortOverrideBypass()
@@ -294,6 +375,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val MAX_INSPECTED_NODES = 140
         private const val MAX_INSPECTED_DEPTH = 12
         private const val CONTENT_SCAN_THROTTLE_MS = 450L
+        private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L
 
         fun isServiceEnabled(context: Context): Boolean {
             val expectedComponent = ComponentName(context, GuardianAccessibilityService::class.java)

@@ -20,11 +20,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +69,7 @@ private enum class ChildPinAction {
 @Composable
 fun ChildProtectedScreen(
     uiState: ChildUiState,
+    onRequestBonusReels: () -> Unit,
     onVerifyAndOpenSettings: (String) -> Boolean,
     onVerifyAndUnlink: (String) -> Boolean,
     onClearPinError: () -> Unit
@@ -158,11 +161,32 @@ fun ChildProtectedScreen(
                         accent = EmeraldSafe
                     )
                     ProtectedStatColumn(
-                        label = "Net Firewall",
-                        value = if (uiState.isVpnActive) "FILTERING" else "STANDBY",
+                        label = "Wellbeing",
+                        value = "${uiState.wellbeingScore}/100",
+                        accent = if (uiState.wellbeingScore >= 75) EmeraldSafe else Color(0xFFF59E0B)
+                    )
+                    ProtectedStatColumn(
+                        label = "Net Shield",
+                        value = if (uiState.isVpnActive) "ACTIVE" else "STANDBY",
                         accent = if (uiState.isVpnActive) Color(0xFFF59E0B) else EmeraldSafe
                     )
                 }
+            }
+
+            Button(
+                onClick = onRequestBonusReels,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = uiState.bonusRequestMessage ?: "Ask Parent for +15 Bonus Reels",
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             GuardianCard {

@@ -1,5 +1,85 @@
 package com.example.app.domain.model
 
+enum class ScheduleType {
+    BEDTIME_LOCK,
+    STUDY_MODE
+}
+
+data class ScheduleRule(
+    val id: String,
+    val label: String,
+    val type: ScheduleType,
+    val startHour: Int,
+    val startMinute: Int,
+    val endHour: Int,
+    val endMinute: Int,
+    val enabled: Boolean
+) {
+    companion object {
+        fun defaults(): List<ScheduleRule> = listOf(
+            ScheduleRule(
+                id = "bedtime_default",
+                label = "Bedtime Lock",
+                type = ScheduleType.BEDTIME_LOCK,
+                startHour = 23,
+                startMinute = 0,
+                endHour = 6,
+                endMinute = 0,
+                enabled = false
+            ),
+            ScheduleRule(
+                id = "study_default",
+                label = "Study Hours",
+                type = ScheduleType.STUDY_MODE,
+                startHour = 16,
+                startMinute = 0,
+                endHour = 18,
+                endMinute = 0,
+                enabled = false
+            )
+        )
+    }
+}
+
+enum class SecurityAlertType {
+    TAMPER_ATTEMPT,
+    REELS_LIMIT_REACHED,
+    DOOMSCROLL_BURST,
+    WEBSITE_BLOCKED,
+    SCHEDULE_TRIGGERED,
+    OFFLINE_DISCONNECT
+}
+
+data class SecurityAlert(
+    val id: String = "",
+    val type: SecurityAlertType = SecurityAlertType.TAMPER_ATTEMPT,
+    val title: String = "",
+    val detail: String = "",
+    val timestamp: Long = 0L
+)
+
+enum class BonusRequestStatus {
+    PENDING,
+    APPROVED,
+    DECLINED
+}
+
+data class BonusRequest(
+    val id: String = "",
+    val childDeviceId: String = "",
+    val requestedReels: Int = 15,
+    val reason: String = "",
+    val status: BonusRequestStatus = BonusRequestStatus.PENDING,
+    val createdAt: Long = 0L
+)
+
+data class DailyLogPoint(
+    val date: String,
+    val dailyReelsCount: Int,
+    val totalScreenTimeMs: Long,
+    val wellbeingScore: Int
+)
+
 data class ChildDevicePolicy(
     val childDeviceId: String = "",
     val parentId: String = "",
@@ -12,11 +92,18 @@ data class ChildDevicePolicy(
     val blockedPackages: Set<String> = emptySet(),
     val internetBlockedPackages: Set<String> = emptySet(),
     val emergencyUnlockedUntilMs: Long = 0L,
+    val dnsFilterEnabled: Boolean = false,
+    val blockSocialWeb: Boolean = true,
+    val blockAdultDomains: Boolean = true,
+    val blockedDomains: Set<String> = emptySet(),
+    val doomscrollGuardEnabled: Boolean = true,
+    val mindfulBreakUntilMs: Long = 0L,
+    val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val updatedAt: Long = 0L
 ) {
-    fun effectiveBlockedPackages(): Set<String> {
+    fun effectiveBlockedPackages(scheduleStudyActive: Boolean = false): Set<String> {
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
-        return if (studyModeEnabled) {
+        return if (studyModeEnabled || scheduleStudyActive) {
             base + SocialAppCatalog.allTrackedPackagesIncludingAliases()
         } else {
             base
@@ -32,8 +119,40 @@ data class ChildDevicePolicy(
         }
     }
 
+    fun effectiveBlockedDomains(dailyReelsCount: Int = 0): Set<String> {
+        val domains = LinkedHashSet<String>()
+        for (custom in blockedDomains) {
+            val clean = BlockedDomainsCatalog.normalizeDomain(custom)
+            if (clean.isNotBlank()) domains.add(clean)
+        }
+
+        if (dnsFilterEnabled && blockAdultDomains) {
+            domains.addAll(BlockedDomainsCatalog.ADULT_AND_GAMBLING_DOMAINS)
+        }
+
+        if (dnsFilterEnabled && (blockSocialWeb || studyModeEnabled || cutAllSocialInternet || dailyReelsCount >= reelsLimit)) {
+            domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
+        } else {
+            for (pkg in effectiveInternetBlockedPackages()) {
+                domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
+            }
+        }
+        return domains
+    }
+
     fun isRemoteLockActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         return isDeviceLocked && nowMs > emergencyUnlockedUntilMs
+    }
+
+    fun isAnyDeviceLockActive(
+        nowMs: Long = System.currentTimeMillis(),
+        scheduleLockActive: Boolean = false
+    ): Boolean {
+        return (isDeviceLocked || scheduleLockActive) && nowMs > emergencyUnlockedUntilMs
+    }
+
+    fun isMindfulBreakActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return doomscrollGuardEnabled && nowMs < mindfulBreakUntilMs
     }
 }
 
@@ -63,6 +182,7 @@ data class ChildDeviceDashboardState(
     val totalScreenTimeMs: Long = 0L,
     val socialAppUsageMs: Map<String, Long> = emptyMap(),
     val appNetworkStats: List<AppNetworkStats> = emptyList(),
+    val wellbeingScore: Int = 100,
     val lastTelemetryAt: Long = 0L
 )
 

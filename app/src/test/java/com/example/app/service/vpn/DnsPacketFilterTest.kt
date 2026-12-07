@@ -1,0 +1,136 @@
+package com.example.app.service.vpn
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+
+class DnsPacketFilterTest {
+
+    @Test
+    fun `parses IPv4 UDP DNS query and matches blocked subdomains`() {
+        val packet = buildIpv4UdpDnsQueryPacket(
+            domain = "m.youtube.com",
+            dstPort = 53,
+            isResponse = false
+        )
+
+        val parsed = DnsPacketFilter.parseIpv4UdpDnsQuery(packet, packet.size)
+        assertNotNull(parsed)
+        assertEquals("m.youtube.com", parsed!!.queriedDomain)
+        assertEquals(53, parsed.dstPort)
+
+        val blocked = setOf("youtube.com", "pornhub.com")
+        assertTrue(DnsPacketFilter.matchesBlockedDomain(parsed.queriedDomain, blocked))
+        assertTrue(DnsPacketFilter.matchesBlockedDomain("WWW.PORNHUB.COM.", blocked))
+        assertFalse(DnsPacketFilter.matchesBlockedDomain("myyoutube.com", blocked))
+        assertFalse(DnsPacketFilter.matchesBlockedDomain("wikipedia.org", blocked))
+    }
+
+    @Test
+    fun `ignores non-DNS UDP traffic and already-answered DNS packets`() {
+        val nonDns = buildIpv4UdpDnsQueryPacket(domain = "example.com", dstPort = 443, isResponse = false)
+        assertNull(DnsPacketFilter.parseIpv4UdpDnsQuery(nonDns, nonDns.size))
+
+        val dnsResponse = buildIpv4UdpDnsQueryPacket(domain = "example.com", dstPort = 53, isResponse = true)
+        assertNull(DnsPacketFilter.parseIpv4UdpDnsQuery(dnsResponse, dnsResponse.size))
+    }
+
+    @Test
+    fun `builds valid NXDOMAIN IPv4 UDP response with swapped endpoints`() {
+        val requestPacket = buildIpv4UdpDnsQueryPacket(
+            domain = "tiktok.com",
+            srcIp = byteArrayOf(10, 111, 222.toByte(), 1),
+            dstIp = byteArrayOf(10, 111, 222.toByte(), 2),
+            srcPort = 51234,
+            dstPort = 53,
+            txId = 0x4A2B
+        )
+
+        val parsed = DnsPacketFilter.parseIpv4UdpDnsQuery(requestPacket, requestPacket.size)!!
+        val response = DnsPacketFilter.buildBlockedDnsResponse(parsed)
+
+        assertTrue(response.size >= 28 + 12)
+        // Version 4, IHL 5
+        assertEquals(0x45, response[0].toInt() and 0xFF)
+        // Protocol UDP (17)
+        assertEquals(17, response[9].toInt() and 0xFF)
+        // Swapped IPs: src is now 10.111.222.2, dst is 10.111.222.1
+        assertEquals(2, response[15].toInt() and 0xFF)
+        assertEquals(1, response[19].toInt() and 0xFF)
+        // Swapped UDP ports: srcPort 53, dstPort 51234
+        val respSrcPort = ((response[20].toInt() and 0xFF) shl 8) or (response[21].toInt() and 0xFF)
+        val respDstPort = ((response[22].toInt() and 0xFF) shl 8) or (response[23].toInt() and 0xFF)
+        assertEquals(53, respSrcPort)
+        assertEquals(51234, respDstPort)
+        // Preserved DNS Transaction ID
+        assertEquals(0x4A, response[28].toInt() and 0xFF)
+        assertEquals(0x2B, response[29].toInt() and 0xFF)
+        // QR = 1 and RCODE = 3 (NXDOMAIN)
+        assertTrue((response[30].toInt() and 0x80) != 0)
+        assertEquals(3, response[31].toInt() and 0x0F)
+    }
+
+    private fun buildIpv4UdpDnsQueryPacket(
+        domain: String,
+        srcIp: ByteArray = byteArrayOf(10, 111, 222.toByte(), 1),
+        dstIp: ByteArray = byteArrayOf(10, 111, 222.toByte(), 2),
+        srcPort: Int = 50001,
+        dstPort: Int = 53,
+        txId: Int = 0x1234,
+        isResponse: Boolean = false
+    ): ByteArray {
+        val questionBytes = encodeDnsQuestion(domain)
+        val dnsPayload = ByteArray(12 + questionBytes.size).apply {
+            this[0] = ((txId ushr 8) and 0xFF).toByte()
+            this[1] = (txId and 0xFF).toByte()
+            this[2] = if (isResponse) 0x81.toByte() else 0x01.toByte()
+            this[3] = 0x00
+            // QDCOUNT = 1
+            this[4] = 0x00
+            this[5] = 0x01
+            System.arraycopy(questionBytes, 0, this, 12, questionBytes.size)
+        }
+
+        val udpLen = 8 + dnsPayload.size
+        val totalLen = 20 + udpLen
+        val packet = ByteArray(totalLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x45.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(totalLen.toShort())
+        buf.putShort(0x0001.toShort())
+        buf.putShort(0x4000.toShort())
+        buf.put(64.toByte())
+        buf.put(17.toByte())
+        buf.putShort(0.toShort())
+        buf.put(srcIp)
+        buf.put(dstIp)
+
+        buf.putShort(srcPort.toShort())
+        buf.putShort(dstPort.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.putShort(0.toShort())
+        buf.put(dnsPayload)
+        return packet
+    }
+
+    private fun encodeDnsQuestion(domain: String): ByteArray {
+        val labels = domain.split('.').filter { it.isNotEmpty() }
+        val encoded = ArrayList<Byte>()
+        for (label in labels) {
+            encoded.add(label.length.toByte())
+            label.toByteArray(Charsets.US_ASCII).forEach { encoded.add(it) }
+        }
+        encoded.add(0.toByte()) // terminator
+        // QTYPE A (1), QCLASS IN (1)
+        encoded.add(0.toByte())
+        encoded.add(1.toByte())
+        encoded.add(0.toByte())
+        encoded.add(1.toByte())
+        return encoded.toByteArray()
+    }
+}

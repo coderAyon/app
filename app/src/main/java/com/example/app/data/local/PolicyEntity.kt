@@ -3,6 +3,10 @@ package com.example.app.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.ScheduleType
+import org.json.JSONArray
+import org.json.JSONObject
 
 @Entity(tableName = "policies")
 data class PolicyEntity(
@@ -19,6 +23,13 @@ data class PolicyEntity(
     val blockedPackagesCsv: String,
     val internetBlockedPackagesCsv: String,
     val emergencyUnlockedUntilMs: Long,
+    val dnsFilterEnabled: Boolean = false,
+    val blockSocialWeb: Boolean = true,
+    val blockAdultDomains: Boolean = true,
+    val blockedDomainsCsv: String = "",
+    val doomscrollGuardEnabled: Boolean = true,
+    val mindfulBreakUntilMs: Long = 0L,
+    val schedulesJson: String = "",
     val updatedAt: Long
 ) {
     fun toDomain(): ChildDevicePolicy {
@@ -34,6 +45,13 @@ data class PolicyEntity(
             blockedPackages = decodeSet(blockedPackagesCsv),
             internetBlockedPackages = decodeSet(internetBlockedPackagesCsv),
             emergencyUnlockedUntilMs = emergencyUnlockedUntilMs,
+            dnsFilterEnabled = dnsFilterEnabled,
+            blockSocialWeb = blockSocialWeb,
+            blockAdultDomains = blockAdultDomains,
+            blockedDomains = decodeSet(blockedDomainsCsv),
+            doomscrollGuardEnabled = doomscrollGuardEnabled,
+            mindfulBreakUntilMs = mindfulBreakUntilMs,
+            schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = updatedAt
         )
     }
@@ -55,6 +73,13 @@ data class PolicyEntity(
                 blockedPackagesCsv = encodeSet(policy.blockedPackages),
                 internetBlockedPackagesCsv = encodeSet(policy.internetBlockedPackages),
                 emergencyUnlockedUntilMs = policy.emergencyUnlockedUntilMs,
+                dnsFilterEnabled = policy.dnsFilterEnabled,
+                blockSocialWeb = policy.blockSocialWeb,
+                blockAdultDomains = policy.blockAdultDomains,
+                blockedDomainsCsv = encodeSet(policy.blockedDomains),
+                doomscrollGuardEnabled = policy.doomscrollGuardEnabled,
+                mindfulBreakUntilMs = policy.mindfulBreakUntilMs,
+                schedulesJson = ScheduleCodec.encode(policy.schedules),
                 updatedAt = policy.updatedAt
             )
         }
@@ -64,5 +89,53 @@ data class PolicyEntity(
 
         private fun decodeSet(csv: String): Set<String> =
             csv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+}
+
+object ScheduleCodec {
+    fun encode(list: List<ScheduleRule>): String {
+        val arr = JSONArray()
+        for (rule in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", rule.id)
+                    put("label", rule.label)
+                    put("type", rule.type.name)
+                    put("startHour", rule.startHour)
+                    put("startMinute", rule.startMinute)
+                    put("endHour", rule.endHour)
+                    put("endMinute", rule.endMinute)
+                    put("enabled", rule.enabled)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String): List<ScheduleRule> {
+        if (raw.isBlank()) return ScheduleRule.defaults()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = ArrayList<ScheduleRule>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val type = runCatching {
+                    ScheduleType.valueOf(obj.optString("type", ScheduleType.BEDTIME_LOCK.name))
+                }.getOrDefault(ScheduleType.BEDTIME_LOCK)
+                result.add(
+                    ScheduleRule(
+                        id = obj.optString("id", "rule_$i"),
+                        label = obj.optString("label", "Schedule"),
+                        type = type,
+                        startHour = obj.optInt("startHour", 23).coerceIn(0, 23),
+                        startMinute = obj.optInt("startMinute", 0).coerceIn(0, 59),
+                        endHour = obj.optInt("endHour", 6).coerceIn(0, 23),
+                        endMinute = obj.optInt("endMinute", 0).coerceIn(0, 59),
+                        enabled = obj.optBoolean("enabled", false)
+                    )
+                )
+            }
+            if (result.isEmpty()) ScheduleRule.defaults() else result
+        }.getOrDefault(ScheduleRule.defaults())
     }
 }

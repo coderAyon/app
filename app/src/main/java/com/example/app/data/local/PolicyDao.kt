@@ -25,6 +25,13 @@ interface PolicyDao {
         id: String = PolicyEntity.ACTIVE_POLICY_ID
     )
 
+    @Query("UPDATE policies SET mindfulBreakUntilMs = :untilMs, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateMindfulBreak(
+        untilMs: Long,
+        updatedAt: Long,
+        id: String = PolicyEntity.ACTIVE_POLICY_ID
+    )
+
     @Query("DELETE FROM policies")
     suspend fun clearAll()
 }

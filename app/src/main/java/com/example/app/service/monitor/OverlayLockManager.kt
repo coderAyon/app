@@ -25,7 +25,8 @@ import com.example.app.domain.model.PinHasher
 enum class LockOverlayMode {
     DEVICE_LOCKED,
     REELS_LIMIT_REACHED,
-    APP_BLOCKED
+    APP_BLOCKED,
+    MINDFUL_BREAK
 }
 
 class OverlayLockManager(
@@ -48,15 +49,19 @@ class OverlayLockManager(
     fun currentMode(): LockOverlayMode? = activeMode
 
     fun showDeviceLocked(
+        subtitleOverride: String? = null,
         onEmergencyUnlocked: () -> Unit
     ) {
         showInternal(
             mode = LockOverlayMode.DEVICE_LOCKED,
-            badgeText = "REMOTE LOCK ACTIVE",
+            badgeText = if (subtitleOverride != null) "SCHEDULED LOCK" else "REMOTE LOCK ACTIVE",
             headline = "Device Locked by Parent",
-            subtitle = "Your parent has remotely locked this phone. Enter the 4-digit Parent PIN for emergency unlock.",
+            subtitle = subtitleOverride
+                ?: "Your parent has remotely locked this phone. Enter the 4-digit Parent PIN for emergency unlock.",
             showReturnHomeButton = false,
+            showBonusRequestButton = false,
             onReturnHome = {},
+            onRequestBonusReels = {},
             onPinUnlocked = onEmergencyUnlocked
         )
     }
@@ -65,15 +70,38 @@ class OverlayLockManager(
         reelsLimit: Int,
         dailyCount: Int,
         onReturnHome: () -> Unit,
+        onRequestBonusReels: () -> Unit,
         onParentOverride: () -> Unit
     ) {
         showInternal(
             mode = LockOverlayMode.REELS_LIMIT_REACHED,
             badgeText = "DAILY WELLBEING LIMIT",
             headline = "Daily Limit of $reelsLimit Reels Reached",
-            subtitle = "You watched $dailyCount of $reelsLimit short videos today. Take a break or ask your parent to adjust today's limit.",
+            subtitle = "You watched $dailyCount of $reelsLimit short videos today. Take a break or ask your parent for extra Reels.",
             showReturnHomeButton = true,
+            showBonusRequestButton = true,
             onReturnHome = onReturnHome,
+            onRequestBonusReels = onRequestBonusReels,
+            onPinUnlocked = onParentOverride
+        )
+    }
+
+    fun showMindfulBreak(
+        untilMs: Long,
+        onReturnHome: () -> Unit,
+        onParentOverride: () -> Unit
+    ) {
+        val minsLeft = (((untilMs - System.currentTimeMillis()).coerceAtLeast(60_000L)) / 60_000L)
+            .coerceAtLeast(1L)
+        showInternal(
+            mode = LockOverlayMode.MINDFUL_BREAK,
+            badgeText = "SMART DOOMSCROLL GUARD",
+            headline = "Take a ${minsLeft}-Minute Mindful Break",
+            subtitle = "You scrolled through 20+ short videos rapidly. Pause for $minsLeft min to reset your focus, or verify Parent PIN.",
+            showReturnHomeButton = true,
+            showBonusRequestButton = false,
+            onReturnHome = onReturnHome,
+            onRequestBonusReels = {},
             onPinUnlocked = onParentOverride
         )
     }
@@ -82,6 +110,7 @@ class OverlayLockManager(
         appName: String,
         studyModeActive: Boolean,
         onReturnHome: () -> Unit,
+        onRequestBonusReels: () -> Unit,
         onParentOverride: () -> Unit
     ) {
         val reason = if (studyModeActive) {
@@ -95,7 +124,9 @@ class OverlayLockManager(
             headline = "$appName Locked by Parent",
             subtitle = reason,
             showReturnHomeButton = true,
+            showBonusRequestButton = !studyModeActive,
             onReturnHome = onReturnHome,
+            onRequestBonusReels = onRequestBonusReels,
             onPinUnlocked = onParentOverride
         )
     }
@@ -115,7 +146,9 @@ class OverlayLockManager(
         headline: String,
         subtitle: String,
         showReturnHomeButton: Boolean,
+        showBonusRequestButton: Boolean,
         onReturnHome: () -> Unit,
+        onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
     ) {
         mainHandler.post {
@@ -132,11 +165,13 @@ class OverlayLockManager(
                 headline = headline,
                 subtitle = subtitle,
                 showReturnHomeButton = showReturnHomeButton,
+                showBonusRequestButton = showBonusRequestButton,
                 onReturnHome = {
                     hideOverlay()
                     onReturnHome()
                     navigateHomeFallback()
                 },
+                onRequestBonusReels = onRequestBonusReels,
                 onPinUnlocked = {
                     hideOverlay()
                     onPinUnlocked()
@@ -185,7 +220,9 @@ class OverlayLockManager(
         headline: String,
         subtitle: String,
         showReturnHomeButton: Boolean,
+        showBonusRequestButton: Boolean,
         onReturnHome: () -> Unit,
+        onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
     ): View {
         val root = object : FrameLayout(appContext) {
@@ -273,12 +310,43 @@ class OverlayLockManager(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(10)
             }
             card.addView(homeButton, btnParams)
         }
 
-        // Emergency Parent PIN Section
+        if (showBonusRequestButton) {
+            var alreadySent = false
+            val requestBtn = TextView(appContext).apply {
+                text = "Ask Parent for +15 Bonus Reels"
+                setTextColor(Color.parseColor("#10B981"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = roundedDrawable(
+                    fillColor = Color.parseColor("#064E3B"),
+                    strokeColor = Color.parseColor("#10B981"),
+                    strokeWidthPx = dp(1),
+                    cornerRadiusPx = dp(14).toFloat()
+                )
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                setOnClickListener {
+                    if (!alreadySent) {
+                        alreadySent = true
+                        text = "Request Sent to Parent"
+                        onRequestBonusReels()
+                    }
+                }
+            }
+            val reqParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+            card.addView(requestBtn, reqParams)
+        }
+
         val pinContainer = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -438,11 +506,7 @@ class OverlayLockManager(
         card.addView(pinContainer)
 
         togglePinButton.setOnClickListener {
-            if (pinContainer.visibility == View.VISIBLE) {
-                pinContainer.visibility = View.GONE
-            } else {
-                pinContainer.visibility = View.VISIBLE
-            }
+            pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
         val cardParams = FrameLayout.LayoutParams(

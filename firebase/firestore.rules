@@ -22,6 +22,14 @@ service cloud.firestore {
       match /tamper_alerts/{alertId} {
         allow read, write: if request.auth != null;
       }
+
+      match /security_alerts/{alertId} {
+        allow read, write: if request.auth != null;
+      }
+
+      match /bonus_requests/{requestId} {
+        allow read, write: if request.auth != null;
+      }
     }
   }
 }

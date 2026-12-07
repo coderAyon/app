@@ -14,6 +14,7 @@ data class DailyUsageEntity(
     val instagramTimeMs: Long = 0L,
     val youtubeTimeMs: Long = 0L,
     val tiktokTimeMs: Long = 0L,
+    val doomscrollBursts: Int = 0,
     val lastUpdatedAt: Long = 0L,
     val syncedToRemote: Boolean = false
 ) {
