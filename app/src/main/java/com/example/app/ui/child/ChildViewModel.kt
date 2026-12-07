@@ -31,6 +31,7 @@ import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -94,11 +95,17 @@ class ChildViewModel(
         )
     )
 
-    private val todayKey = AppPreferences.todayDateKey()
+    private val todayKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
 
     init {
         if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(appContext) }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                todayKeyFlow.value = AppPreferences.todayDateKey()
+            }
         }
         viewModelScope.launch {
             preferences.childPairedFlow
@@ -136,11 +143,12 @@ class ChildViewModel(
         Triple(paired, setupComplete, policyEntity)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<ChildUiState> = combine(
         _transientState,
         _permissionsFlow,
         bindingAndPolicyFlow,
-        dailyUsageDao.observeByDate(todayKey),
+        todayKeyFlow.flatMapLatest { key -> dailyUsageDao.observeByDate(key) },
         SmartControlVpnService.isVpnRunning
     ) { transient, perms, (paired, setupComplete, policyEntity), dailyEntity, vpnActive ->
         val stage = when {
@@ -198,6 +206,7 @@ class ChildViewModel(
     )
 
     fun refreshPermissions() {
+        todayKeyFlow.value = AppPreferences.todayDateKey()
         _permissionsFlow.value = buildPermissionList()
     }
 
@@ -239,7 +248,7 @@ class ChildViewModel(
         preferences.clearTamperBypass()
         preferences.setChildSetupComplete(true)
         _transientState.update { it.copy(inSetupReview = false) }
-        GuardianForegroundService.start(appContext)
+        runCatching { GuardianForegroundService.start(appContext) }
     }
 
     fun verifyParentPin(enteredPin: String): Boolean {
@@ -264,7 +273,7 @@ class ChildViewModel(
     }
 
     fun closeSetupReviewIfAlreadyComplete() {
-        if (preferences.isChildSetupComplete()) {
+        if (preferences.isChildSetupComplete() && uiState.value.allMandatoryGranted) {
             preferences.clearTamperBypass()
             _transientState.update { it.copy(inSetupReview = false) }
         }
@@ -279,6 +288,7 @@ class ChildViewModel(
     }
 
     fun switchRoleBeforePairing() {
+        _transientState.update { it.copy(isPairingLoading = false, pairingError = null) }
         preferences.setRole(AppRole.UNASSIGNED)
     }
 

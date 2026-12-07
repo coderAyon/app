@@ -118,7 +118,8 @@ private fun ShieldGuardAppRoot(
                             onCreatePin = parentVm::createParentPin,
                             onVerifyPin = parentVm::verifyParentPin,
                             onBackToRoles = parentVm::switchRoleWithoutSignOut,
-                            onSignOut = parentVm::signOutAndSwitchRole
+                            onSignOut = parentVm::signOutAndSwitchRole,
+                            onClearAuthError = parentVm::clearAuthError
                         )
                     } else {
                         ParentDashboardScreen(

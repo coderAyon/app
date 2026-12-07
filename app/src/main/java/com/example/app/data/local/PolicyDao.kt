@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -16,6 +17,43 @@ interface PolicyDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPolicy(policy: PolicyEntity)
+
+    @Transaction
+    suspend fun upsertRemotePolicyPreservingLocalWindows(
+        remote: PolicyEntity,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val existing = getPolicy(remote.id)
+        if (existing == null) {
+            upsertPolicy(remote)
+            return
+        }
+
+        val preservedMindfulBreak = if (!remote.doomscrollGuardEnabled) {
+            0L
+        } else if (existing.mindfulBreakUntilMs > nowMs && existing.mindfulBreakUntilMs > remote.mindfulBreakUntilMs) {
+            existing.mindfulBreakUntilMs
+        } else {
+            remote.mindfulBreakUntilMs
+        }
+
+        val parentReLockedAfterUnlock = remote.isDeviceLocked && remote.updatedAt > existing.updatedAt
+        val keepLocalEmergencyUnlock = !parentReLockedAfterUnlock &&
+            existing.emergencyUnlockedUntilMs > nowMs &&
+            existing.emergencyUnlockedUntilMs > remote.emergencyUnlockedUntilMs
+
+        upsertPolicy(
+            remote.copy(
+                mindfulBreakUntilMs = preservedMindfulBreak,
+                emergencyUnlockedUntilMs = if (keepLocalEmergencyUnlock) {
+                    existing.emergencyUnlockedUntilMs
+                } else {
+                    remote.emergencyUnlockedUntilMs
+                },
+                isDeviceLocked = if (keepLocalEmergencyUnlock) false else remote.isDeviceLocked
+            )
+        )
+    }
 
     @Query("UPDATE policies SET isDeviceLocked = :locked, emergencyUnlockedUntilMs = :unlockedUntilMs, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateLockState(

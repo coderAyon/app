@@ -700,9 +700,14 @@ class ParentViewModel(
         _localState.update { it.copy(statusBanner = null) }
     }
 
+    fun clearAuthError() {
+        _localState.update { it.copy(authError = null) }
+    }
+
     fun signOutAndSwitchRole() {
         firebaseRepository.signOutParent()
         parentIdFlow.value = ""
+        _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
     }
 

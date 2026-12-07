@@ -28,23 +28,30 @@ import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class GuardianForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val listenerLock = Any()
+    private val currentDateKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var policyObserverJob: Job? = null
     private var localEnforcementJob: Job? = null
     private var telemetryLoopJob: Job? = null
     private var networkCallbackRegistered = false
     private var screenReceiverRegistered = false
+    @Volatile
+    private var lastPrunedDateKey: String = ""
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -64,12 +71,13 @@ class GuardianForegroundService : Service() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (!container.preferences.isChildPaired()) return
+            startPresenceAndRemoteListener()
             serviceScope.launch {
                 val childId = container.preferences.getOrCreateChildDeviceId()
                 if (container.preferences.isChildPaired()) {
                     container.firebaseRepository.flushPendingEvents(childId)
                     collectAndSyncTelemetryOnce()
-                    startPresenceAndRemoteListener()
                 }
             }
         }
@@ -122,17 +130,19 @@ class GuardianForegroundService : Service() {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun startLocalEnforcementObserver() {
         localEnforcementJob?.cancel()
         localEnforcementJob = serviceScope.launch {
-            val todayKey = AppPreferences.todayDateKey()
             combine(
                 container.policyDao.observePolicy(),
-                container.dailyUsageDao.observeByDate(todayKey)
+                currentDateKeyFlow.flatMapLatest { dateKey ->
+                    container.dailyUsageDao.observeByDate(dateKey)
+                }
             ) { policyEntity, usageEntity ->
                 policyEntity?.toDomain() to (usageEntity?.dailyReelsCount ?: 0)
             }.collectLatest { (policy, reelsCount) ->
-                if (policy != null) {
+                if (policy != null && container.preferences.isChildPaired()) {
                     container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount)
                 }
             }
@@ -143,32 +153,37 @@ class GuardianForegroundService : Service() {
         val childId = container.preferences.getOrCreateChildDeviceId()
         if (!container.preferences.isChildPaired() || childId.isBlank()) return
 
-        val (batteryLevel, isCharging) = readBatteryStatus()
-        container.presenceManager.startChildPresence(
-            childDeviceId = childId,
-            batteryLevel = batteryLevel,
-            isCharging = isCharging,
-            activeAppPackage = "",
-            activeAppName = "Protected Idle"
-        )
+        synchronized(listenerLock) {
+            val (batteryLevel, isCharging) = readBatteryStatus()
+            container.presenceManager.startChildPresence(
+                childDeviceId = childId,
+                batteryLevel = batteryLevel,
+                isCharging = isCharging,
+                activeAppPackage = "",
+                activeAppName = "Protected Idle"
+            )
 
-        if (policyObserverJob?.isActive == true) return
-        policyObserverJob = serviceScope.launch {
-            container.firebaseRepository.observeChildPolicyEvents(childId).collectLatest { event ->
-                when (event) {
-                    is com.example.app.domain.model.ChildPolicySyncEvent.Updated -> {
-                        val remotePolicy = event.policy
-                        container.policyDao.upsertPolicy(PolicyEntity.fromDomain(remotePolicy))
-                        val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
-                        container.policyEnforcementCoordinator.applyPolicy(
-                            remotePolicy,
-                            today?.dailyReelsCount ?: 0
-                        )
-                    }
+            if (policyObserverJob?.isActive == true) return
+            policyObserverJob = serviceScope.launch {
+                container.firebaseRepository.observeChildPolicyEvents(childId).collectLatest { event ->
+                    when (event) {
+                        is com.example.app.domain.model.ChildPolicySyncEvent.Updated -> {
+                            val remotePolicy = event.policy
+                            container.policyDao.upsertRemotePolicyPreservingLocalWindows(
+                                PolicyEntity.fromDomain(remotePolicy)
+                            )
+                            val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+                            container.policyEnforcementCoordinator.applyPolicy(
+                                updatedLocal,
+                                today?.dailyReelsCount ?: 0
+                            )
+                        }
 
-                    com.example.app.domain.model.ChildPolicySyncEvent.UnlinkedByParent -> {
-                        container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
-                        stopSelfWithCleanup()
+                        com.example.app.domain.model.ChildPolicySyncEvent.UnlinkedByParent -> {
+                            container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
+                            stopSelfWithCleanup()
+                        }
                     }
                 }
             }
@@ -176,7 +191,10 @@ class GuardianForegroundService : Service() {
     }
 
     private fun stopSelfWithCleanup() {
-        policyObserverJob?.cancel()
+        synchronized(listenerLock) {
+            policyObserverJob?.cancel()
+            policyObserverJob = null
+        }
         localEnforcementJob?.cancel()
         telemetryLoopJob?.cancel()
         container.presenceManager.stopChildPresence()
@@ -198,8 +216,10 @@ class GuardianForegroundService : Service() {
 
     private suspend fun enforceLocalPolicySnapshot() {
         if (!container.preferences.isChildPaired()) return
+        val todayKey = AppPreferences.todayDateKey()
+        currentDateKeyFlow.value = todayKey
         val policy = container.policyDao.getPolicy()?.toDomain() ?: return
-        val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+        val today = container.dailyUsageDao.getByDate(todayKey)
         container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
     }
 
@@ -208,8 +228,21 @@ class GuardianForegroundService : Service() {
         val childId = container.preferences.getOrCreateChildDeviceId()
         val now = System.currentTimeMillis()
         val dateKey = AppPreferences.todayDateKey(now)
+        currentDateKeyFlow.value = dateKey
+
+        if (lastPrunedDateKey != dateKey) {
+            lastPrunedDateKey = dateKey
+            val cutoffKey = AppPreferences.todayDateKey(now - 7L * 24L * 3_600_000L)
+            runCatching {
+                container.appNetworkUsageDao.deleteOlderThan(cutoffKey)
+                container.dailyUsageDao.deleteOlderThan(cutoffKey)
+            }
+        }
 
         val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
+        val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
+        if (!container.preferences.isChildPaired()) return
+
         val dailyEntity: DailyUsageEntity = container.dailyUsageDao.updateScreenTimeMetrics(
             date = dateKey,
             totalScreenTimeMs = screenSnapshot.totalScreenTimeMs,
@@ -220,8 +253,7 @@ class GuardianForegroundService : Service() {
             nowMs = now
         )
 
-        val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
-        if (networkStats.isNotEmpty()) {
+        if (networkStats.isNotEmpty() && container.preferences.isChildPaired()) {
             val entities = networkStats.map { item ->
                 AppNetworkUsageEntity(
                     date = dateKey,
@@ -238,6 +270,7 @@ class GuardianForegroundService : Service() {
         }
 
         val (batteryLevel, isCharging) = readBatteryStatus()
+        if (!container.preferences.isChildPaired()) return
         container.presenceManager.updateChildLiveTelemetry(
             childDeviceId = childId,
             batteryLevel = batteryLevel,
@@ -247,10 +280,11 @@ class GuardianForegroundService : Service() {
         )
 
         val policy = container.policyDao.getPolicy()?.toDomain()
-        if (policy != null) {
+        if (policy != null && container.preferences.isChildPaired()) {
             container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
         }
 
+        if (!container.preferences.isChildPaired()) return
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
@@ -362,10 +396,10 @@ class GuardianForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context.applicationContext, GuardianForegroundService::class.java).apply {
-                action = ACTION_STOP
+            val appCtx = context.applicationContext
+            runCatching {
+                appCtx.stopService(Intent(appCtx, GuardianForegroundService::class.java))
             }
-            runCatching { context.applicationContext.startService(intent) }
         }
     }
 }

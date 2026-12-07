@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Lock
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
@@ -168,21 +172,33 @@ fun PinEntryDialog(
     title: String,
     subtitle: String,
     errorMessage: String?,
+    enabled: Boolean = true,
     onDismiss: (() -> Unit)? = null,
     secondaryActionText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     onPinComplete: (String) -> Unit
 ) {
-    Dialog(onDismissRequest = { onDismiss?.invoke() }) {
-        PinEntryPanel(
-            title = title,
-            subtitle = subtitle,
-            errorMessage = errorMessage,
-            onDismiss = onDismiss,
-            secondaryActionText = secondaryActionText,
-            onSecondaryAction = onSecondaryAction,
-            onPinComplete = onPinComplete
-        )
+    Dialog(
+        onDismissRequest = { onDismiss?.invoke() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            PinEntryPanel(
+                title = title,
+                subtitle = subtitle,
+                errorMessage = errorMessage,
+                enabled = enabled,
+                onDismiss = onDismiss,
+                secondaryActionText = secondaryActionText,
+                onSecondaryAction = onSecondaryAction,
+                onPinComplete = onPinComplete
+            )
+        }
     }
 }
 
@@ -191,6 +207,7 @@ fun PinEntryPanel(
     title: String,
     subtitle: String,
     errorMessage: String?,
+    enabled: Boolean = true,
     onDismiss: (() -> Unit)? = null,
     secondaryActionText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
@@ -287,13 +304,14 @@ fun PinEntryPanel(
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (row in rows) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (key in row) {
                                 Surface(
                                     modifier = Modifier
-                                        .size(width = 72.dp, height = 50.dp)
+                                        .size(width = 68.dp, height = 50.dp)
+                                        .alpha(if (enabled) 1f else 0.45f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
+                                        .clickable(enabled = enabled) {
                                             when (key) {
                                                 "CLR" -> pin = ""
                                                 "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)

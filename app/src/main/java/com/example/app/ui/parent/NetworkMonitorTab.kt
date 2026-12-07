@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.AppNetworkStats
 import com.example.app.domain.model.ChildDeviceDashboardState
@@ -341,7 +342,10 @@ fun NetworkMonitorTab(
                         ) {
                             Text(
                                 text = app.appName,
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (isEffectiveBlocked) {
                                 Box(
@@ -382,8 +386,10 @@ fun NetworkMonitorTab(
                     }
 
                     if (app.isSocialApp || socialApp != null) {
+                        val forcedByCutAll = socialApp != null && policy.cutAllSocialInternet
                         Switch(
-                            checked = isExplicitlyBlocked,
+                            checked = isEffectiveBlocked,
+                            enabled = !forcedByCutAll,
                             onCheckedChange = { cut ->
                                 onToggleInternetKillSwitch(app.packageName, cut)
                             },

@@ -1,6 +1,7 @@
 package com.example.app.domain.model
 
 import java.util.Calendar
+import java.util.Locale
 
 data class ActiveScheduleState(
     val isBedtimeLocked: Boolean = false,
@@ -74,6 +75,6 @@ object ScheduleEvaluator {
             hour24 > 12 -> hour24 - 12
             else -> hour24
         }
-        return "%d:%02d %s".format(hour12, minute, period)
+        return String.format(Locale.US, "%d:%02d %s", hour12, minute, period)
     }
 }

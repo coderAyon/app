@@ -179,6 +179,7 @@ object BlockedDomainsCatalog {
             .substringBefore("/")
             .substringBefore("?")
             .substringBefore("#")
+            .substringAfterLast("@")
             .substringBefore(":")
             .removePrefix("www.")
             .removePrefix("m.")

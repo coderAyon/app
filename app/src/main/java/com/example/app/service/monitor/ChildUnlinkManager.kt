@@ -44,14 +44,14 @@ class ChildUnlinkManager(
         AppIconManager.ensureLauncherVisible(appContext)
         DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
         SmartControlVpnService.stop(appContext)
+        preferences.clearChildBinding()
+        GuardianForegroundService.stop(appContext)
         presenceManager.setExplicitOffline(childId)
         presenceManager.stopChildPresence()
         policyDao.clearAll()
         dailyUsageDao.clearAll()
         networkUsageDao.clearAll()
         pendingSyncEventDao.clearAll()
-        preferences.clearChildBinding()
-        GuardianForegroundService.stop(appContext)
 
         if (deleteRemoteDocument && childId.isNotBlank()) {
             withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {

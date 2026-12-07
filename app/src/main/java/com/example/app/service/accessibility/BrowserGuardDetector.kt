@@ -154,42 +154,49 @@ object BrowserGuardDetector {
             emptySet()
         }
 
+        val inputSet = uiContext.inputOrUrlTexts.toSet()
+
         for (rawText in candidateTexts) {
             if (rawText.isBlank()) continue
+            val isInputOrUrl = rawText in inputSet || looksLikeUrlString(rawText)
+            val isCompactHeader = rawText.length <= 140
 
-            // 1. Check hostnames inside URL bars, search suggestions, or page headers
-            val hosts = extractNormalizedHosts(rawText)
-            for (host in hosts) {
-                if (policy.blockAdultDomains &&
-                    (BlockedDomainsCatalog.isAdultDomainHost(host) ||
-                        DnsPacketFilter.matchesBlockedDomain(host, blockedAdultDomains, blockAdultHeuristics = true))
-                ) {
-                    return BrowserBlockDecision(
-                        blocked = true,
-                        matchedTarget = host,
-                        isAdultContent = true,
-                        isIncognitoDetected = incognito
-                    )
-                }
-                if (DnsPacketFilter.matchesBlockedDomain(host, customDomains)) {
-                    return BrowserBlockDecision(
-                        blocked = true,
-                        matchedTarget = host,
-                        isAdultContent = false,
-                        isIncognitoDetected = incognito
-                    )
-                }
-                if (DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
-                    return BrowserBlockDecision(
-                        blocked = true,
-                        matchedTarget = host,
-                        isAdultContent = false,
-                        isIncognitoDetected = incognito
-                    )
+            // 1. Check hostnames inside URL bars, search suggestions, or explicit URLs (avoid long paragraph false positives)
+            if (isInputOrUrl || isCompactHeader) {
+                val hosts = extractNormalizedHosts(rawText)
+                for (host in hosts) {
+                    if (policy.blockAdultDomains &&
+                        (BlockedDomainsCatalog.isAdultDomainHost(host) ||
+                            DnsPacketFilter.matchesBlockedDomain(host, blockedAdultDomains, blockAdultHeuristics = true))
+                    ) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = host,
+                            isAdultContent = true,
+                            isIncognitoDetected = incognito
+                        )
+                    }
+                    if (DnsPacketFilter.matchesBlockedDomain(host, customDomains)) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = host,
+                            isAdultContent = false,
+                            isIncognitoDetected = incognito
+                        )
+                    }
+                    // Restrict social web blocking to omnibox/URL/navigation strings so article mentions aren't blocked
+                    if (isInputOrUrl && DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = host,
+                            isAdultContent = false,
+                            isIncognitoDetected = incognito
+                        )
+                    }
                 }
             }
 
-            // 2. Check decoded search query parameters (?q=...) and raw search inputs/titles
+            // 2. Check decoded search query parameters (?q=...) and omnibox/compact search bar inputs
             if (policy.blockAdultDomains) {
                 val decodedQueries = extractDecodedQueries(rawText)
                 for (q in decodedQueries) {
@@ -204,8 +211,7 @@ object BrowserGuardDetector {
                     }
                 }
 
-                // Direct check against editable omnibox text or compact titles/headings
-                if (rawText.length <= 220) {
+                if ((rawText in inputSet || isCompactHeader) && !looksLikeSafeAcademicContext(rawText)) {
                     val directMatch = ADULT_SEARCH_REGEX.find(rawText)
                     if (directMatch != null) {
                         return BrowserBlockDecision(
@@ -220,6 +226,21 @@ object BrowserGuardDetector {
         }
 
         return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
+    }
+
+    private fun looksLikeUrlString(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.contains("http://") ||
+            lower.contains("https://") ||
+            lower.contains("www.") ||
+            lower.contains("m.") ||
+            lower.contains("/") ||
+            lower.contains("search?")
+    }
+
+    private fun looksLikeSafeAcademicContext(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.contains("anti-pornography") || lower.contains("research") || lower.contains("wikipedia")
     }
 
     private fun extractUrlsFromTexts(texts: List<String>): List<String> {

@@ -13,8 +13,25 @@ import kotlinx.coroutines.flow.callbackFlow
 
 class FirebasePresenceManager {
 
+    private val lock = Any()
+
+    @Volatile
     private var activeChildId: String? = null
+
+    @Volatile
     private var connectedListener: ValueEventListener? = null
+
+    @Volatile
+    private var latestBatteryLevel: Int = -1
+
+    @Volatile
+    private var latestCharging: Boolean = false
+
+    @Volatile
+    private var latestAppPackage: String = ""
+
+    @Volatile
+    private var latestAppName: String = "Protected Idle"
 
     private fun rootRef(): DatabaseReference? {
         return runCatching { FirebaseDatabase.getInstance().reference }.getOrNull()
@@ -30,49 +47,61 @@ class FirebasePresenceManager {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
 
-        if (activeChildId == childDeviceId && connectedListener != null) {
-            updateChildLiveTelemetry(
-                childDeviceId = childDeviceId,
-                batteryLevel = batteryLevel,
-                isCharging = isCharging,
-                activeAppPackage = activeAppPackage,
-                activeAppName = activeAppName
-            )
-            return
-        }
-
-        stopChildPresence()
-        activeChildId = childDeviceId
-
-        val connectedRef = db.child(".info").child("connected")
-        val statusRef = db.child("status").child(childDeviceId)
-
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val connected = snapshot.getValue(Boolean::class.java) ?: false
-                if (!connected) return
-
-                val offlinePayload = mapOf(
-                    "online" to false,
-                    "lastSeen" to ServerValue.TIMESTAMP
-                )
-                statusRef.onDisconnect().updateChildren(offlinePayload)
-
-                val onlinePayload = mapOf(
-                    "online" to true,
-                    "lastSeen" to ServerValue.TIMESTAMP,
-                    "batteryLevel" to batteryLevel,
-                    "isCharging" to isCharging,
-                    "activeAppPackage" to activeAppPackage,
-                    "activeAppName" to activeAppName
-                )
-                statusRef.updateChildren(onlinePayload)
+        synchronized(lock) {
+            if (batteryLevel in 0..100) {
+                latestBatteryLevel = batteryLevel
+                latestCharging = isCharging
+            }
+            if (activeAppPackage.isNotBlank()) {
+                latestAppPackage = activeAppPackage
+                latestAppName = activeAppName.ifBlank { "Active" }
             }
 
-            override fun onCancelled(error: DatabaseError) = Unit
+            if (activeChildId == childDeviceId && connectedListener != null) {
+                updateChildLiveTelemetry(
+                    childDeviceId = childDeviceId,
+                    batteryLevel = latestBatteryLevel,
+                    isCharging = latestCharging,
+                    activeAppPackage = latestAppPackage,
+                    activeAppName = latestAppName
+                )
+                return
+            }
+
+            stopChildPresenceLocked(db)
+            activeChildId = childDeviceId
+
+            val connectedRef = db.child(".info").child("connected")
+            val statusRef = db.child("status").child(childDeviceId)
+
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val connected = snapshot.getValue(Boolean::class.java) ?: false
+                    if (!connected) return
+                    if (activeChildId != childDeviceId) return
+
+                    val offlinePayload = mapOf(
+                        "online" to false,
+                        "lastSeen" to ServerValue.TIMESTAMP
+                    )
+                    statusRef.onDisconnect().updateChildren(offlinePayload)
+
+                    val onlinePayload = mapOf(
+                        "online" to true,
+                        "lastSeen" to ServerValue.TIMESTAMP,
+                        "batteryLevel" to latestBatteryLevel,
+                        "isCharging" to latestCharging,
+                        "activeAppPackage" to latestAppPackage,
+                        "activeAppName" to latestAppName
+                    )
+                    statusRef.updateChildren(onlinePayload)
+                }
+
+                override fun onCancelled(error: DatabaseError) = Unit
+            }
+            connectedListener = listener
+            connectedRef.addValueEventListener(listener)
         }
-        connectedListener = listener
-        connectedRef.addValueEventListener(listener)
     }
 
     fun updateChildLiveTelemetry(
@@ -83,15 +112,26 @@ class FirebasePresenceManager {
         activeAppName: String
     ) {
         if (childDeviceId.isBlank()) return
+        if (activeChildId != null && activeChildId != childDeviceId) return
         val db = rootRef() ?: return
+
+        if (batteryLevel in 0..100) {
+            latestBatteryLevel = batteryLevel
+            latestCharging = isCharging
+        }
+        if (activeAppPackage.isNotBlank()) {
+            latestAppPackage = activeAppPackage
+            latestAppName = activeAppName
+        }
+
         val statusRef = db.child("status").child(childDeviceId)
         val payload = mapOf(
             "online" to true,
             "lastSeen" to ServerValue.TIMESTAMP,
-            "batteryLevel" to batteryLevel,
-            "isCharging" to isCharging,
-            "activeAppPackage" to activeAppPackage,
-            "activeAppName" to activeAppName
+            "batteryLevel" to latestBatteryLevel,
+            "isCharging" to latestCharging,
+            "activeAppPackage" to latestAppPackage,
+            "activeAppName" to latestAppName
         )
         statusRef.updateChildren(payload)
     }
@@ -99,7 +139,9 @@ class FirebasePresenceManager {
     fun setExplicitOffline(childDeviceId: String) {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
-        db.child("status").child(childDeviceId).updateChildren(
+        val statusRef = db.child("status").child(childDeviceId)
+        runCatching { statusRef.onDisconnect().cancel() }
+        statusRef.updateChildren(
             mapOf(
                 "online" to false,
                 "lastSeen" to ServerValue.TIMESTAMP
@@ -109,9 +151,21 @@ class FirebasePresenceManager {
 
     fun stopChildPresence() {
         val db = rootRef()
+        synchronized(lock) {
+            stopChildPresenceLocked(db)
+        }
+    }
+
+    private fun stopChildPresenceLocked(db: DatabaseReference?) {
+        val prevId = activeChildId
         val listener = connectedListener
-        if (db != null && listener != null) {
-            db.child(".info").child("connected").removeEventListener(listener)
+        if (db != null) {
+            if (listener != null) {
+                db.child(".info").child("connected").removeEventListener(listener)
+            }
+            if (!prevId.isNullOrBlank()) {
+                runCatching { db.child("status").child(prevId).onDisconnect().cancel() }
+            }
         }
         connectedListener = null
         activeChildId = null

@@ -202,19 +202,22 @@ fun ChildProtectedScreen(
                 }
             }
 
+            val bonusAlreadySent = uiState.bonusRequestMessage == "Request sent to Parent!"
             Button(
                 onClick = onRequestBonusReels,
+                enabled = !bonusAlreadySent,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(52.dp)
             ) {
                 Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = uiState.bonusRequestMessage ?: "Ask Parent for +15 Bonus Reels",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2
                 )
             }
 

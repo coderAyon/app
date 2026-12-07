@@ -16,10 +16,20 @@ class ReelsDetector(
     private val burstThreshold: Int = DEFAULT_BURST_THRESHOLD,
     private val burstCooldownMs: Long = DEFAULT_BURST_COOLDOWN_MS
 ) {
+    private val stateLock = Any()
+
+    @Volatile
     private var lastCountedElapsedMs: Long = 0L
+
+    @Volatile
     private var lastConfirmedShortFormElapsedMs: Long = 0L
+
+    @Volatile
     private var lastConfirmedPackage: String = ""
+
+    @Volatile
     private var lastBurstTriggeredElapsedMs: Long = 0L
+
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
     fun updateConfirmedContext(
@@ -35,8 +45,10 @@ class ReelsDetector(
             detectGenericShortVideoFeed(uiContext)
         }
         if (confirmed) {
-            lastConfirmedPackage = SocialAppCatalog.canonicalPackageFor(packageName)
-            lastConfirmedShortFormElapsedMs = nowElapsedMs
+            synchronized(stateLock) {
+                lastConfirmedPackage = SocialAppCatalog.canonicalPackageFor(packageName)
+                lastConfirmedShortFormElapsedMs = nowElapsedMs
+            }
         }
         return confirmed
     }
@@ -44,8 +56,10 @@ class ReelsDetector(
     fun isRecentlyInShortFormContext(packageName: String, nowElapsedMs: Long): Boolean {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
-        return lastConfirmedPackage == canonical &&
-            (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS
+        return synchronized(stateLock) {
+            lastConfirmedPackage == canonical &&
+                (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS
+        }
     }
 
     fun shouldCountReelScroll(
@@ -65,39 +79,45 @@ class ReelsDetector(
         } else {
             false
         }
-        val contextActive = confirmedNow || isRecentlyInShortFormContext(packageName, nowElapsedMs)
-        if (!contextActive) return false
-
         if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY)) {
             return false
         }
 
-        if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
-            return false
-        }
+        return synchronized(stateLock) {
+            val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+            val contextActive = confirmedNow ||
+                (lastConfirmedPackage == canonical && (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS)
+            if (!contextActive) return@synchronized false
 
-        lastCountedElapsedMs = nowElapsedMs
-        recentScrollTimestamps.addLast(nowElapsedMs)
-        pruneScrollWindow(nowElapsedMs)
-        return true
+            if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
+                return@synchronized false
+            }
+
+            lastCountedElapsedMs = nowElapsedMs
+            recentScrollTimestamps.addLast(nowElapsedMs)
+            pruneScrollWindowLocked(nowElapsedMs)
+            true
+        }
     }
 
     fun checkAndTriggerDoomscrollBurst(nowElapsedMs: Long): Boolean {
-        pruneScrollWindow(nowElapsedMs)
-        if (recentScrollTimestamps.size < burstThreshold) return false
-        if (lastBurstTriggeredElapsedMs > 0L &&
-            (nowElapsedMs - lastBurstTriggeredElapsedMs) < burstCooldownMs
-        ) {
-            return false
+        return synchronized(stateLock) {
+            pruneScrollWindowLocked(nowElapsedMs)
+            if (recentScrollTimestamps.size < burstThreshold) return@synchronized false
+            if (lastBurstTriggeredElapsedMs > 0L &&
+                (nowElapsedMs - lastBurstTriggeredElapsedMs) < burstCooldownMs
+            ) {
+                return@synchronized false
+            }
+            lastBurstTriggeredElapsedMs = nowElapsedMs
+            recentScrollTimestamps.clear()
+            true
         }
-        lastBurstTriggeredElapsedMs = nowElapsedMs
-        recentScrollTimestamps.clear()
-        return true
     }
 
-    fun recentScrollCountInWindow(): Int = recentScrollTimestamps.size
+    fun recentScrollCountInWindow(): Int = synchronized(stateLock) { recentScrollTimestamps.size }
 
-    private fun pruneScrollWindow(nowElapsedMs: Long) {
+    private fun pruneScrollWindowLocked(nowElapsedMs: Long) {
         while (recentScrollTimestamps.isNotEmpty() &&
             (nowElapsedMs - recentScrollTimestamps.first()) > burstWindowMs
         ) {
@@ -106,11 +126,13 @@ class ReelsDetector(
     }
 
     fun resetForTest() {
-        lastCountedElapsedMs = 0L
-        lastConfirmedShortFormElapsedMs = 0L
-        lastConfirmedPackage = ""
-        lastBurstTriggeredElapsedMs = 0L
-        recentScrollTimestamps.clear()
+        synchronized(stateLock) {
+            lastCountedElapsedMs = 0L
+            lastConfirmedShortFormElapsedMs = 0L
+            lastConfirmedPackage = ""
+            lastBurstTriggeredElapsedMs = 0L
+            recentScrollTimestamps.clear()
+        }
     }
 
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
@@ -261,8 +283,8 @@ class ReelsDetector(
 
         if (!isPagerOrList) return false
 
-        // Ignore strictly horizontal carousel swipes
-        if (scrollX != 0 && scrollY == 0 && (fromIndex == toIndex || fromIndex < 0)) {
+        // Ignore strictly horizontal carousel swipes even when ViewPager / adapter indices change
+        if (scrollX != 0 && scrollY == 0) {
             return false
         }
 

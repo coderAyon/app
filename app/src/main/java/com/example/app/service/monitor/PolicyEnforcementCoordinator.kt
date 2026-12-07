@@ -72,7 +72,10 @@ class PolicyEnforcementCoordinator(
         }
 
         val internetBlocked = policy.effectiveInternetBlockedPackages()
-        val blockedDomains = policy.effectiveBlockedDomains(dailyReelsCount)
+        val blockedDomains = policy.effectiveBlockedDomains(
+            dailyReelsCount = dailyReelsCount,
+            scheduleStudyActive = scheduleState.isStudyModeActive
+        )
         if ((internetBlocked.isNotEmpty() || blockedDomains.isNotEmpty()) &&
             VpnService.prepare(appContext) == null
         ) {
@@ -112,7 +115,7 @@ class PolicyEnforcementCoordinator(
     fun handleEmergencyPinUnlock(childDeviceId: String) {
         val now = System.currentTimeMillis()
         val unlockedUntil = now + EMERGENCY_UNLOCK_DURATION_MS
-        preferences.grantTamperBypass(EMERGENCY_UNLOCK_DURATION_MS)
+        preferences.grantContentOverrideBypass(EMERGENCY_UNLOCK_DURATION_MS)
         lastLockActiveState = false
         scope.launch {
             policyDao.updateLockState(
@@ -129,7 +132,7 @@ class PolicyEnforcementCoordinator(
 
     fun grantShortOverrideBypass() {
         val now = System.currentTimeMillis()
-        preferences.grantTamperBypass(OVERRIDE_BYPASS_DURATION_MS)
+        preferences.grantContentOverrideBypass(OVERRIDE_BYPASS_DURATION_MS)
         scope.launch {
             policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = now)
         }

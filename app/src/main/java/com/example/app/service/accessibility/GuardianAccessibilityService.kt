@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
@@ -45,7 +46,19 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastShieldGuardContextElapsedMs: Long = 0L
 
     @Volatile
-    private var lastContentScanElapsedMs: Long = 0L
+    private var lastBrowserScanElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastReelsScanElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastForegroundBlockCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var cachedImePackages: Set<String> = emptySet()
+
+    @Volatile
+    private var lastImeRefreshElapsedMs: Long = 0L
 
     @Volatile
     private var lastReelsLimitAlertDate: String = ""
@@ -87,7 +100,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val needsImmediateTamperCheck =
                     AntiTamperDetector.isSettingsOrInstallerPackage(activePkg) ||
                         AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
-                        AntiTamperDetector.isPlayStorePackage(activePkg)
+                        AntiTamperDetector.isPlayStorePackage(activePkg) ||
+                        AntiTamperDetector.isPlayStorePackage(eventPkg)
                 if (needsImmediateTamperCheck ||
                     AntiTamperDetector.isLauncherUninstallContext(eventPkg, extractEventTexts(event))
                 ) {
@@ -95,12 +109,19 @@ class GuardianAccessibilityService : AccessibilityService() {
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
                     if (needsImmediateTamperCheck) {
-                        val checkPkg = if (AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg)) eventPkg else activePkg
+                        val checkPkg = if (
+                            AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
+                            AntiTamperDetector.isPlayStorePackage(eventPkg)
+                        ) {
+                            eventPkg
+                        } else {
+                            activePkg
+                        }
                         checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     }
                 } else if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
-                    if (nowElapsed - lastContentScanElapsedMs >= 180L) {
-                        lastContentScanElapsedMs = nowElapsed
+                    if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
+                        lastBrowserScanElapsedMs = nowElapsed
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
                         checkBrowserGuardAsync(activePkg, uiContext)
                     }
@@ -112,8 +133,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg) ||
                     BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
                 ) {
-                    if (nowElapsed - lastContentScanElapsedMs >= 180L) {
-                        lastContentScanElapsedMs = nowElapsed
+                    if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
+                        lastBrowserScanElapsedMs = nowElapsed
                         val targetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
                         checkBrowserGuardAsync(targetPkg, uiContext)
@@ -125,24 +146,42 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val activePkg = currentForegroundPackage.ifBlank { eventPkg }
                 if (AntiTamperDetector.isSettingsOrInstallerPackage(activePkg) ||
                     AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
-                    AntiTamperDetector.isPlayStorePackage(activePkg)
+                    AntiTamperDetector.isPlayStorePackage(activePkg) ||
+                    AntiTamperDetector.isPlayStorePackage(eventPkg)
                 ) {
-                    val checkPkg = if (AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg)) eventPkg else activePkg
+                    val checkPkg = if (
+                        AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
+                        AntiTamperDetector.isPlayStorePackage(eventPkg)
+                    ) {
+                        eventPkg
+                    } else {
+                        activePkg
+                    }
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     return
                 }
 
-                if (nowElapsed - lastContentScanElapsedMs < CONTENT_SCAN_THROTTLE_MS) return
-                lastContentScanElapsedMs = nowElapsed
+                // Periodically evict an already-open app if Parent locked it or enabled Study Mode
+                if (nowElapsed - lastForegroundBlockCheckElapsedMs >= FOREGROUND_BLOCK_CHECK_MS) {
+                    lastForegroundBlockCheckElapsedMs = nowElapsed
+                    checkForegroundAppLockedOrBlockedAsync(activePkg)
+                }
+
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
-                    checkBrowserGuardAsync(activePkg, uiContext)
+                    if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
+                        lastBrowserScanElapsedMs = nowElapsed
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        checkBrowserGuardAsync(activePkg, uiContext)
+                    }
                 } else if (SocialAppCatalog.isShortFormCapablePackage(activePkg)) {
-                    val uiContext = extractUiContext(rootInActiveWindow)
-                    if (reelsDetector.updateConfirmedContext(activePkg, uiContext, nowElapsed)) {
-                        checkReelsLimitReachedAsync()
+                    if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
+                        lastReelsScanElapsedMs = nowElapsed
+                        val uiContext = extractUiContext(rootInActiveWindow)
+                        if (reelsDetector.updateConfirmedContext(activePkg, uiContext, nowElapsed)) {
+                            checkReelsLimitReachedAsync(activePkg)
+                        }
                     }
                 }
             }
@@ -180,11 +219,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         uiContext: ScreenUiContext,
         nowElapsed: Long
     ) {
-        if (AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
+        val isSettingsOrPlay = AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
             AntiTamperDetector.isPlayStorePackage(pkg)
-        ) {
+        if (isSettingsOrPlay) {
             checkAntiTamper(pkg, uiContext, nowElapsed)
-            return
         }
 
         serviceScope.launch {
@@ -201,9 +239,10 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
-            if (pkg in blockedSet && !container.preferences.isTamperBypassActive(now)) {
+            if (pkg in blockedSet && !container.preferences.isContentOverrideActive(now)) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
+                    if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
@@ -224,13 +263,15 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
+            if (isSettingsOrPlay) return@launch
+
             if (BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
-                !container.preferences.isTamperBypassActive(now)
+                !container.preferences.isContentOverrideActive(now)
             ) {
                 evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
             }
 
-            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isTamperBypassActive(now)) {
+            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isContentOverrideActive(now)) {
                 if (policy.isMindfulBreakActive(now)) {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
@@ -243,11 +284,47 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun checkForegroundAppLockedOrBlockedAsync(pkg: String) {
+        if (pkg.isBlank() || pkg == packageName) return
+        serviceScope.launch {
+            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            val now = System.currentTimeMillis()
+            val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+            if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
+                container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
+                return@launch
+            }
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+            if (pkg in blockedSet && !container.preferences.isContentOverrideActive(now)) {
+                val appName = container.usageStatsCollector.resolveAppLabel(pkg)
+                mainHandler.post {
+                    if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
+                        appName = appName,
+                        studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
+                        onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                        onRequestBonusReels = {
+                            container.policyEnforcementCoordinator.requestBonusReels(
+                                childDeviceId = policy.childDeviceId,
+                                requestedReels = 15,
+                                reason = "Requested access to $appName"
+                            )
+                        },
+                        onParentOverride = {
+                            container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     private fun checkBrowserGuardAsync(pkg: String, uiContext: ScreenUiContext) {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             val now = System.currentTimeMillis()
-            if (container.preferences.isTamperBypassActive(now)) return@launch
+            if (container.preferences.isContentOverrideActive(now)) return@launch
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val currentReels = todayUsage?.dailyReelsCount ?: 0
             evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
@@ -271,6 +348,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!decision.blocked) return
 
         mainHandler.post {
+            if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
@@ -384,11 +462,14 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun checkReelsLimitReachedAsync() {
+    private fun checkReelsLimitReachedAsync(sourcePkg: String = "") {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             val now = System.currentTimeMillis()
-            if (container.preferences.isTamperBypassActive(now)) return@launch
+            if (container.preferences.isContentOverrideActive(now)) return@launch
+            if (sourcePkg.isNotBlank() && currentForegroundPackage.isNotBlank() && currentForegroundPackage != sourcePkg) {
+                return@launch
+            }
 
             if (policy.isMindfulBreakActive(now)) {
                 enforceMindfulBreak(policy.mindfulBreakUntilMs)
@@ -411,7 +492,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             val policy = container.policyDao.getPolicy()?.toDomain()
             val childId = container.preferences.getOrCreateChildDeviceId()
 
-            if (policy != null && !container.preferences.isTamperBypassActive(now)) {
+            if (policy != null && !container.preferences.isContentOverrideActive(now)) {
                 if (policy.doomscrollGuardEnabled &&
                     reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
                 ) {
@@ -602,9 +683,21 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun isSystemOverlayOrInputPackage(pkg: String): Boolean {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (cachedImePackages.isEmpty() || nowElapsed - lastImeRefreshElapsedMs > 60_000L) {
+            lastImeRefreshElapsedMs = nowElapsed
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            val imes = runCatching { imm?.enabledInputMethodList?.map { it.packageName }?.toSet() }.getOrNull()
+            if (!imes.isNullOrEmpty()) {
+                cachedImePackages = imes
+            }
+        }
         return pkg == "com.android.systemui" ||
+            pkg in cachedImePackages ||
             pkg.contains("inputmethod") ||
             pkg.contains("gboard") ||
+            pkg.contains("honeyboard") ||
+            pkg.contains("swiftkey") ||
             pkg == "com.google.android.inputmethod.latin"
     }
 
@@ -619,6 +712,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val MAX_INSPECTED_NODES = 140
         private const val MAX_INSPECTED_DEPTH = 12
         private const val CONTENT_SCAN_THROTTLE_MS = 320L
+        private const val BROWSER_SCAN_THROTTLE_MS = 180L
+        private const val FOREGROUND_BLOCK_CHECK_MS = 500L
         private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L
         private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
         private const val TAMPER_ALERT_COOLDOWN_MS = 15_000L

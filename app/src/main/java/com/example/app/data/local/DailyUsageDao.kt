@@ -71,8 +71,17 @@ interface DailyUsageDao {
         return updated
     }
 
+    @Query(
+        "UPDATE daily_usage SET syncedToRemote = 1 " +
+            "WHERE date = :date AND dailyReelsCount = :expectedReelsCount AND doomscrollBursts = :expectedBursts"
+    )
+    suspend fun markSyncedIfUnchanged(date: String, expectedReelsCount: Int, expectedBursts: Int)
+
     @Query("UPDATE daily_usage SET syncedToRemote = 1 WHERE date = :date")
     suspend fun markSynced(date: String)
+
+    @Query("DELETE FROM daily_usage WHERE date < :cutoffDate")
+    suspend fun deleteOlderThan(cutoffDate: String)
 
     @Query("DELETE FROM daily_usage")
     suspend fun clearAll()

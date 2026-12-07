@@ -190,13 +190,29 @@ class AppPreferences(context: Context) {
         return nowMs < prefs.getLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
     }
 
+    fun grantContentOverrideBypass(durationMs: Long = 300_000L) {
+        val until = System.currentTimeMillis() + durationMs
+        prefs.edit().putLong(KEY_CONTENT_OVERRIDE_UNTIL, until).apply()
+    }
+
+    fun clearContentOverrideBypass() {
+        prefs.edit().putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L).apply()
+    }
+
+    fun isContentOverrideActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return nowMs < prefs.getLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+    }
+
     fun clearChildBinding() {
         prefs.edit()
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_PIN_HASH)
+            .remove(KEY_CHILD_DEVICE_ID)
+            .remove(KEY_CHILD_DEVICE_NAME)
             .putBoolean(KEY_CHILD_PAIRED, false)
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
+            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .apply()
         _setupCompleteFlow.value = false
@@ -256,6 +272,25 @@ class AppPreferences(context: Context) {
                 put("activeAppPackage", item.presence.activeAppPackage)
                 put("activeAppName", item.presence.activeAppName)
                 put("lastSeen", item.presence.lastSeen)
+                put("cachedDateKey", todayDateKey())
+                val socialObj = JSONObject()
+                for ((pkg, ms) in item.socialAppUsageMs) {
+                    socialObj.put(pkg, ms)
+                }
+                put("socialAppUsageJson", socialObj)
+                val netArr = JSONArray()
+                for (stat in item.appNetworkStats) {
+                    netArr.put(
+                        JSONObject().apply {
+                            put("packageName", stat.packageName)
+                            put("appName", stat.appName)
+                            put("wifiBytes", stat.wifiBytes)
+                            put("mobileBytes", stat.mobileBytes)
+                            put("isSocialApp", stat.isSocialApp)
+                        }
+                    )
+                }
+                put("networkStatsJson", netArr)
             }
             arr.put(obj)
         }
@@ -266,6 +301,7 @@ class AppPreferences(context: Context) {
         if (parentId.isBlank()) return emptyList()
         val raw = prefs.getString("$KEY_CACHED_DEVICES_PREFIX$parentId", null).orEmpty()
         if (raw.isBlank()) return emptyList()
+        val today = todayDateKey()
         return runCatching {
             val arr = JSONArray(raw)
             val result = ArrayList<ChildDeviceDashboardState>(arr.length())
@@ -273,6 +309,7 @@ class AppPreferences(context: Context) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val cid = obj.optString("childDeviceId")
                 if (cid.isBlank()) continue
+                val isToday = obj.optString("cachedDateKey", "") == today
                 val policy = ChildDevicePolicy(
                     childDeviceId = cid,
                     parentId = obj.optString("parentId").ifBlank { parentId },
@@ -306,13 +343,42 @@ class AppPreferences(context: Context) {
                     activeAppPackage = obj.optString("activeAppPackage"),
                     activeAppName = obj.optString("activeAppName", "Idle")
                 )
+                val cachedSocialUsage = LinkedHashMap<String, Long>()
+                val socialObj = obj.optJSONObject("socialAppUsageJson")
+                if (isToday && socialObj != null) {
+                    val keys = socialObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        cachedSocialUsage[k] = socialObj.optLong(k, 0L)
+                    }
+                }
+                val cachedNetStats = ArrayList<com.example.app.domain.model.AppNetworkStats>()
+                val netArr = obj.optJSONArray("networkStatsJson")
+                if (isToday && netArr != null) {
+                    for (j in 0 until netArr.length()) {
+                        val itemObj = netArr.optJSONObject(j) ?: continue
+                        val pkg = itemObj.optString("packageName")
+                        if (pkg.isBlank()) continue
+                        cachedNetStats.add(
+                            com.example.app.domain.model.AppNetworkStats(
+                                packageName = pkg,
+                                appName = itemObj.optString("appName", pkg),
+                                wifiBytes = itemObj.optLong("wifiBytes", 0L),
+                                mobileBytes = itemObj.optLong("mobileBytes", 0L),
+                                isSocialApp = itemObj.optBoolean("isSocialApp", false)
+                            )
+                        )
+                    }
+                }
                 result.add(
                     ChildDeviceDashboardState(
                         policy = policy,
                         presence = presence,
-                        dailyReelsCount = obj.optInt("dailyReelsCount", 0),
-                        totalScreenTimeMs = obj.optLong("totalScreenTimeMs", 0L),
-                        wellbeingScore = obj.optInt("wellbeingScore", 100),
+                        dailyReelsCount = if (isToday) obj.optInt("dailyReelsCount", 0) else 0,
+                        totalScreenTimeMs = if (isToday) obj.optLong("totalScreenTimeMs", 0L) else 0L,
+                        socialAppUsageMs = cachedSocialUsage,
+                        appNetworkStats = cachedNetStats,
+                        wellbeingScore = if (isToday) obj.optInt("wellbeingScore", 100) else 100,
                         lastTelemetryAt = obj.optLong("lastTelemetryAt", 0L)
                     )
                 )
@@ -345,6 +411,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_SETUP_COMPLETE = "child_setup_complete"
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
+        private const val KEY_CONTENT_OVERRIDE_UNTIL = "content_override_until_ms"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

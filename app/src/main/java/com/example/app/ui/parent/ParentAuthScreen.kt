@@ -42,6 +42,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,17 +83,18 @@ fun ParentAuthScreen(
     onCreatePin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
     onBackToRoles: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onClearAuthError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var email by remember { mutableStateOf(uiState.parentEmail) }
-    var password by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
-    var nickname by remember { mutableStateOf("") }
-    var avatarBase64 by remember { mutableStateOf("") }
+    var email by remember(uiState.parentEmail) { mutableStateOf(uiState.parentEmail) }
+    var password by remember(uiState.parentId, uiState.authStage) { mutableStateOf("") }
+    var pin by remember(uiState.parentId, uiState.authStage) { mutableStateOf("") }
+    var nickname by remember(uiState.parentId) { mutableStateOf("") }
+    var avatarBase64 by remember(uiState.parentId) { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -188,12 +190,22 @@ fun ParentAuthScreen(
                         ) {
                             Tab(
                                 selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
+                                onClick = {
+                                    if (selectedTab != 0) {
+                                        selectedTab = 0
+                                        onClearAuthError()
+                                    }
+                                },
                                 text = { Text("Sign In", fontWeight = FontWeight.SemiBold) }
                             )
                             Tab(
                                 selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
+                                onClick = {
+                                    if (selectedTab != 1) {
+                                        selectedTab = 1
+                                        onClearAuthError()
+                                    }
+                                },
                                 text = { Text("Create Account", fontWeight = FontWeight.SemiBold) }
                             )
                         }
@@ -345,6 +357,7 @@ fun ParentAuthScreen(
                         title = "Set 4-Digit Parent PIN",
                         subtitle = "This PIN protects Parent Console access and unlocks child locks offline.",
                         errorMessage = uiState.pinError,
+                        enabled = !uiState.isAuthLoading,
                         onDismiss = onSignOut,
                         onPinComplete = onCreatePin
                     )
@@ -381,6 +394,7 @@ fun ParentAuthScreen(
                         title = "Enter Parent PIN",
                         subtitle = "Verify your 4-digit PIN to open Parent Controls",
                         errorMessage = uiState.pinError,
+                        enabled = !uiState.isAuthLoading,
                         onDismiss = onBackToRoles,
                         onPinComplete = onVerifyPin,
                         secondaryActionText = "Sign out & switch account",

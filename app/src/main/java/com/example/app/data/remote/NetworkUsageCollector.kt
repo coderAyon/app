@@ -59,7 +59,8 @@ class NetworkUsageCollector(
                 MutableUsage(
                     packageName = canonicalPkg,
                     appName = usageStatsCollector.resolveAppLabel(canonicalPkg),
-                    isSocial = SocialAppCatalog.isSocialPackage(canonicalPkg)
+                    isSocial = SocialAppCatalog.isSocialPackage(canonicalPkg) ||
+                        SocialAppCatalog.isShortFormCapablePackage(canonicalPkg)
                 )
             }
             entry.wifiBytes += wifi
@@ -101,11 +102,12 @@ class NetworkUsageCollector(
                 )
             }
             .sortedWith(
-                compareByDescending<AppNetworkStats> { it.isSocialApp }
+                compareByDescending<AppNetworkStats> { it.totalBytes > 0L }
+                    .thenByDescending { it.isSocialApp }
                     .thenByDescending { it.totalBytes }
                     .thenBy { it.appName }
             )
-            .take(40)
+            .take(50)
     }
 
     private fun queryBytesByUid(
@@ -118,12 +120,14 @@ class NetworkUsageCollector(
         var stats: NetworkStats? = null
         try {
             stats = manager.querySummary(networkType, null, startMs, endMs)
-            val bucket = NetworkStats.Bucket()
-            while (stats.hasNextBucket()) {
-                stats.getNextBucket(bucket)
-                val total = (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
-                if (total > 0L) {
-                    result[bucket.uid] = (result[bucket.uid] ?: 0L) + total
+            if (stats != null) {
+                val bucket = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    stats.getNextBucket(bucket)
+                    val total = (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
+                    if (total > 0L) {
+                        result[bucket.uid] = (result[bucket.uid] ?: 0L) + total
+                    }
                 }
             }
         } catch (_: SecurityException) {

@@ -62,9 +62,11 @@ class UsageStatsCollector(private val context: Context) {
             ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
 
         val startOfDayMs = startOfDayMillis(nowMs)
-        val events = usageStatsManager.queryEvents(startOfDayMs, nowMs)
+        val events = runCatching { usageStatsManager.queryEvents(startOfDayMs, nowMs) }.getOrNull()
+            ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
         val event = UsageEvents.Event()
 
+        val activeActivitiesByPkg = HashMap<String, MutableSet<String>>()
         val activeStarts = HashMap<String, Long>()
         val perPackageMs = HashMap<String, Long>()
         var latestResumedPackage = ""
@@ -73,14 +75,20 @@ class UsageStatsCollector(private val context: Context) {
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             val pkg = event.packageName ?: continue
+            val activityKey = event.className ?: ""
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 @Suppress("DEPRECATION")
                 UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    val activeSet = activeActivitiesByPkg.getOrPut(pkg) { HashSet() }
+                    activeSet.add(activityKey)
                     if (!activeStarts.containsKey(pkg)) {
                         activeStarts[pkg] = event.timeStamp
                     }
-                    if (event.timeStamp >= latestResumedAt && pkg != context.packageName) {
+                    if (event.timeStamp >= latestResumedAt &&
+                        pkg != context.packageName &&
+                        !isInfrastructurePackage(pkg)
+                    ) {
                         latestResumedAt = event.timeStamp
                         latestResumedPackage = pkg
                     }
@@ -89,12 +97,23 @@ class UsageStatsCollector(private val context: Context) {
                 UsageEvents.Event.ACTIVITY_STOPPED,
                 @Suppress("DEPRECATION")
                 UsageEvents.Event.MOVE_TO_BACKGROUND -> {
-                    val startTs = activeStarts.remove(pkg)
-                    if (startTs != null && event.timeStamp > startTs) {
-                        perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (event.timeStamp - startTs)
+                    val activeSet = activeActivitiesByPkg[pkg]
+                    if (activeSet != null) {
+                        if (activityKey.isNotEmpty()) {
+                            activeSet.remove(activityKey)
+                        } else {
+                            activeSet.clear()
+                        }
                     }
-                    if (pkg == latestResumedPackage && event.timeStamp > latestResumedAt) {
-                        latestResumedPackage = ""
+                    if (activeSet.isNullOrEmpty()) {
+                        activeActivitiesByPkg.remove(pkg)
+                        val startTs = activeStarts.remove(pkg)
+                        if (startTs != null && event.timeStamp > startTs) {
+                            perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (event.timeStamp - startTs)
+                        }
+                        if (pkg == latestResumedPackage && event.timeStamp >= latestResumedAt) {
+                            latestResumedPackage = ""
+                        }
                     }
                 }
             }

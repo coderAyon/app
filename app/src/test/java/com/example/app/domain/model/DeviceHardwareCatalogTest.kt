@@ -159,4 +159,19 @@ class DeviceHardwareCatalogTest {
         assertEquals(listOf(devB), filterPairedDevices(all, "SG-19A4"))
         assertEquals(0, filterPairedDevices(all, "iphone 16").size)
     }
+
+    @Test
+    fun `inferProductFromNickname handles leading whitespace and unicode case expansion safely`() {
+        val leadingSpace = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_u1",
+            deviceName = " Redmi Note 13"
+        )
+        assertEquals("Redmi Note 13", leadingSpace.productName)
+
+        val unicodeExpansion = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_u2",
+            deviceName = "İrem Redmi 13"
+        )
+        assertEquals("Redmi 13", unicodeExpansion.productName)
+    }
 }

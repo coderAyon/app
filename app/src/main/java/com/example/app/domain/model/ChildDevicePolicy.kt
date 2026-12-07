@@ -126,7 +126,10 @@ data class ChildDevicePolicy(
         }
     }
 
-    fun effectiveBlockedDomains(dailyReelsCount: Int = 0): Set<String> {
+    fun effectiveBlockedDomains(
+        dailyReelsCount: Int = 0,
+        scheduleStudyActive: Boolean = false
+    ): Set<String> {
         if (!dnsFilterEnabled) return emptySet()
 
         val domains = LinkedHashSet<String>()
@@ -140,7 +143,12 @@ data class ChildDevicePolicy(
             domains.addAll(BlockedDomainsCatalog.DOH_BYPASS_DOMAINS)
         }
 
-        if (blockSocialWeb || studyModeEnabled || cutAllSocialInternet || dailyReelsCount >= reelsLimit) {
+        if (blockSocialWeb ||
+            studyModeEnabled ||
+            scheduleStudyActive ||
+            cutAllSocialInternet ||
+            dailyReelsCount >= reelsLimit
+        ) {
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
         } else {
             for (pkg in effectiveInternetBlockedPackages()) {

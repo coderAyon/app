@@ -24,7 +24,7 @@ class GuardianApplication : Application() {
 
         val prefs: AppPreferences = container.preferences
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
-            GuardianForegroundService.start(this)
+            runCatching { GuardianForegroundService.start(this) }
         }
     }
 }

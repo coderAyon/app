@@ -138,4 +138,49 @@ class DnsPacketFilterTest {
         encoded.add(1.toByte())
         return encoded.toByteArray()
     }
+
+    @Test
+    fun `parses IPv6 UDP DNS query and builds valid NXDOMAIN IPv6 response`() {
+        val questionBytes = encodeDnsQuestion("pornhub.com")
+        val dnsPayload = ByteArray(12 + questionBytes.size).apply {
+            this[0] = 0x5A
+            this[1] = 0x19
+            this[2] = 0x01
+            this[3] = 0x00
+            this[4] = 0x00
+            this[5] = 0x01
+            System.arraycopy(questionBytes, 0, this, 12, questionBytes.size)
+        }
+        val udpLen = 8 + dnsPayload.size
+        val packet = ByteArray(40 + udpLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x60.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(0.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.put(17.toByte())
+        buf.put(64.toByte())
+        val srcIp = ByteArray(16) { idx -> if (idx == 15) 1 else 0x20 }
+        val dstIp = ByteArray(16) { idx -> if (idx == 15) 2 else 0x20 }
+        buf.put(srcIp)
+        buf.put(dstIp)
+        buf.putShort(51000.toShort())
+        buf.putShort(53.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.putShort(0.toShort())
+        buf.put(dnsPayload)
+
+        val parsed = DnsPacketFilter.parseUdpDnsQuery(packet, packet.size)
+        assertNotNull(parsed)
+        assertEquals(6, parsed!!.ipVersion)
+        assertEquals("pornhub.com", parsed.queriedDomain)
+
+        val resp = DnsPacketFilter.buildBlockedDnsResponse(parsed)
+        assertEquals(0x60, resp[0].toInt() and 0xF0)
+        // Swapped last byte: src now ends with 2, dst now ends with 1
+        assertEquals(2, resp[23].toInt() and 0xFF)
+        assertEquals(1, resp[39].toInt() and 0xFF)
+        // DNS RCODE = 3 (NXDOMAIN)
+        assertEquals(3, resp[51].toInt() and 0x0F)
+    }
 }

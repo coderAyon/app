@@ -236,5 +236,19 @@ class ReelsDetectorTest {
                 nowElapsedMs = 6_000L
             )
         )
+
+        // Strictly horizontal ViewPager swipe even with index change must NOT count as a Reel scroll
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.snapchat.android",
+                uiContext = snapSpotlight,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 500,
+                scrollY = 0,
+                nowElapsedMs = 9_000L
+            )
+        )
     }
 }

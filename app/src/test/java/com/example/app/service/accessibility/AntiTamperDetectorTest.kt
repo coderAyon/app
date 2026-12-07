@@ -106,4 +106,17 @@ class AntiTamperDetectorTest {
         assertEquals("app uninstall", AntiTamperDetector.describeTamperAction(listOf("Do you want to uninstall this app?")))
         assertEquals("clearing app data", AntiTamperDetector.describeTamperAction(listOf("Delete app data?", "Clear storage")))
     }
+
+    @Test
+    fun `does not falsely block top-level Accessibility settings list`() {
+        val accessibilityOverview = listOf("Accessibility", "Downloaded apps", "ShieldGuard Reels & App Protection", "On")
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = accessibilityOverview,
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+    }
 }

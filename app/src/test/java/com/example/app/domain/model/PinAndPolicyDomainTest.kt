@@ -165,4 +165,17 @@ class PinAndPolicyDomainTest {
         assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.PARENT, isChildPaired = true))
         assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.UNASSIGNED, isChildPaired = true))
     }
+
+    @Test
+    fun `effectiveBlockedDomains respects scheduled study mode`() {
+        val policy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            dnsFilterEnabled = true,
+            blockSocialWeb = false,
+            studyModeEnabled = false
+        )
+        assertFalse("youtube.com" in policy.effectiveBlockedDomains(dailyReelsCount = 0, scheduleStudyActive = false))
+        assertTrue("youtube.com" in policy.effectiveBlockedDomains(dailyReelsCount = 0, scheduleStudyActive = true))
+    }
 }

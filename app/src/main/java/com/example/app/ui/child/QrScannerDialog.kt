@@ -46,7 +46,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +101,21 @@ fun BuiltInQrScannerView(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(autoRequestPermission) {
@@ -172,7 +190,13 @@ fun BuiltInQrScannerView(
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
-    var handledScan by remember(resetKey) { mutableStateOf(false) }
+    val scanLock = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val latestIsPaused by rememberUpdatedState(isPaused)
+    val latestOnQrScanned by rememberUpdatedState(onQrScanned)
+
+    LaunchedEffect(resetKey) {
+        scanLock.set(false)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -214,7 +238,7 @@ fun BuiltInQrScannerView(
                         .apply {
                             setAnalyzer(analysisExecutor) { imageProxy ->
                                 val mediaImage = imageProxy.image
-                                if (mediaImage != null && !handledScan && !isPaused) {
+                                if (mediaImage != null && !scanLock.get() && !latestIsPaused) {
                                     val inputImage = InputImage.fromMediaImage(
                                         mediaImage,
                                         imageProxy.imageInfo.rotationDegrees
@@ -224,9 +248,8 @@ fun BuiltInQrScannerView(
                                             val match = barcodes.firstNotNullOfOrNull {
                                                 it.rawValue?.takeIf { raw -> raw.isNotBlank() }
                                             }
-                                            if (match != null && !handledScan && !isPaused) {
-                                                handledScan = true
-                                                onQrScanned(match)
+                                            if (match != null && !latestIsPaused && scanLock.compareAndSet(false, true)) {
+                                                latestOnQrScanned(match)
                                             }
                                         }
                                         .addOnCompleteListener {

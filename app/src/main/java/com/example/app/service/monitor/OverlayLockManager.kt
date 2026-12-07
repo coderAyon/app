@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.PinHasher
@@ -45,6 +46,9 @@ class OverlayLockManager(
 
     @Volatile
     private var activeMode: LockOverlayMode? = null
+
+    @Volatile
+    private var activeOverlayTargetKey: String = ""
 
     fun isShowing(): Boolean = rootOverlayView != null
 
@@ -122,6 +126,7 @@ class OverlayLockManager(
         }
         showInternal(
             mode = LockOverlayMode.APP_BLOCKED,
+            targetKey = "APP_BLOCKED:$appName:$studyModeActive",
             badgeText = if (studyModeActive) "STUDY MODE ACTIVE" else "APP LOCKED",
             headline = "$appName Locked by Parent",
             subtitle = reason,
@@ -142,6 +147,7 @@ class OverlayLockManager(
     ) {
         showInternal(
             mode = LockOverlayMode.TAMPER_PIN_PROMPT,
+            targetKey = "TAMPER:$actionLabel",
             badgeText = "PARENT PIN REQUIRED",
             headline = "Protection Locked",
             subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel (3-minute parent access). Without the PIN, uninstall and clear data remain locked.",
@@ -164,6 +170,7 @@ class OverlayLockManager(
         val cleanTarget = blockedTarget.take(64)
         showInternal(
             mode = LockOverlayMode.BROWSER_BLOCKED,
+            targetKey = "BROWSER:$cleanTarget",
             badgeText = if (isAdultContent) "SAFE BROWSING GUARD" else "WEBSITE RESTRICTED",
             headline = if (isAdultContent) "Adult Content Blocked" else "Site Blocked by Parent",
             subtitle = if (isAdultContent) {
@@ -187,6 +194,7 @@ class OverlayLockManager(
             runCatching { windowManager.removeViewImmediate(view) }
             rootOverlayView = null
             activeMode = null
+            activeOverlayTargetKey = ""
         }
     }
 
@@ -199,13 +207,14 @@ class OverlayLockManager(
         showBonusRequestButton: Boolean,
         expandPinByDefault: Boolean = false,
         returnHomeLabel: String = "Return to Home",
+        targetKey: String = mode.name,
         onReturnHome: () -> Unit,
         onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
     ) {
         mainHandler.post {
             if (!Settings.canDrawOverlays(appContext)) return@post
-            if (rootOverlayView != null && activeMode == mode) return@post
+            if (rootOverlayView != null && activeMode == mode && activeOverlayTargetKey == targetKey) return@post
 
             rootOverlayView?.let { old ->
                 runCatching { windowManager.removeViewImmediate(old) }
@@ -240,8 +249,7 @@ class OverlayLockManager(
             }
 
             val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -257,6 +265,7 @@ class OverlayLockManager(
                 windowManager.addView(view, params)
                 rootOverlayView = view
                 activeMode = mode
+                activeOverlayTargetKey = targetKey
             }
         }
     }
@@ -569,6 +578,11 @@ class OverlayLockManager(
             pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
+        val scrollContainer = ScrollView(appContext).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val scrollInner = FrameLayout(appContext)
         val cardParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -577,7 +591,21 @@ class OverlayLockManager(
         card.alpha = 0f
         card.scaleX = 0.94f
         card.scaleY = 0.94f
-        root.addView(card, cardParams)
+        scrollInner.addView(card, cardParams)
+        scrollContainer.addView(
+            scrollInner,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        root.addView(
+            scrollContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
         card.animate()
             .alpha(1f)
             .scaleX(1f)

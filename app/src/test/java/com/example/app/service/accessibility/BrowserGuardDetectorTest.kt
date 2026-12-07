@@ -94,4 +94,39 @@ class BrowserGuardDetectorTest {
         assertTrue(decision.blocked)
         assertFalse(decision.isAdultContent)
     }
+
+    @Test
+    fun `blocks userinfo credential-trick URL and avoids snippet over-blocking`() {
+        val socialPolicy = defaultPolicy.copy(blockSocialWeb = true)
+        val userinfoBypass = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("https://safe.com@youtube.com/shorts/123"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://safe.com@youtube.com/shorts/123")
+        )
+        val blockedDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = userinfoBypass,
+            policy = socialPolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue(blockedDecision.blocked)
+
+        val newsResult = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf(
+                "https://www.bbc.com/news/technology",
+                "Watch full tech documentary later on youtube.com as reported by journalists worldwide in their detailed review."
+            ),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.bbc.com/news/technology")
+        )
+        val safeNewsDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = newsResult,
+            policy = socialPolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse(safeNewsDecision.blocked)
+    }
 }

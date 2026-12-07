@@ -157,13 +157,28 @@ fun ChildPairingScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                BuiltInQrScannerView(
-                    onQrScanned = { scanned -> onPairSubmitted(scanned) },
-                    height = 240.dp,
-                    isPaused = uiState.isPairingLoading || showFullScannerDialog,
-                    resetKey = uiState.pairingError,
-                    autoRequestPermission = false
-                )
+                if (!showFullScannerDialog) {
+                    BuiltInQrScannerView(
+                        onQrScanned = { scanned -> onPairSubmitted(scanned) },
+                        height = 240.dp,
+                        isPaused = uiState.isPairingLoading,
+                        resetKey = uiState.pairingError,
+                        autoRequestPermission = false
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(240.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Full-screen scanner open...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 

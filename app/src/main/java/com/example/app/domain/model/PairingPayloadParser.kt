@@ -7,14 +7,14 @@ object PairingPayloadParser {
     private val PID_PARAM_REGEX = Regex("""[?&]pid=([^&\s]+)""")
 
     fun buildQrPayload(code: String, parentId: String): String {
-        val cleanCode = code.filter { it.isDigit() }.take(6)
+        val cleanCode = code.filter { it in '0'..'9' }.take(6)
         return "$SCHEME_PREFIX?code=$cleanCode&pid=$parentId"
     }
 
     fun extractPairingCode(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
         val trimmed = rawText.trim()
-        if (trimmed.length == 6 && trimmed.all { it.isDigit() }) {
+        if (trimmed.length == 6 && trimmed.all { it in '0'..'9' }) {
             return trimmed
         }
         CODE_PARAM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }

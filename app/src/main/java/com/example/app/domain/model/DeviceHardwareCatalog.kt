@@ -267,8 +267,9 @@ object DeviceHardwareCatalog {
 
         val redmiMatch = Regex("""\bredmi(?:\s+note)?\s*(\d+[a-z]?(?:\s*pro)?)\b""").find(lower)
         if (redmiMatch != null) {
-            return deviceName.substring(redmiMatch.range)
+            return lower.substring(redmiMatch.range)
                 .split(' ')
+                .filter { it.isNotBlank() }
                 .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
         }
         return null

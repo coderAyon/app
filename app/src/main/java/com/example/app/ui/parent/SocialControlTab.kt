@@ -465,6 +465,7 @@ fun SocialControlTab(
 
                         Switch(
                             checked = isAppOn,
+                            enabled = !blockedByStudyMode,
                             onCheckedChange = { turnOn ->
                                 onToggleAppLock(app.packageName, !turnOn)
                             },
