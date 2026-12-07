@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.DeviceHardwareCatalog
+import com.example.app.ui.components.DevicePreviewCard
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryDialog
@@ -134,10 +136,32 @@ fun ChildProtectedScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center
             )
-            Text(
-                text = "${uiState.deviceName} is linked and monitored under ShieldGuard parental rules.",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center
+
+            val previewProfile = remember(
+                uiState.childDeviceId,
+                uiState.deviceName,
+                uiState.policy,
+                uiState.hardwareManufacturer,
+                uiState.hardwareModel,
+                uiState.hardwareAndroidVersion
+            ) {
+                uiState.policy?.resolvePhoneProfile() ?: DeviceHardwareCatalog.resolveProfile(
+                    childDeviceId = uiState.childDeviceId,
+                    deviceName = uiState.deviceName,
+                    manufacturer = uiState.hardwareManufacturer,
+                    model = uiState.hardwareModel,
+                    androidVersion = uiState.hardwareAndroidVersion
+                )
+            }
+
+            DevicePreviewCard(
+                profile = previewProfile,
+                devicePhotoBase64 = uiState.policy?.devicePhotoBase64.orEmpty(),
+                isOnline = true,
+                batteryLevel = -1,
+                isSelected = true,
+                showSelectionHighlight = false,
+                modifier = Modifier.fillMaxWidth()
             )
 
             GuardianCard(borderColor = EmeraldSafe.copy(alpha = 0.35f)) {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -72,6 +73,7 @@ import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.OnlineStatusBadge
+import com.example.app.ui.components.PhoneMiniatureThumbnail
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldSafe
@@ -93,6 +95,9 @@ fun ParentDashboardScreen(
     onOpenProfileSheet: () -> Unit,
     onCloseProfileSheet: () -> Unit,
     onSaveProfile: (String, String) -> Unit,
+    onOpenEditDevice: (String) -> Unit,
+    onCloseEditDevice: () -> Unit,
+    onSaveDeviceProfile: (String, String, String, String, String) -> Unit,
     onOpenAlertsSheet: () -> Unit,
     onCloseAlertsSheet: () -> Unit,
     onOpenSchedulesSheet: () -> Unit,
@@ -268,6 +273,16 @@ fun ParentDashboardScreen(
                                     )
                                     if (uiState.selectedChild != null) {
                                         DropdownMenuItem(
+                                            text = { Text("Rename & Device Photo") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                uiState.selectedChild?.let { onOpenEditDevice(it.policy.childDeviceId) }
+                                            }
+                                        )
+                                        DropdownMenuItem(
                                             text = { Text("Unlink Selected Child") },
                                             leadingIcon = {
                                                 Icon(
@@ -374,8 +389,11 @@ fun ParentDashboardScreen(
                     when (selectedTab) {
                         0 -> OverviewTab(
                             child = activeChild,
+                            allDevices = uiState.pairedDevices,
                             sevenDayLogs = uiState.sevenDayLogs,
                             pendingBonusRequests = uiState.pendingBonusRequests,
+                            onSelectChild = onSelectChild,
+                            onEditDevice = onOpenEditDevice,
                             onRespondToBonusRequest = onRespondToBonusRequest,
                             onToggleDeviceLock = onToggleDeviceLock,
                             onToggleStudyMode = onToggleStudyMode,
@@ -439,6 +457,16 @@ fun ParentDashboardScreen(
             onDismiss = onCloseSchedulesSheet
         )
     }
+
+    val editingDevice = uiState.editingDevice
+    if (editingDevice != null) {
+        EditDeviceSheet(
+            device = editingDevice,
+            isSaving = uiState.isSavingDeviceProfile,
+            onSave = onSaveDeviceProfile,
+            onDismiss = onCloseEditDevice
+        )
+    }
 }
 
 @Composable
@@ -457,6 +485,7 @@ private fun TopDeviceSelectorBar(
         devices.forEach { device ->
             val selected = device.policy.childDeviceId == selectedChildId
             val presence = device.presence
+            val profile = device.policy.resolvePhoneProfile()
             Surface(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
@@ -468,55 +497,67 @@ private fun TopDeviceSelectorBar(
                     color = if (selected) IndigoSoft else SlateBorder
                 )
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = device.policy.deviceName,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        OnlineStatusBadge(isOnline = presence.online)
-                    }
+                    PhoneMiniatureThumbnail(
+                        profile = profile,
+                        photoBase64 = device.policy.devicePhotoBase64,
+                        isOnline = presence.online,
+                        showOnlineDot = true,
+                        width = 24.dp,
+                        height = 28.dp
+                    )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = if (presence.online) {
-                                "Active: ${presence.activeAppName.ifBlank { "Idle" }}"
-                            } else {
-                                "Seen: ${Formatters.formatLastSeen(presence.lastSeen)}"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = profile.displayTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            OnlineStatusBadge(isOnline = presence.online)
+                        }
 
-                        if (presence.batteryLevel >= 0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (presence.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                                    contentDescription = null,
-                                    tint = if (presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "${presence.batteryLevel}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = TextPrimary
-                                )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (presence.online) {
+                                    "Active: ${presence.activeAppName.ifBlank { "Idle" }}"
+                                } else {
+                                    "Seen: ${Formatters.formatLastSeen(presence.lastSeen)}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+
+                            if (presence.batteryLevel >= 0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (presence.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                        contentDescription = null,
+                                        tint = if (presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${presence.batteryLevel}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = TextPrimary
+                                    )
+                                }
                             }
                         }
                     }

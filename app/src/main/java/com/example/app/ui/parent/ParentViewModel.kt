@@ -56,7 +56,9 @@ data class ParentUiState(
     val showProfileSheet: Boolean = false,
     val showAlertsSheet: Boolean = false,
     val showSchedulesSheet: Boolean = false,
+    val editingChildDeviceId: String? = null,
     val isSavingProfile: Boolean = false,
+    val isSavingDeviceProfile: Boolean = false,
     val securityAlerts: List<SecurityAlert> = emptyList(),
     val bonusRequests: List<BonusRequest> = emptyList(),
     val sevenDayLogs: List<DailyLogPoint> = emptyList(),
@@ -68,6 +70,11 @@ data class ParentUiState(
 
     val pendingBonusRequests: List<BonusRequest>
         get() = bonusRequests.filter { it.status == BonusRequestStatus.PENDING }
+
+    val editingDevice: ChildDeviceDashboardState?
+        get() = editingChildDeviceId?.let { id ->
+            pairedDevices.firstOrNull { it.policy.childDeviceId == id }
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -265,6 +272,48 @@ class ParentViewModel(
 
     fun closeProfileSheet() {
         _localState.update { it.copy(showProfileSheet = false) }
+    }
+
+    fun openEditDeviceSheet(childDeviceId: String) {
+        _localState.update { it.copy(editingChildDeviceId = childDeviceId) }
+    }
+
+    fun closeEditDeviceSheet() {
+        _localState.update { it.copy(editingChildDeviceId = null) }
+    }
+
+    fun saveChildDeviceProfile(
+        childDeviceId: String,
+        deviceName: String,
+        productName: String,
+        phoneFinish: String,
+        devicePhotoBase64: String
+    ) {
+        viewModelScope.launch {
+            _localState.update { it.copy(isSavingDeviceProfile = true) }
+            firebaseRepository.updateChildDeviceProfile(
+                childDeviceId = childDeviceId,
+                deviceName = deviceName,
+                productName = productName,
+                phoneFinish = phoneFinish,
+                devicePhotoBase64 = devicePhotoBase64
+            ).onSuccess {
+                _localState.update {
+                    it.copy(
+                        isSavingDeviceProfile = false,
+                        editingChildDeviceId = null,
+                        statusBanner = "Device preview updated"
+                    )
+                }
+            }.onFailure { err ->
+                _localState.update {
+                    it.copy(
+                        isSavingDeviceProfile = false,
+                        statusBanner = err.localizedMessage ?: "Failed to update device preview"
+                    )
+                }
+            }
+        }
     }
 
     fun saveParentProfile(nickname: String, avatarBase64: String) {

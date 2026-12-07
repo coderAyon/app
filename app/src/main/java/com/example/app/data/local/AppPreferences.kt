@@ -3,7 +3,9 @@ package com.example.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.provider.Settings
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.DeviceHardwareCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,8 +15,9 @@ import java.util.Locale
 import java.util.UUID
 
 class AppPreferences(context: Context) {
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _roleFlow = MutableStateFlow(readRole())
     val roleFlow: StateFlow<AppRole> = _roleFlow.asStateFlow()
@@ -80,10 +83,42 @@ class AppPreferences(context: Context) {
         return generated
     }
 
+    data class DeviceHardwareSnapshot(
+        val manufacturer: String,
+        val model: String,
+        val productName: String,
+        val androidVersion: String
+    )
+
+    fun readDeviceHardwareSnapshot(): DeviceHardwareSnapshot {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+            .replaceFirstChar { it.uppercase() }
+        val model = Build.MODEL.orEmpty().trim()
+        val release = Build.VERSION.RELEASE.orEmpty().trim()
+        val product = DeviceHardwareCatalog.resolveProductName(
+            manufacturer = manufacturer,
+            model = model
+        )
+        return DeviceHardwareSnapshot(
+            manufacturer = manufacturer,
+            model = model,
+            productName = product,
+            androidVersion = release
+        )
+    }
+
     fun getDefaultDeviceName(): String {
-        val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
-        val model = Build.MODEL.orEmpty()
-        return listOf(manufacturer, model)
+        val systemDeviceName = runCatching {
+            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.trim().orEmpty()
+        if (systemDeviceName.isNotBlank() && !systemDeviceName.equals(Build.MODEL, ignoreCase = true)) {
+            return systemDeviceName
+        }
+        val hw = readDeviceHardwareSnapshot()
+        if (hw.productName.isNotBlank() && hw.productName != "Android Smartphone") {
+            return hw.productName
+        }
+        return listOf(hw.manufacturer, hw.model)
             .filter { it.isNotBlank() }
             .joinToString(" ")
             .ifBlank { "Child Android Device" }

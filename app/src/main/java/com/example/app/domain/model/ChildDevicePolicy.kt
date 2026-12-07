@@ -84,6 +84,12 @@ data class ChildDevicePolicy(
     val childDeviceId: String = "",
     val parentId: String = "",
     val deviceName: String = "Child Phone",
+    val deviceManufacturer: String = "",
+    val deviceModel: String = "",
+    val productName: String = "",
+    val androidVersion: String = "",
+    val phoneFinish: String = "",
+    val devicePhotoBase64: String = "",
     val parentPinHash: String = "",
     val reelsLimit: Int = 100,
     val isDeviceLocked: Boolean = false,
@@ -153,6 +159,18 @@ data class ChildDevicePolicy(
 
     fun isMindfulBreakActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         return doomscrollGuardEnabled && nowMs < mindfulBreakUntilMs
+    }
+
+    fun resolvePhoneProfile(): ResolvedPhoneProfile {
+        return DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = childDeviceId,
+            deviceName = deviceName,
+            manufacturer = deviceManufacturer,
+            model = deviceModel,
+            explicitProductName = productName,
+            explicitFinish = phoneFinish,
+            androidVersion = androidVersion
+        )
     }
 }
 

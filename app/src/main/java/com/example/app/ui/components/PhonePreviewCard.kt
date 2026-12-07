@@ -1,0 +1,589 @@
+package com.example.app.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.app.domain.model.PhoneCameraStyle
+import com.example.app.domain.model.ResolvedPhoneProfile
+import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.TextMuted
+import com.example.app.ui.theme.TextPrimary
+import com.example.app.ui.theme.TextSecondary
+
+@Composable
+fun DevicePreviewCard(
+    profile: ResolvedPhoneProfile,
+    devicePhotoBase64: String,
+    isOnline: Boolean,
+    batteryLevel: Int,
+    isSelected: Boolean,
+    showSelectionHighlight: Boolean,
+    onSelect: (() -> Unit)? = null,
+    onEditClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val cardColor = Color(0xFF151822)
+    val borderStroke = when {
+        showSelectionHighlight && isSelected -> BorderStroke(1.6.dp, IndigoSoft)
+        else -> BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f))
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .then(if (onSelect != null) Modifier.clickable(onClick = onSelect) else Modifier),
+        shape = RoundedCornerShape(22.dp),
+        color = cardColor,
+        border = borderStroke
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            PhoneMiniatureThumbnail(
+                profile = profile,
+                photoBase64 = devicePhotoBase64,
+                isOnline = isOnline,
+                showOnlineDot = true,
+                width = 76.dp,
+                height = 88.dp
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .then(
+                                if (onEditClick != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onEditClick)
+                                        .padding(vertical = 1.dp)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = profile.displayTitle,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (onEditClick != null) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Rename device",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    if (batteryLevel >= 0 || isOnline) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isOnline) EmeraldSafe.copy(alpha = 0.14f) else Color(0xFF232938)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isOnline) EmeraldSafe else TextMuted)
+                                )
+                                Text(
+                                    text = when {
+                                        batteryLevel >= 0 -> "$batteryLevel%"
+                                        isOnline -> "Live"
+                                        else -> "Offline"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        batteryLevel in 0..15 -> CrimsonAlert
+                                        isOnline -> EmeraldSafe
+                                        else -> TextSecondary
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                SpecInfoRow(label = "Product name", value = profile.productName)
+                SpecInfoRow(label = "Model name", value = profile.modelName)
+                SpecInfoRow(
+                    label = "Device ID",
+                    value = "${profile.shortShieldId} • ${profile.androidVersionLabel}"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecInfoRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            color = TextSecondary,
+            maxLines = 1,
+            modifier = Modifier.width(92.dp)
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFFE2E8F0),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+fun PhoneMiniatureThumbnail(
+    profile: ResolvedPhoneProfile,
+    photoBase64: String,
+    isOnline: Boolean = false,
+    showOnlineDot: Boolean = false,
+    width: Dp = 76.dp,
+    height: Dp = 88.dp,
+    modifier: Modifier = Modifier
+) {
+    val customBitmap = remember(photoBase64) {
+        AvatarImageCodec.decodeBase64ToImageBitmap(photoBase64)
+    }
+
+    Box(
+        modifier = modifier.size(width = width, height = height),
+        contentAlignment = Alignment.Center
+    ) {
+        if (customBitmap != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = width * 0.08f, vertical = height * 0.03f)
+                    .clip(RoundedCornerShape((width.value * 0.16f).dp))
+                    .background(Color(0xFF0A0D14))
+                    .border(
+                        width = if (width >= 48.dp) 1.5.dp else 1.dp,
+                        color = Color(0xFF475569),
+                        shape = RoundedCornerShape((width.value * 0.16f).dp)
+                    )
+            ) {
+                Image(
+                    bitmap = customBitmap,
+                    contentDescription = profile.displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Tiny punch-hole cutout to preserve the real smartphone frame feel
+                if (width >= 40.dp) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp)
+                            .size(width * 0.09f)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.85f))
+                    )
+                }
+            }
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawDualAnglePhone(profile)
+            }
+        }
+
+        if (showOnlineDot) {
+            val dotSize = (width * 0.14f).coerceIn(7.dp, 11.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(1.dp)
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(if (isOnline) EmeraldSafe else Color(0xFF64748B))
+                    .border(1.5.dp, Color(0xFF151822), CircleShape)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawDualAnglePhone(profile: ResolvedPhoneProfile) {
+    val w = size.width
+    val h = size.height
+    val palette = profile.finishPalette
+
+    // Back panel peeking on left side
+    val backLeft = w * 0.04f
+    val backTop = h * 0.05f
+    val backW = w * 0.56f
+    val backH = h * 0.90f
+    val backRadius = w * 0.10f
+
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(Color(palette.backTopHex), Color(palette.backBottomHex)),
+            start = Offset(backLeft, backTop),
+            end = Offset(backLeft + backW, backTop + backH)
+        ),
+        topLeft = Offset(backLeft, backTop),
+        size = Size(backW, backH),
+        cornerRadius = CornerRadius(backRadius, backRadius)
+    )
+
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.35f),
+        topLeft = Offset(backLeft, backTop),
+        size = Size(backW, backH),
+        cornerRadius = CornerRadius(backRadius, backRadius),
+        style = Stroke(width = (w * 0.016f).coerceAtLeast(1f))
+    )
+
+    drawCameraModule(
+        style = profile.cameraStyle,
+        backLeft = backLeft,
+        backTop = backTop,
+        backW = backW,
+        backH = backH
+    )
+
+    // Front phone body overlapping on the right
+    val frontLeft = w * 0.34f
+    val frontTop = h * 0.02f
+    val frontW = w * 0.62f
+    val frontH = h * 0.94f
+    val frontRadius = w * 0.11f
+
+    // Soft shadow between back panel and front frame
+    drawRoundRect(
+        color = Color.Black.copy(alpha = 0.45f),
+        topLeft = Offset(frontLeft - w * 0.02f, frontTop + h * 0.01f),
+        size = Size(frontW, frontH),
+        cornerRadius = CornerRadius(frontRadius, frontRadius)
+    )
+
+    // Outer thin bezel
+    drawRoundRect(
+        color = Color(0xFF0D1017),
+        topLeft = Offset(frontLeft, frontTop),
+        size = Size(frontW, frontH),
+        cornerRadius = CornerRadius(frontRadius, frontRadius)
+    )
+    drawRoundRect(
+        color = Color(0xFF64748B).copy(alpha = 0.45f),
+        topLeft = Offset(frontLeft, frontTop),
+        size = Size(frontW, frontH),
+        cornerRadius = CornerRadius(frontRadius, frontRadius),
+        style = Stroke(width = (w * 0.014f).coerceAtLeast(0.8f))
+    )
+
+    val bezel = (w * 0.032f).coerceAtLeast(1.5f)
+    val screenLeft = frontLeft + bezel
+    val screenTop = frontTop + bezel
+    val screenW = frontW - bezel * 2f
+    val screenH = frontH - bezel * 2f
+    val screenRadius = (frontRadius - bezel * 0.7f).coerceAtLeast(2f)
+
+    val screenPath = androidx.compose.ui.graphics.Path().apply {
+        addRoundRect(
+            androidx.compose.ui.geometry.RoundRect(
+                left = screenLeft,
+                top = screenTop,
+                right = screenLeft + screenW,
+                bottom = screenTop + screenH,
+                cornerRadius = CornerRadius(screenRadius, screenRadius)
+            )
+        )
+    }
+
+    clipPath(screenPath) {
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(palette.screenTopHex),
+                    Color(palette.screenMidHex),
+                    Color(palette.screenBottomHex)
+                ),
+                start = Offset(screenLeft, screenTop),
+                end = Offset(screenLeft + screenW, screenTop + screenH)
+            ),
+            topLeft = Offset(screenLeft, screenTop),
+            size = Size(screenW, screenH)
+        )
+
+        // Translucent luminous orbs mirroring the One UI A36 wallpaper look
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = 0.42f), Color.Transparent),
+                center = Offset(screenLeft + screenW * 0.25f, screenTop + screenH * 0.28f),
+                radius = screenW * 0.62f
+            ),
+            center = Offset(screenLeft + screenW * 0.25f, screenTop + screenH * 0.28f),
+            radius = screenW * 0.62f
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF34D399).copy(alpha = 0.35f), Color.Transparent),
+                center = Offset(screenLeft + screenW * 0.78f, screenTop + screenH * 0.68f),
+                radius = screenW * 0.58f
+            ),
+            center = Offset(screenLeft + screenW * 0.78f, screenTop + screenH * 0.68f),
+            radius = screenW * 0.58f
+        )
+    }
+
+    // Front punch-hole camera dot
+    drawCircle(
+        color = Color(0xFF0A0D14),
+        radius = (w * 0.021f).coerceAtLeast(1.1f),
+        center = Offset(screenLeft + screenW * 0.5f, screenTop + screenH * 0.055f)
+    )
+}
+
+private fun DrawScope.drawCameraModule(
+    style: PhoneCameraStyle,
+    backLeft: Float,
+    backTop: Float,
+    backW: Float,
+    backH: Float
+) {
+    when (style) {
+        PhoneCameraStyle.SAMSUNG_PILL -> {
+            val pillLeft = backLeft + backW * 0.12f
+            val pillTop = backTop + backH * 0.08f
+            val pillW = backW * 0.24f
+            val pillH = backH * 0.34f
+            drawRoundRect(
+                color = Color(0xFF151820),
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
+            )
+            val lensRadius = pillW * 0.28f
+            val cx = pillLeft + pillW / 2f
+            for (i in 0 until 3) {
+                val cy = pillTop + pillH * (0.20f + i * 0.30f)
+                drawLensDot(cx, cy, lensRadius)
+            }
+            // Tiny LED flash beside pill
+            drawCircle(
+                color = Color(0xFFFFF3C4),
+                radius = lensRadius * 0.45f,
+                center = Offset(pillLeft + pillW + backW * 0.09f, pillTop + pillH * 0.42f)
+            )
+        }
+
+        PhoneCameraStyle.SAMSUNG_ULTRA -> {
+            val cx = backLeft + backW * 0.24f
+            val lensRadius = backW * 0.085f
+            for (i in 0 until 3) {
+                val cy = backTop + backH * (0.14f + i * 0.11f)
+                drawLensDot(cx, cy, lensRadius)
+            }
+            drawCircle(
+                color = Color(0xFFFFF3C4),
+                radius = lensRadius * 0.45f,
+                center = Offset(cx + backW * 0.16f, backTop + backH * 0.25f)
+            )
+        }
+
+        PhoneCameraStyle.XIAOMI_DUAL -> {
+            val pillLeft = backLeft + backW * 0.11f
+            val pillTop = backTop + backH * 0.08f
+            val pillW = backW * 0.20f
+            val pillH = backH * 0.26f
+            drawRoundRect(
+                color = Color(0xFF151820),
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
+            )
+            val cx = pillLeft + pillW / 2f
+            val lensRadius = pillW * 0.30f
+            drawLensDot(cx, pillTop + pillH * 0.24f, lensRadius)
+            drawCircle(
+                color = Color(0xFFFFE082),
+                radius = lensRadius * 0.38f,
+                center = Offset(cx, pillTop + pillH * 0.50f)
+            )
+            drawLensDot(cx, pillTop + pillH * 0.76f, lensRadius)
+
+            // Signature rear circular fingerprint sensor
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.16f),
+                radius = backW * 0.095f,
+                center = Offset(backLeft + backW * 0.48f, backTop + backH * 0.32f),
+                style = Stroke(width = (backW * 0.03f).coerceAtLeast(1f))
+            )
+        }
+
+        PhoneCameraStyle.REDMI_SQUARE -> {
+            val boxLeft = backLeft + backW * 0.11f
+            val boxTop = backTop + backH * 0.08f
+            val boxSize = backW * 0.34f
+            drawRoundRect(
+                color = Color(0xFF171B24),
+                topLeft = Offset(boxLeft, boxTop),
+                size = Size(boxSize, boxSize),
+                cornerRadius = CornerRadius(boxSize * 0.24f, boxSize * 0.24f)
+            )
+            val r = boxSize * 0.15f
+            drawLensDot(boxLeft + boxSize * 0.30f, boxTop + boxSize * 0.32f, r)
+            drawLensDot(boxLeft + boxSize * 0.70f, boxTop + boxSize * 0.32f, r)
+            drawLensDot(boxLeft + boxSize * 0.30f, boxTop + boxSize * 0.68f, r)
+            drawCircle(
+                color = Color(0xFFFFF3C4),
+                radius = r * 0.48f,
+                center = Offset(boxLeft + boxSize * 0.70f, boxTop + boxSize * 0.68f)
+            )
+        }
+
+        PhoneCameraStyle.PIXEL_VISOR -> {
+            val visorTop = backTop + backH * 0.13f
+            val visorH = backH * 0.13f
+            drawRoundRect(
+                color = Color(0xFF151820),
+                topLeft = Offset(backLeft + backW * 0.04f, visorTop),
+                size = Size(backW * 0.92f, visorH),
+                cornerRadius = CornerRadius(visorH * 0.3f, visorH * 0.3f)
+            )
+            val cy = visorTop + visorH / 2f
+            val r = visorH * 0.26f
+            drawLensDot(backLeft + backW * 0.25f, cy, r)
+            drawLensDot(backLeft + backW * 0.46f, cy, r)
+        }
+
+        PhoneCameraStyle.CIRCLE_HALO -> {
+            val cx = backLeft + backW * 0.48f
+            val cy = backTop + backH * 0.24f
+            val haloR = backW * 0.24f
+            drawCircle(
+                color = Color(0xFF151820),
+                radius = haloR,
+                center = Offset(cx, cy)
+            )
+            val lensR = haloR * 0.28f
+            drawLensDot(cx - haloR * 0.34f, cy - haloR * 0.22f, lensR)
+            drawLensDot(cx + haloR * 0.34f, cy - haloR * 0.22f, lensR)
+            drawLensDot(cx - haloR * 0.34f, cy + haloR * 0.32f, lensR)
+            drawCircle(
+                color = Color(0xFFFFF3C4),
+                radius = lensR * 0.48f,
+                center = Offset(cx + haloR * 0.34f, cy + haloR * 0.32f)
+            )
+        }
+
+        PhoneCameraStyle.MODERN_DUAL -> {
+            val pillLeft = backLeft + backW * 0.12f
+            val pillTop = backTop + backH * 0.08f
+            val pillW = backW * 0.22f
+            val pillH = backH * 0.24f
+            drawRoundRect(
+                color = Color(0xFF151820),
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillW * 0.38f, pillW * 0.38f)
+            )
+            val cx = pillLeft + pillW / 2f
+            val r = pillW * 0.28f
+            drawLensDot(cx, pillTop + pillH * 0.28f, r)
+            drawLensDot(cx, pillTop + pillH * 0.72f, r)
+        }
+    }
+}
+
+private fun DrawScope.drawLensDot(cx: Float, cy: Float, radius: Float) {
+    drawCircle(
+        color = Color(0xFF334155),
+        radius = radius,
+        center = Offset(cx, cy)
+    )
+    drawCircle(
+        color = Color(0xFF06080D),
+        radius = radius * 0.72f,
+        center = Offset(cx, cy)
+    )
+    drawCircle(
+        color = Color(0xFF93C5FD).copy(alpha = 0.45f),
+        radius = radius * 0.25f,
+        center = Offset(cx - radius * 0.22f, cy - radius * 0.22f)
+    )
+}

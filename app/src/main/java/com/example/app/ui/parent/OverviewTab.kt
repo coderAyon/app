@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +53,7 @@ import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.ui.components.CircularGauge
+import com.example.app.ui.components.DevicePreviewCard
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.SevenDayTrendCard
@@ -68,8 +74,11 @@ import com.example.app.ui.theme.TextSecondary
 @Composable
 fun OverviewTab(
     child: ChildDeviceDashboardState,
+    allDevices: List<ChildDeviceDashboardState>,
     sevenDayLogs: List<DailyLogPoint>,
     pendingBonusRequests: List<BonusRequest>,
+    onSelectChild: (String) -> Unit,
+    onEditDevice: (String) -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
@@ -105,6 +114,13 @@ fun OverviewTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        PairedDevicesPreviewSection(
+            devices = allDevices.ifEmpty { listOf(child) },
+            selectedChildId = policy.childDeviceId,
+            onSelectChild = onSelectChild,
+            onEditDevice = onEditDevice
+        )
+
         if (pendingBonusRequests.isNotEmpty()) {
             val latestReq = pendingBonusRequests.first()
             GuardianCard(
@@ -472,6 +488,88 @@ private fun QuickActionToggleCard(
                     uncheckedBorderColor = SlateBorder
                 )
             )
+        }
+    }
+}
+
+@Composable
+private fun PairedDevicesPreviewSection(
+    devices: List<ChildDeviceDashboardState>,
+    selectedChildId: String,
+    onSelectChild: (String) -> Unit,
+    onEditDevice: (String) -> Unit
+) {
+    if (devices.isEmpty()) return
+
+    if (devices.size == 1) {
+        val single = devices.first()
+        DevicePreviewCard(
+            profile = single.policy.resolvePhoneProfile(),
+            devicePhotoBase64 = single.policy.devicePhotoBase64,
+            isOnline = single.presence.online,
+            batteryLevel = single.presence.batteryLevel,
+            isSelected = true,
+            showSelectionHighlight = false,
+            onEditClick = { onEditDevice(single.policy.childDeviceId) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        return
+    }
+
+    val listState = rememberLazyListState()
+    val selectedIndex = devices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex >= 0) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Paired Devices (${devices.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary
+            )
+            Text(
+                text = "Tap to switch",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary
+            )
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val cardWidth = (maxWidth * 0.85f).coerceIn(272.dp, 336.dp)
+            LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(
+                    items = devices,
+                    key = { it.policy.childDeviceId }
+                ) { device ->
+                    val isSelected = device.policy.childDeviceId == selectedChildId
+                    DevicePreviewCard(
+                        profile = device.policy.resolvePhoneProfile(),
+                        devicePhotoBase64 = device.policy.devicePhotoBase64,
+                        isOnline = device.presence.online,
+                        batteryLevel = device.presence.batteryLevel,
+                        isSelected = isSelected,
+                        showSelectionHighlight = true,
+                        onSelect = { onSelectChild(device.policy.childDeviceId) },
+                        onEditClick = { onEditDevice(device.policy.childDeviceId) },
+                        modifier = Modifier.width(cardWidth)
+                    )
+                }
+            }
         }
     }
 }

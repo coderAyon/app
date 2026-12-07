@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.app.domain.model.DeviceHardwareCatalog
+import com.example.app.ui.components.DevicePreviewCard
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
@@ -132,7 +134,35 @@ fun ChildPairingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val livePairingPreview = remember(
+                uiState.childDeviceId,
+                uiState.deviceName,
+                uiState.hardwareManufacturer,
+                uiState.hardwareModel,
+                uiState.hardwareAndroidVersion
+            ) {
+                DeviceHardwareCatalog.resolveProfile(
+                    childDeviceId = uiState.childDeviceId,
+                    deviceName = uiState.deviceName,
+                    manufacturer = uiState.hardwareManufacturer,
+                    model = uiState.hardwareModel,
+                    androidVersion = uiState.hardwareAndroidVersion
+                )
+            }
+
+            DevicePreviewCard(
+                profile = livePairingPreview,
+                devicePhotoBase64 = "",
+                isOnline = true,
+                batteryLevel = -1,
+                isSelected = true,
+                showSelectionHighlight = false,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             GuardianCard {
                 Text(

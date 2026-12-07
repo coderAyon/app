@@ -47,6 +47,9 @@ data class ChildUiState(
     val stage: ChildScreenStage = ChildScreenStage.PAIRING,
     val deviceName: String = "",
     val childDeviceId: String = "",
+    val hardwareManufacturer: String = "",
+    val hardwareModel: String = "",
+    val hardwareAndroidVersion: String = "",
     val isPairingLoading: Boolean = false,
     val pairingError: String? = null,
     val permissions: List<PermissionCheckItem> = emptyList(),
@@ -78,6 +81,7 @@ class ChildViewModel(
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
+    private val hardwareSnapshot = preferences.readDeviceHardwareSnapshot()
     private val _permissionsFlow = MutableStateFlow(buildPermissionList())
     private val _transientState = MutableStateFlow(
         TransientChildState(
@@ -105,6 +109,7 @@ class ChildViewModel(
         }
 
         val policy = policyEntity?.toDomain()
+        val effectiveDeviceName = policy?.deviceName?.takeIf { it.isNotBlank() } ?: transient.deviceName
         val reelsCount = dailyEntity?.dailyReelsCount ?: 0
         val screenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L
         val bursts = dailyEntity?.doomscrollBursts ?: 0
@@ -117,8 +122,11 @@ class ChildViewModel(
 
         ChildUiState(
             stage = stage,
-            deviceName = transient.deviceName,
+            deviceName = effectiveDeviceName,
             childDeviceId = transient.childDeviceId,
+            hardwareManufacturer = hardwareSnapshot.manufacturer,
+            hardwareModel = hardwareSnapshot.model,
+            hardwareAndroidVersion = hardwareSnapshot.androidVersion,
             isPairingLoading = transient.isPairingLoading,
             pairingError = transient.pairingError,
             permissions = perms,
@@ -141,6 +149,9 @@ class ChildViewModel(
             },
             deviceName = preferences.getChildDeviceName(),
             childDeviceId = preferences.getOrCreateChildDeviceId(),
+            hardwareManufacturer = hardwareSnapshot.manufacturer,
+            hardwareModel = hardwareSnapshot.model,
+            hardwareAndroidVersion = hardwareSnapshot.androidVersion,
             permissions = _permissionsFlow.value
         )
     )

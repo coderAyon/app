@@ -225,10 +225,17 @@ class FirebaseRepository(
             ?: error("Pairing record missing Parent ID")
         val parentPinHash = snapshot.getString("parentPinHash").orEmpty()
 
+        val hw = preferences.readDeviceHardwareSnapshot()
         val initialPolicy = ChildDevicePolicy(
             childDeviceId = childDeviceId,
             parentId = parentId,
             deviceName = deviceName,
+            deviceManufacturer = hw.manufacturer,
+            deviceModel = hw.model,
+            productName = hw.productName,
+            androidVersion = hw.androidVersion,
+            phoneFinish = "",
+            devicePhotoBase64 = "",
             parentPinHash = parentPinHash,
             reelsLimit = 100,
             isDeviceLocked = false,
@@ -244,6 +251,12 @@ class FirebaseRepository(
             "childDeviceId" to initialPolicy.childDeviceId,
             "parentId" to initialPolicy.parentId,
             "deviceName" to initialPolicy.deviceName,
+            "deviceManufacturer" to initialPolicy.deviceManufacturer,
+            "deviceModel" to initialPolicy.deviceModel,
+            "productName" to initialPolicy.productName,
+            "androidVersion" to initialPolicy.androidVersion,
+            "phoneFinish" to initialPolicy.phoneFinish,
+            "devicePhotoBase64" to initialPolicy.devicePhotoBase64,
             "parentPinHash" to initialPolicy.parentPinHash,
             "reelsLimit" to initialPolicy.reelsLimit,
             "isDeviceLocked" to false,
@@ -324,6 +337,9 @@ class FirebaseRepository(
                 val policy = parsePolicy(snapshot) ?: return@addSnapshotListener
                 if (policy.parentPinHash.isNotBlank()) {
                     preferences.setParentPinHash(policy.parentPinHash)
+                }
+                if (policy.deviceName.isNotBlank()) {
+                    preferences.setChildDeviceName(policy.deviceName)
                 }
                 trySend(policy)
             }
@@ -411,6 +427,26 @@ class FirebaseRepository(
     suspend fun unlinkChildDevice(childDeviceId: String): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         db.collection(COLLECTION_DEVICES).document(childDeviceId).delete().await()
+    }
+
+    suspend fun updateChildDeviceProfile(
+        childDeviceId: String,
+        deviceName: String,
+        productName: String,
+        phoneFinish: String,
+        devicePhotoBase64: String
+    ): Result<Unit> {
+        val cleanName = deviceName.trim().ifBlank { "Child Phone" }
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "deviceName" to cleanName,
+                "productName" to productName.trim(),
+                "phoneFinish" to phoneFinish.trim(),
+                "devicePhotoBase64" to devicePhotoBase64,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
     }
 
     suspend fun setDnsFilterConfig(
@@ -664,7 +700,8 @@ class FirebaseRepository(
             )
         }
 
-        val summaryUpdate = mapOf(
+        val hw = preferences.readDeviceHardwareSnapshot()
+        val summaryUpdate = mutableMapOf<String, Any>(
             "currentDateKey" to dateKey,
             "dailyReelsCount" to dailyUsage.dailyReelsCount,
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
@@ -678,6 +715,9 @@ class FirebaseRepository(
             "activeAppName" to activeAppName,
             "lastTelemetryAt" to now
         )
+        if (hw.manufacturer.isNotBlank()) summaryUpdate["deviceManufacturer"] = hw.manufacturer
+        if (hw.model.isNotBlank()) summaryUpdate["deviceModel"] = hw.model
+        if (hw.androidVersion.isNotBlank()) summaryUpdate["androidVersion"] = hw.androidVersion
 
         db.collection(COLLECTION_DEVICES)
             .document(childDeviceId)
@@ -876,6 +916,12 @@ class FirebaseRepository(
             childDeviceId = childId,
             parentId = parentId,
             deviceName = doc.getString("deviceName") ?: "Child Device",
+            deviceManufacturer = doc.getString("deviceManufacturer").orEmpty(),
+            deviceModel = doc.getString("deviceModel").orEmpty(),
+            productName = doc.getString("productName").orEmpty(),
+            androidVersion = doc.getString("androidVersion").orEmpty(),
+            phoneFinish = doc.getString("phoneFinish").orEmpty(),
+            devicePhotoBase64 = doc.getString("devicePhotoBase64").orEmpty(),
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 100L).toInt().coerceIn(1, 500),
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
