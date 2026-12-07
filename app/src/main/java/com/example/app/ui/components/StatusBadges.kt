@@ -160,14 +160,36 @@ fun PinEntryDialog(
     onSecondaryAction: (() -> Unit)? = null,
     onPinComplete: (String) -> Unit
 ) {
+    Dialog(onDismissRequest = { onDismiss?.invoke() }) {
+        PinEntryPanel(
+            title = title,
+            subtitle = subtitle,
+            errorMessage = errorMessage,
+            onDismiss = onDismiss,
+            secondaryActionText = secondaryActionText,
+            onSecondaryAction = onSecondaryAction,
+            onPinComplete = onPinComplete
+        )
+    }
+}
+
+@Composable
+fun PinEntryPanel(
+    title: String,
+    subtitle: String,
+    errorMessage: String?,
+    onDismiss: (() -> Unit)? = null,
+    secondaryActionText: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
+    onPinComplete: (String) -> Unit
+) {
     var pin by remember { mutableStateOf("") }
 
-    Dialog(onDismissRequest = { onDismiss?.invoke() }) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, SlateBorder)
-        ) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = SlateCard,
+        border = BorderStroke(1.dp, SlateBorder)
+    ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,5 +338,4 @@ fun PinEntryDialog(
                 }
             }
         }
-    }
 }

@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
-import com.example.app.ui.components.PinEntryDialog
+import com.example.app.ui.components.PinEntryPanel
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoBright
@@ -341,7 +341,7 @@ fun ParentAuthScreen(
                 }
 
                 ParentAuthStage.CREATE_PIN -> {
-                    PinEntryDialog(
+                    PinEntryPanel(
                         title = "Set 4-Digit Parent PIN",
                         subtitle = "This PIN protects Parent Console access and unlocks child locks offline.",
                         errorMessage = uiState.pinError,
@@ -373,13 +373,11 @@ fun ParentAuthScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        TextButton(onClick = onSignOut) {
-                            Text("Sign out & switch account", color = IndigoBright)
-                        }
                     }
 
-                    PinEntryDialog(
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    PinEntryPanel(
                         title = "Enter Parent PIN",
                         subtitle = "Verify your 4-digit PIN to open Parent Controls",
                         errorMessage = uiState.pinError,

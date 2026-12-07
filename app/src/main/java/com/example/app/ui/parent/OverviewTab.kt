@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PublicOff
@@ -34,28 +32,23 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
@@ -209,59 +202,58 @@ fun OverviewTab(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                if (maxWidth < 330.dp) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        CircularGauge(
-                            progress = reelsProgress,
-                            primaryValue = "${child.dailyReelsCount}",
-                            secondaryValue = "/ $reelsLimit Reels",
-                            title = "Daily Reels",
-                            accentStart = reelsAccentStart,
-                            accentEnd = reelsAccentEnd,
-                            size = 122.dp
-                        )
+            val contentWidth = (windowWidthDp().coerceAtMost(720.dp) - 72.dp)
+            if (contentWidth < 330.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    CircularGauge(
+                        progress = reelsProgress,
+                        primaryValue = "${child.dailyReelsCount}",
+                        secondaryValue = "/ $reelsLimit Reels",
+                        title = "Daily Reels",
+                        accentStart = reelsAccentStart,
+                        accentEnd = reelsAccentEnd,
+                        size = 122.dp
+                    )
 
-                        CircularGauge(
-                            progress = screenTimeProgress,
-                            primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                            secondaryValue = "Today Total",
-                            title = "Screen Time",
-                            accentStart = ElectricIndigo,
-                            accentEnd = EmeraldSafe,
-                            size = 122.dp
-                        )
-                    }
-                } else {
-                    val gaugeSize = if (maxWidth >= 460.dp) 146.dp else 130.dp
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        CircularGauge(
-                            progress = reelsProgress,
-                            primaryValue = "${child.dailyReelsCount}",
-                            secondaryValue = "/ $reelsLimit Reels",
-                            title = "Daily Reels",
-                            accentStart = reelsAccentStart,
-                            accentEnd = reelsAccentEnd,
-                            size = gaugeSize
-                        )
+                    CircularGauge(
+                        progress = screenTimeProgress,
+                        primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                        secondaryValue = "Today Total",
+                        title = "Screen Time",
+                        accentStart = ElectricIndigo,
+                        accentEnd = EmeraldSafe,
+                        size = 122.dp
+                    )
+                }
+            } else {
+                val gaugeSize = if (contentWidth >= 460.dp) 146.dp else 130.dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    CircularGauge(
+                        progress = reelsProgress,
+                        primaryValue = "${child.dailyReelsCount}",
+                        secondaryValue = "/ $reelsLimit Reels",
+                        title = "Daily Reels",
+                        accentStart = reelsAccentStart,
+                        accentEnd = reelsAccentEnd,
+                        size = gaugeSize
+                    )
 
-                        CircularGauge(
-                            progress = screenTimeProgress,
-                            primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                            secondaryValue = "Today Total",
-                            title = "Screen Time",
-                            accentStart = ElectricIndigo,
-                            accentEnd = EmeraldSafe,
-                            size = gaugeSize
-                        )
-                    }
+                    CircularGauge(
+                        progress = screenTimeProgress,
+                        primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                        secondaryValue = "Today Total",
+                        title = "Screen Time",
+                        accentStart = ElectricIndigo,
+                        accentEnd = EmeraldSafe,
+                        size = gaugeSize
+                    )
                 }
             }
         }
@@ -438,6 +430,12 @@ fun OverviewTab(
 }
 
 @Composable
+private fun windowWidthDp(): Dp {
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    return with(LocalDensity.current) { containerWidthPx.toDp() }
+}
+
+@Composable
 private fun QuickActionToggleCard(
     title: String,
     description: String,
@@ -529,18 +527,16 @@ private fun PairedDevicesPreviewSection(
         return
     }
 
-    var searchQuery by remember { mutableStateOf("") }
-    val filteredDevices = remember(devices, searchQuery) {
-        filterPairedDevices(devices, searchQuery)
-    }
-
     val listState = rememberLazyListState()
-    val selectedIndex = filteredDevices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
-    LaunchedEffect(selectedIndex, searchQuery) {
+    val selectedIndex = devices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
+    LaunchedEffect(selectedIndex) {
         if (selectedIndex >= 0) {
             listState.animateScrollToItem(selectedIndex)
         }
     }
+
+    val cardWidth = ((windowWidthDp().coerceAtMost(720.dp) - 32.dp) * 0.85f)
+        .coerceIn(272.dp, 336.dp)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -584,83 +580,59 @@ private fun PairedDevicesPreviewSection(
             }
         }
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search child by name, model, or ID...") },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
-                    }
-                }
-            },
-            singleLine = true,
+        // Lightweight search launcher bar avoids first-frame IME/TextField overhead while opening the full finder sheet
+        Surface(
             shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = SlateCard,
-                unfocusedContainerColor = SlateCard,
-                focusedBorderColor = ElectricIndigo,
-                unfocusedBorderColor = SlateBorder,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (filteredDevices.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SlateCard,
-                border = BorderStroke(1.dp, SlateBorder),
-                modifier = Modifier.fillMaxWidth()
+            color = SlateCard,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenAllDevices)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "No device matching \"${searchQuery.trim()}\"",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    TextButton(onClick = { searchQuery = "" }) {
-                        Text("Clear", color = IndigoSoft)
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Search child by name, model, or ID...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f)
+                )
             }
-        } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val cardWidth = (maxWidth * 0.85f).coerceIn(272.dp, 336.dp)
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(
-                        items = filteredDevices,
-                        key = { it.policy.childDeviceId }
-                    ) { device ->
-                        val isSelected = device.policy.childDeviceId == selectedChildId
-                        DevicePreviewCard(
-                            profile = device.policy.resolvePhoneProfile(),
-                            devicePhotoBase64 = device.policy.devicePhotoBase64,
-                            isOnline = device.presence.online,
-                            batteryLevel = device.presence.batteryLevel,
-                            isSelected = isSelected,
-                            showSelectionHighlight = true,
-                            onSelect = { onSelectChild(device.policy.childDeviceId) },
-                            onEditClick = { onEditDevice(device.policy.childDeviceId) },
-                            modifier = Modifier.width(cardWidth)
-                        )
-                    }
-                }
+        }
+
+        LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(
+                items = devices,
+                key = { it.policy.childDeviceId }
+            ) { device ->
+                val isSelected = device.policy.childDeviceId == selectedChildId
+                DevicePreviewCard(
+                    profile = device.policy.resolvePhoneProfile(),
+                    devicePhotoBase64 = device.policy.devicePhotoBase64,
+                    isOnline = device.presence.online,
+                    batteryLevel = device.presence.batteryLevel,
+                    isSelected = isSelected,
+                    showSelectionHighlight = true,
+                    onSelect = { onSelectChild(device.policy.childDeviceId) },
+                    onEditClick = { onEditDevice(device.policy.childDeviceId) },
+                    modifier = Modifier.width(cardWidth)
+                )
             }
         }
     }
