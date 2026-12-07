@@ -524,6 +524,20 @@ class ParentViewModel(
         }
     }
 
+    fun setHideAppIcon(hidden: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setHideAppIcon(child.policy.childDeviceId, hidden)
+                .onSuccess {
+                    showBanner(
+                        if (hidden) "Hide App command sent to ${child.policy.deviceName}"
+                        else "Child app icon restored for ${child.policy.deviceName}"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update app visibility") }
+        }
+    }
+
     fun applyReelsLimit(limit: Int) {
         val child = uiState.value.selectedChild ?: return
         val clamped = limit.coerceIn(1, 500)

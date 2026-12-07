@@ -318,6 +318,7 @@ class FirebaseRepository(
             "blockedDomains" to emptyList<String>(),
             "doomscrollGuardEnabled" to true,
             "mindfulBreakUntilMs" to 0L,
+            "hideAppIcon" to false,
             "schedulesJson" to ScheduleCodec.encode(ScheduleRule.defaults()),
             "wellbeingScore" to 100,
             "pairedAt" to now,
@@ -545,6 +546,16 @@ class FirebaseRepository(
             childDeviceId,
             mapOf(
                 "schedulesJson" to ScheduleCodec.encode(schedules),
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setHideAppIcon(childDeviceId: String, hidden: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "hideAppIcon" to hidden,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -1011,6 +1022,7 @@ class FirebaseRepository(
             blockedDomains = blockedDomainsList,
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
             mindfulBreakUntilMs = doc.getLong("mindfulBreakUntilMs") ?: 0L,
+            hideAppIcon = doc.getBoolean("hideAppIcon") ?: false,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )

@@ -104,6 +104,7 @@ data class ChildDevicePolicy(
     val blockedDomains: Set<String> = emptySet(),
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
+    val hideAppIcon: Boolean = false,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val updatedAt: Long = 0L
 ) {

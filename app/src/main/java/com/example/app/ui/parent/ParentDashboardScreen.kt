@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,6 +127,7 @@ fun ParentDashboardScreen(
     onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
+    onToggleHideChildApp: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
     onDismissBanner: () -> Unit,
     onSwitchRole: () -> Unit,
@@ -133,6 +136,7 @@ fun ParentDashboardScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showUnlinkConfirmDialog by remember { mutableStateOf(false) }
+    var showHideAppConfirmDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val displayName = uiState.parentNickname.ifBlank {
@@ -284,6 +288,7 @@ fun ParentDashboardScreen(
                                         }
                                     )
                                     if (uiState.selectedChild != null) {
+                                        val isAppHidden = uiState.selectedChild?.policy?.hideAppIcon == true
                                         DropdownMenuItem(
                                             text = { Text("Rename & Device Photo") },
                                             leadingIcon = {
@@ -292,6 +297,28 @@ fun ParentDashboardScreen(
                                             onClick = {
                                                 showOverflowMenu = false
                                                 uiState.selectedChild?.let { onOpenEditDevice(it.policy.childDeviceId) }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (isAppHidden) "Show Child App" else "Hide Child App") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (isAppHidden) {
+                                                        Icons.Rounded.Visibility
+                                                    } else {
+                                                        Icons.Rounded.VisibilityOff
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = if (isAppHidden) EmeraldSafe else IndigoSoft
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                if (isAppHidden) {
+                                                    onToggleHideChildApp(false)
+                                                } else {
+                                                    showHideAppConfirmDialog = true
+                                                }
                                             }
                                         )
                                         DropdownMenuItem(
@@ -534,6 +561,36 @@ fun ParentDashboardScreen(
             dismissButton = {
                 TextButton(onClick = { showUnlinkConfirmDialog = false }) {
                     Text("Keep Linked", color = TextPrimary)
+                }
+            }
+        )
+    }
+
+    val hideTarget = uiState.selectedChild
+    if (showHideAppConfirmDialog && hideTarget != null) {
+        AlertDialog(
+            onDismissRequest = { showHideAppConfirmDialog = false },
+            containerColor = SlateCard,
+            title = { Text("Hide app icon on ${hideTarget.policy.deviceName}?") },
+            text = {
+                Text(
+                    "Disables ShieldGuard's launcher icon in the child device's app drawer (best supported on Android 9 & OEM launchers; stock Android 10+ may still expose a system App Info entry). Tap \"Show Child App\" in this menu anytime to restore it.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHideAppConfirmDialog = false
+                        onToggleHideChildApp(true)
+                    }
+                ) {
+                    Text("Hide App", color = IndigoSoft, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHideAppConfirmDialog = false }) {
+                    Text("Cancel", color = TextPrimary)
                 }
             }
         )

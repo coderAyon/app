@@ -1,5 +1,6 @@
 package com.example.app.domain.model
 
+import com.example.app.service.monitor.AppIconManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -154,5 +155,14 @@ class PinAndPolicyDomainTest {
         assertTrue(SocialAppCatalog.isShortFormCapablePackage("video.like"))
         assertTrue(SocialAppCatalog.isShortFormCapablePackage("com.josh.shortreels.app"))
         assertFalse(SocialAppCatalog.isShortFormCapablePackage("org.telegram.messenger"))
+    }
+
+    @Test
+    fun `hide app icon only applies to paired child role when hideAppIcon is true`() {
+        assertTrue(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.CHILD, isChildPaired = true))
+        assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = false, role = AppRole.CHILD, isChildPaired = true))
+        assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.CHILD, isChildPaired = false))
+        assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.PARENT, isChildPaired = true))
+        assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.UNASSIGNED, isChildPaired = true))
     }
 }

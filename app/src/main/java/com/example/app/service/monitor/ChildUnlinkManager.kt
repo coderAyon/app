@@ -41,6 +41,7 @@ class ChildUnlinkManager(
         }
 
         overlayLockManager.hideOverlay()
+        AppIconManager.ensureLauncherVisible(appContext)
         DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
         SmartControlVpnService.stop(appContext)
         presenceManager.setExplicitOffline(childId)

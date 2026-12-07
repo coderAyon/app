@@ -242,6 +242,7 @@ class AppPreferences(context: Context) {
                 put("blockAdultDomains", p.blockAdultDomains)
                 put("doomscrollGuardEnabled", p.doomscrollGuardEnabled)
                 put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
+                put("hideAppIcon", p.hideAppIcon)
                 put("blockedPackagesCsv", p.blockedPackages.sorted().joinToString(","))
                 put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
                 put("blockedDomainsCsv", p.blockedDomains.sorted().joinToString(","))
@@ -294,6 +295,7 @@ class AppPreferences(context: Context) {
                     blockedDomains = decodeCsvSet(obj.optString("blockedDomainsCsv")),
                     doomscrollGuardEnabled = obj.optBoolean("doomscrollGuardEnabled", true),
                     mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
+                    hideAppIcon = obj.optBoolean("hideAppIcon", false),
                     schedules = ScheduleCodec.decode(obj.optString("schedulesJson"))
                 )
                 val presence = ChildPresence(

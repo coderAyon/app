@@ -5,6 +5,7 @@ import android.net.VpnService
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.remote.FirebaseRepository
+import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.service.admin.DeviceAdminHelper
@@ -84,6 +85,13 @@ class PolicyEnforcementCoordinator(
         } else {
             SmartControlVpnService.stop(appContext)
         }
+
+        AppIconManager.syncLauncherVisibility(
+            context = appContext,
+            hideAppIcon = policy.hideAppIcon,
+            role = preferences.getRole(),
+            isChildPaired = preferences.isChildPaired()
+        )
     }
 
     fun ensureDeviceLockOverlayIfNeeded(policy: ChildDevicePolicy) {

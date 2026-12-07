@@ -35,6 +35,7 @@ data class PolicyEntity(
     val blockedDomainsCsv: String = "",
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
+    val hideAppIcon: Boolean = false,
     val schedulesJson: String = "",
     val updatedAt: Long
 ) {
@@ -63,6 +64,7 @@ data class PolicyEntity(
             blockedDomains = decodeSet(blockedDomainsCsv),
             doomscrollGuardEnabled = doomscrollGuardEnabled,
             mindfulBreakUntilMs = mindfulBreakUntilMs,
+            hideAppIcon = hideAppIcon,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = updatedAt
         )
@@ -97,6 +99,7 @@ data class PolicyEntity(
                 blockedDomainsCsv = encodeSet(policy.blockedDomains),
                 doomscrollGuardEnabled = policy.doomscrollGuardEnabled,
                 mindfulBreakUntilMs = policy.mindfulBreakUntilMs,
+                hideAppIcon = policy.hideAppIcon,
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
                 updatedAt = policy.updatedAt
             )

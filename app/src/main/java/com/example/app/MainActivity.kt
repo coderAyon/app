@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
+import com.example.app.service.monitor.AppIconManager
 import com.example.app.ui.child.ChildPairingScreen
 import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
@@ -70,6 +72,12 @@ private fun ShieldGuardAppRoot(
     activityContext: ComponentActivity
 ) {
     val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
+
+    LaunchedEffect(activeRole) {
+        if (activeRole != AppRole.CHILD) {
+            AppIconManager.ensureLauncherVisible(activityContext)
+        }
+    }
 
     AnimatedContent(
         targetState = activeRole,
@@ -143,6 +151,7 @@ private fun ShieldGuardAppRoot(
                             onUpdateDnsShield = parentVm::updateDnsShield,
                             onAddBlockedDomain = parentVm::addBlockedDomain,
                             onRemoveBlockedDomain = parentVm::removeBlockedDomain,
+                            onToggleHideChildApp = parentVm::setHideAppIcon,
                             onUnlinkChild = parentVm::unlinkSelectedChild,
                             onDismissBanner = parentVm::dismissBanner,
                             onSwitchRole = parentVm::switchRoleWithoutSignOut,
