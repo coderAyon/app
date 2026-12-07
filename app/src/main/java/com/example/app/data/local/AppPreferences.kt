@@ -3,6 +3,7 @@ package com.example.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDeviceDashboardState
@@ -84,11 +85,11 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_PARENT_PIN_HASH, hash).apply()
     }
 
-    fun getOrCreateChildDeviceId(): String {
+    fun getOrCreateChildDeviceId(): String = synchronized(PREFS_LOCK) {
         val existing = prefs.getString(KEY_CHILD_DEVICE_ID, null)
         if (!existing.isNullOrBlank()) return existing
         val generated = "child_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        prefs.edit().putString(KEY_CHILD_DEVICE_ID, generated).apply()
+        prefs.edit().putString(KEY_CHILD_DEVICE_ID, generated).commit()
         return generated
     }
 
@@ -177,30 +178,74 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_SELECTED_CHILD_ID, childId).apply()
     }
 
+    private fun readSystemBootCount(): Int {
+        return runCatching {
+            Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
+    }
+
     fun grantTamperBypass(durationMs: Long = 120_000L) {
-        val until = System.currentTimeMillis() + durationMs
-        prefs.edit().putLong(KEY_TAMPER_BYPASS_UNTIL, until).apply()
+        val safeDuration = durationMs.coerceIn(0L, MAX_BYPASS_DURATION_MS)
+        val untilElapsed = SystemClock.elapsedRealtime() + safeDuration
+        prefs.edit()
+            .putLong(KEY_TAMPER_BYPASS_UNTIL, untilElapsed)
+            .putInt(KEY_TAMPER_BYPASS_BOOT_COUNT, readSystemBootCount())
+            .putLong(KEY_TAMPER_BYPASS_DURATION_CAP, safeDuration)
+            .apply()
     }
 
     fun clearTamperBypass() {
-        prefs.edit().putLong(KEY_TAMPER_BYPASS_UNTIL, 0L).apply()
+        prefs.edit()
+            .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
+            .remove(KEY_TAMPER_BYPASS_BOOT_COUNT)
+            .remove(KEY_TAMPER_BYPASS_DURATION_CAP)
+            .apply()
     }
 
-    fun isTamperBypassActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        return nowMs < prefs.getLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
+    fun isTamperBypassActive(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val until = prefs.getLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
+        if (until <= 0L) return false
+        val storedBoot = prefs.getInt(KEY_TAMPER_BYPASS_BOOT_COUNT, -1)
+        if (storedBoot > 0) {
+            val currentBoot = readSystemBootCount()
+            if (currentBoot > 0 && currentBoot != storedBoot) return false
+        }
+        val cap = prefs.getLong(KEY_TAMPER_BYPASS_DURATION_CAP, MAX_BYPASS_DURATION_MS)
+            .coerceIn(0L, MAX_BYPASS_DURATION_MS)
+        val remaining = until - nowElapsedMs
+        return remaining in 1L..cap
     }
 
     fun grantContentOverrideBypass(durationMs: Long = 300_000L) {
-        val until = System.currentTimeMillis() + durationMs
-        prefs.edit().putLong(KEY_CONTENT_OVERRIDE_UNTIL, until).apply()
+        val safeDuration = durationMs.coerceIn(0L, MAX_BYPASS_DURATION_MS)
+        val untilElapsed = SystemClock.elapsedRealtime() + safeDuration
+        prefs.edit()
+            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, untilElapsed)
+            .putInt(KEY_CONTENT_OVERRIDE_BOOT_COUNT, readSystemBootCount())
+            .putLong(KEY_CONTENT_OVERRIDE_DURATION_CAP, safeDuration)
+            .apply()
     }
 
     fun clearContentOverrideBypass() {
-        prefs.edit().putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L).apply()
+        prefs.edit()
+            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+            .remove(KEY_CONTENT_OVERRIDE_BOOT_COUNT)
+            .remove(KEY_CONTENT_OVERRIDE_DURATION_CAP)
+            .apply()
     }
 
-    fun isContentOverrideActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        return nowMs < prefs.getLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+    fun isContentOverrideActive(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val until = prefs.getLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+        if (until <= 0L) return false
+        val storedBoot = prefs.getInt(KEY_CONTENT_OVERRIDE_BOOT_COUNT, -1)
+        if (storedBoot > 0) {
+            val currentBoot = readSystemBootCount()
+            if (currentBoot > 0 && currentBoot != storedBoot) return false
+        }
+        val cap = prefs.getLong(KEY_CONTENT_OVERRIDE_DURATION_CAP, MAX_BYPASS_DURATION_MS)
+            .coerceIn(0L, MAX_BYPASS_DURATION_MS)
+        val remaining = until - nowElapsedMs
+        return remaining in 1L..cap
     }
 
     fun isRequirePinAfterBootEnabled(): Boolean =
@@ -225,6 +270,9 @@ class AppPreferences(context: Context) {
     fun getLastTriggeredBootCount(): Int =
         prefs.getInt(KEY_LAST_TRIGGERED_BOOT_COUNT, -1)
 
+    fun getLastVerifiedElapsedMs(): Long =
+        prefs.getLong(KEY_LAST_VERIFIED_ELAPSED_MS, -1L)
+
     fun markBootPinPending(currentBootCount: Int) {
         prefs.edit()
             .putBoolean(KEY_PENDING_BOOT_PIN, true)
@@ -232,8 +280,10 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
-    fun markBootPinVerified(currentBootCount: Int) {
-        val editor = prefs.edit().putBoolean(KEY_PENDING_BOOT_PIN, false)
+    fun markBootPinVerified(currentBootCount: Int, elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()) {
+        val editor = prefs.edit()
+            .putBoolean(KEY_PENDING_BOOT_PIN, false)
+            .putLong(KEY_LAST_VERIFIED_ELAPSED_MS, elapsedRealtimeMs)
         if (currentBootCount > 0) {
             editor.putInt(KEY_LAST_VERIFIED_BOOT_COUNT, currentBootCount)
             editor.putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
@@ -241,21 +291,26 @@ class AppPreferences(context: Context) {
         editor.apply()
     }
 
-    fun ensureBaselineBootCount(currentBootCount: Int) {
-        if (currentBootCount <= 0) return
-        if (getLastVerifiedBootCount() <= 0 && !isPendingBootPinVerification()) {
-            prefs.edit()
-                .putInt(KEY_LAST_VERIFIED_BOOT_COUNT, currentBootCount)
-                .putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
-                .apply()
+    fun ensureBaselineBootCount(currentBootCount: Int, elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()) {
+        val editor = prefs.edit()
+        var dirty = false
+        if (currentBootCount > 0 && getLastVerifiedBootCount() <= 0 && !isPendingBootPinVerification()) {
+            editor.putInt(KEY_LAST_VERIFIED_BOOT_COUNT, currentBootCount)
+            editor.putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
+            dirty = true
         }
+        if (getLastVerifiedElapsedMs() <= 0L && !isPendingBootPinVerification()) {
+            editor.putLong(KEY_LAST_VERIFIED_ELAPSED_MS, elapsedRealtimeMs)
+            dirty = true
+        }
+        if (dirty) editor.apply()
     }
 
     fun clearBootPinLock(currentBootCount: Int = -1) {
         markBootPinVerified(currentBootCount)
     }
 
-    fun clearChildBinding() {
+    fun clearChildBinding() = synchronized(PREFS_LOCK) {
         prefs.edit()
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_PIN_HASH)
@@ -264,21 +319,27 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_CHILD_PAIRED, false)
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
+            .remove(KEY_TAMPER_BYPASS_BOOT_COUNT)
+            .remove(KEY_TAMPER_BYPASS_DURATION_CAP)
             .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+            .remove(KEY_CONTENT_OVERRIDE_BOOT_COUNT)
+            .remove(KEY_CONTENT_OVERRIDE_DURATION_CAP)
             .putBoolean(KEY_PENDING_BOOT_PIN, false)
             .putBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, true)
             .putBoolean(KEY_BLOCK_POWER_MENU, true)
             .remove(KEY_LAST_VERIFIED_BOOT_COUNT)
             .remove(KEY_LAST_TRIGGERED_BOOT_COUNT)
+            .remove(KEY_LAST_VERIFIED_ELAPSED_MS)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
-            .apply()
+            .commit()
         _setupCompleteFlow.value = false
         _childPairedFlow.value = false
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
-    fun clearParentSession() {
-        prefs.edit()
+    fun clearParentSession() = synchronized(PREFS_LOCK) {
+        val prevParentId = getParentId()
+        val editor = prefs.edit()
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_EMAIL)
             .remove(KEY_PARENT_NICKNAME)
@@ -286,12 +347,15 @@ class AppPreferences(context: Context) {
             .remove(KEY_PARENT_PIN_HASH)
             .remove(KEY_SELECTED_CHILD_ID)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
-            .apply()
+        if (prevParentId.isNotBlank()) {
+            editor.remove("$KEY_CACHED_DEVICES_PREFIX$prevParentId")
+        }
+        editor.apply()
         _childPairedFlow.value = false
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
-    fun saveCachedPairedDevices(parentId: String, devices: List<ChildDeviceDashboardState>) {
+    fun saveCachedPairedDevices(parentId: String, devices: List<ChildDeviceDashboardState>) = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return
         val arr = JSONArray()
         for (item in devices) {
@@ -318,6 +382,7 @@ class AppPreferences(context: Context) {
                 put("hideAppIcon", p.hideAppIcon)
                 put("requirePinAfterBoot", p.requirePinAfterBoot)
                 put("blockPowerMenu", p.blockPowerMenu)
+                put("lockUpdatedAt", p.lockUpdatedAt)
                 put("blockedPackagesCsv", p.blockedPackages.sorted().joinToString(","))
                 put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
                 put("blockedDomainsCsv", p.blockedDomains.sorted().joinToString(","))
@@ -356,7 +421,7 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("$KEY_CACHED_DEVICES_PREFIX$parentId", arr.toString()).apply()
     }
 
-    fun getCachedPairedDevices(parentId: String): List<ChildDeviceDashboardState> {
+    fun getCachedPairedDevices(parentId: String): List<ChildDeviceDashboardState> = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return emptyList()
         val raw = prefs.getString("$KEY_CACHED_DEVICES_PREFIX$parentId", null).orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -394,6 +459,7 @@ class AppPreferences(context: Context) {
                     hideAppIcon = obj.optBoolean("hideAppIcon", false),
                     requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
                     blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
+                    lockUpdatedAt = obj.optLong("lockUpdatedAt", 0L),
                     schedules = ScheduleCodec.decode(obj.optString("schedulesJson"))
                 )
                 val presence = ChildPresence(
@@ -448,7 +514,7 @@ class AppPreferences(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun removeCachedPairedDevice(parentId: String, childDeviceId: String) {
+    fun removeCachedPairedDevice(parentId: String, childDeviceId: String) = synchronized(PREFS_LOCK) {
         if (parentId.isBlank() || childDeviceId.isBlank()) return
         val remaining = getCachedPairedDevices(parentId)
             .filterNot { it.policy.childDeviceId == childDeviceId }
@@ -459,6 +525,8 @@ class AppPreferences(context: Context) {
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     companion object {
+        private val PREFS_LOCK = Any()
+        private const val MAX_BYPASS_DURATION_MS = 15 * 60_000L
         private const val PREFS_NAME = "shieldguard_prefs"
         private const val KEY_ROLE = "app_role"
         private const val KEY_PARENT_ID = "parent_id"
@@ -472,12 +540,17 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_SETUP_COMPLETE = "child_setup_complete"
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
+        private const val KEY_TAMPER_BYPASS_BOOT_COUNT = "tamper_bypass_boot_count"
+        private const val KEY_TAMPER_BYPASS_DURATION_CAP = "tamper_bypass_duration_cap"
         private const val KEY_CONTENT_OVERRIDE_UNTIL = "content_override_until_ms"
+        private const val KEY_CONTENT_OVERRIDE_BOOT_COUNT = "content_override_boot_count"
+        private const val KEY_CONTENT_OVERRIDE_DURATION_CAP = "content_override_duration_cap"
         private const val KEY_REQUIRE_PIN_AFTER_BOOT = "require_pin_after_boot"
         private const val KEY_BLOCK_POWER_MENU = "block_power_menu"
         private const val KEY_PENDING_BOOT_PIN = "pending_boot_pin"
         private const val KEY_LAST_VERIFIED_BOOT_COUNT = "last_verified_boot_count"
         private const val KEY_LAST_TRIGGERED_BOOT_COUNT = "last_triggered_boot_count"
+        private const val KEY_LAST_VERIFIED_ELAPSED_MS = "last_verified_elapsed_ms"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

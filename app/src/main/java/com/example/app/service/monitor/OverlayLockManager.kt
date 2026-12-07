@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -30,7 +31,9 @@ enum class LockOverlayMode {
     APP_BLOCKED,
     MINDFUL_BREAK,
     TAMPER_PIN_PROMPT,
-    BROWSER_BLOCKED
+    BROWSER_BLOCKED;
+
+    fun isMandatoryLock(): Boolean = this == DEVICE_LOCKED || this == BOOT_PIN_REQUIRED
 }
 
 class OverlayLockManager(
@@ -41,6 +44,7 @@ class OverlayLockManager(
     private val windowManager =
         appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
 
     @Volatile
     private var rootOverlayView: View? = null
@@ -49,11 +53,31 @@ class OverlayLockManager(
     private var activeMode: LockOverlayMode? = null
 
     @Volatile
+    private var pendingMode: LockOverlayMode? = null
+
+    @Volatile
     private var activeOverlayTargetKey: String = ""
 
-    fun isShowing(): Boolean = rootOverlayView != null
+    @Volatile
+    private var failedPinAttempts: Int = 0
 
-    fun currentMode(): LockOverlayMode? = activeMode
+    @Volatile
+    private var pinLockedUntilElapsedMs: Long = 0L
+
+    @Volatile
+    var onPinBruteForceAttempt: ((Int) -> Unit)? = null
+
+    fun isShowing(): Boolean = synchronized(stateLock) {
+        rootOverlayView != null || pendingMode != null
+    }
+
+    fun currentMode(): LockOverlayMode? = synchronized(stateLock) {
+        activeMode ?: pendingMode
+    }
+
+    fun isMandatoryLockActive(): Boolean = synchronized(stateLock) {
+        (activeMode ?: pendingMode)?.isMandatoryLock() == true
+    }
 
     fun showDeviceLocked(
         subtitleOverride: String? = null,
@@ -205,12 +229,19 @@ class OverlayLockManager(
     }
 
     fun hideOverlay() {
+        synchronized(stateLock) {
+            pendingMode = null
+        }
         mainHandler.post {
-            val view = rootOverlayView ?: return@post
+            val view = synchronized(stateLock) {
+                val existing = rootOverlayView
+                rootOverlayView = null
+                activeMode = null
+                pendingMode = null
+                activeOverlayTargetKey = ""
+                existing
+            } ?: return@post
             runCatching { windowManager.removeViewImmediate(view) }
-            rootOverlayView = null
-            activeMode = null
-            activeOverlayTargetKey = ""
         }
     }
 
@@ -228,13 +259,44 @@ class OverlayLockManager(
         onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
     ) {
-        mainHandler.post {
-            if (!Settings.canDrawOverlays(appContext)) return@post
-            if (rootOverlayView != null && activeMode == mode && activeOverlayTargetKey == targetKey) return@post
+        synchronized(stateLock) {
+            val existingMode = activeMode ?: pendingMode
+            if (existingMode == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
+                return
+            }
+            if (existingMode == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+                return
+            }
+            pendingMode = mode
+        }
 
-            rootOverlayView?.let { old ->
-                runCatching { windowManager.removeViewImmediate(old) }
-                rootOverlayView = null
+        mainHandler.post {
+            if (!Settings.canDrawOverlays(appContext)) {
+                synchronized(stateLock) { pendingMode = null }
+                return@post
+            }
+            val shouldAbort = synchronized(stateLock) {
+                val cur = activeMode
+                if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
+                    true
+                } else if (cur == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+                    true
+                } else {
+                    rootOverlayView != null && cur == mode && activeOverlayTargetKey == targetKey
+                }
+            }
+            if (shouldAbort) {
+                synchronized(stateLock) {
+                    if (pendingMode == mode && activeMode != mode) pendingMode = null
+                }
+                return@post
+            }
+
+            synchronized(stateLock) {
+                rootOverlayView?.let { old ->
+                    runCatching { windowManager.removeViewImmediate(old) }
+                    rootOverlayView = null
+                }
             }
 
             val view = buildOverlayView(
@@ -265,7 +327,8 @@ class OverlayLockManager(
             }
 
             val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_SECURE
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -279,9 +342,14 @@ class OverlayLockManager(
 
             runCatching {
                 windowManager.addView(view, params)
-                rootOverlayView = view
-                activeMode = mode
-                activeOverlayTargetKey = targetKey
+                synchronized(stateLock) {
+                    rootOverlayView = view
+                    activeMode = mode
+                    pendingMode = null
+                    activeOverlayTargetKey = targetKey
+                }
+            }.onFailure {
+                synchronized(stateLock) { pendingMode = null }
             }
         }
     }
@@ -513,6 +581,14 @@ class OverlayLockManager(
         }
 
         fun onDigitPressed(digit: String) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val lockRemainingMs = pinLockedUntilElapsedMs - nowElapsed
+            if (lockRemainingMs > 0L) {
+                val secs = ((lockRemainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                errorLabel.text = "Too many wrong PIN attempts. Wait ${secs}s"
+                errorLabel.setTextColor(Color.parseColor("#EF4444"))
+                return
+            }
             if (enteredPin.length >= 4) return
             enteredPin += digit
             refreshDots()
@@ -525,10 +601,19 @@ class OverlayLockManager(
                     false
                 }
                 if (valid) {
+                    failedPinAttempts = 0
+                    pinLockedUntilElapsedMs = 0L
                     onPinUnlocked()
                 } else {
+                    failedPinAttempts++
                     refreshDots(isError = true)
-                    errorLabel.text = "Incorrect Parent PIN"
+                    if (failedPinAttempts >= MAX_PIN_ATTEMPTS_BEFORE_COOLDOWN) {
+                        pinLockedUntilElapsedMs = nowElapsed + PIN_COOLDOWN_MS
+                        errorLabel.text = "Too many attempts. Locked for 30s"
+                        onPinBruteForceAttempt?.invoke(failedPinAttempts)
+                    } else {
+                        errorLabel.text = "Incorrect Parent PIN"
+                    }
                     errorLabel.setTextColor(Color.parseColor("#EF4444"))
                     enteredPin = ""
                     mainHandler.postDelayed({
@@ -655,5 +740,10 @@ class OverlayLockManager(
             value.toFloat(),
             appContext.resources.displayMetrics
         ).toInt()
+    }
+
+    companion object {
+        private const val MAX_PIN_ATTEMPTS_BEFORE_COOLDOWN = 5
+        private const val PIN_COOLDOWN_MS = 30_000L
     }
 }

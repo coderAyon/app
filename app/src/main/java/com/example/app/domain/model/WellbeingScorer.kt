@@ -10,7 +10,7 @@ object WellbeingScorer {
     ): Int {
         var score = 100f
         val safeLimit = reelsLimit.coerceAtLeast(1)
-        val reelsRatio = dailyReelsCount.toFloat() / safeLimit.toFloat()
+        val reelsRatio = dailyReelsCount.coerceAtLeast(0).toFloat() / safeLimit.toFloat()
 
         // Up to -45 points as child consumes/exceeds daily Reels allowance
         val reelsPenalty = (reelsRatio * 40f).coerceAtMost(45f)

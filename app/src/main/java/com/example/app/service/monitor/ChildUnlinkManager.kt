@@ -10,8 +10,10 @@ import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -33,29 +35,31 @@ class ChildUnlinkManager(
     private val mutex = Mutex()
 
     suspend fun unlinkLocally(deleteRemoteDocument: Boolean) = mutex.withLock {
-        val childId = preferences.getOrCreateChildDeviceId()
-        val currentlyPaired = preferences.isChildPaired()
-        val hasLocalPolicy = policyDao.getPolicy() != null
-        if (!deleteRemoteDocument && !currentlyPaired && !hasLocalPolicy) {
-            return@withLock
-        }
+        withContext(NonCancellable) {
+            val childId = preferences.getOrCreateChildDeviceId()
+            val currentlyPaired = preferences.isChildPaired()
+            val hasLocalPolicy = policyDao.getPolicy() != null
+            if (!deleteRemoteDocument && !currentlyPaired && !hasLocalPolicy) {
+                return@withContext
+            }
 
-        overlayLockManager.hideOverlay()
-        AppIconManager.ensureLauncherVisible(appContext)
-        DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
-        SmartControlVpnService.stop(appContext)
-        preferences.clearChildBinding()
-        GuardianForegroundService.stop(appContext)
-        presenceManager.setExplicitOffline(childId)
-        presenceManager.stopChildPresence()
-        policyDao.clearAll()
-        dailyUsageDao.clearAll()
-        networkUsageDao.clearAll()
-        pendingSyncEventDao.clearAll()
+            preferences.clearChildBinding()
+            overlayLockManager.hideOverlay()
+            AppIconManager.ensureLauncherVisible(appContext)
+            DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
+            SmartControlVpnService.stop(appContext)
+            GuardianForegroundService.stop(appContext)
+            presenceManager.setExplicitOffline(childId)
+            presenceManager.stopChildPresence()
+            policyDao.clearAll()
+            dailyUsageDao.clearAll()
+            networkUsageDao.clearAll()
+            pendingSyncEventDao.clearAll()
 
-        if (deleteRemoteDocument && childId.isNotBlank()) {
-            withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
-                firebaseRepository.unlinkChildDevice(childId)
+            if (deleteRemoteDocument && childId.isNotBlank()) {
+                withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
+                    firebaseRepository.unlinkChildDevice(childId)
+                }
             }
         }
     }

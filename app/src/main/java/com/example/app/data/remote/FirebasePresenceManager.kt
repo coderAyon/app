@@ -58,7 +58,8 @@ class FirebasePresenceManager {
             }
 
             if (activeChildId == childDeviceId && connectedListener != null) {
-                updateChildLiveTelemetry(
+                publishLiveTelemetryLocked(
+                    db = db,
                     childDeviceId = childDeviceId,
                     batteryLevel = latestBatteryLevel,
                     isCharging = latestCharging,
@@ -112,9 +113,28 @@ class FirebasePresenceManager {
         activeAppName: String
     ) {
         if (childDeviceId.isBlank()) return
-        if (activeChildId != null && activeChildId != childDeviceId) return
         val db = rootRef() ?: return
+        synchronized(lock) {
+            if (activeChildId != childDeviceId) return
+            publishLiveTelemetryLocked(
+                db = db,
+                childDeviceId = childDeviceId,
+                batteryLevel = batteryLevel,
+                isCharging = isCharging,
+                activeAppPackage = activeAppPackage,
+                activeAppName = activeAppName
+            )
+        }
+    }
 
+    private fun publishLiveTelemetryLocked(
+        db: DatabaseReference,
+        childDeviceId: String,
+        batteryLevel: Int,
+        isCharging: Boolean,
+        activeAppPackage: String,
+        activeAppName: String
+    ) {
         if (batteryLevel in 0..100) {
             latestBatteryLevel = batteryLevel
             latestCharging = isCharging
@@ -139,14 +159,17 @@ class FirebasePresenceManager {
     fun setExplicitOffline(childDeviceId: String) {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
-        val statusRef = db.child("status").child(childDeviceId)
-        runCatching { statusRef.onDisconnect().cancel() }
-        statusRef.updateChildren(
-            mapOf(
-                "online" to false,
-                "lastSeen" to ServerValue.TIMESTAMP
+        synchronized(lock) {
+            stopChildPresenceLocked(db)
+            val statusRef = db.child("status").child(childDeviceId)
+            runCatching { statusRef.onDisconnect().cancel() }
+            statusRef.updateChildren(
+                mapOf(
+                    "online" to false,
+                    "lastSeen" to ServerValue.TIMESTAMP
+                )
             )
-        )
+        }
     }
 
     fun stopChildPresence() {
@@ -182,13 +205,13 @@ class FirebasePresenceManager {
         val statusRef = db.child("status").child(childDeviceId)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val online = snapshot.child("online").getValue(Boolean::class.java) ?: false
-                val lastSeen = snapshot.child("lastSeen").getValue(Long::class.java) ?: 0L
-                val battery = snapshot.child("batteryLevel").getValue(Int::class.java) ?: -1
-                val charging = snapshot.child("isCharging").getValue(Boolean::class.java) ?: false
-                val activePkg = snapshot.child("activeAppPackage").getValue(String::class.java) ?: ""
-                val activeName = snapshot.child("activeAppName").getValue(String::class.java) ?: "Idle"
-                trySend(
+                val presence = runCatching {
+                    val online = snapshot.child("online").value as? Boolean ?: false
+                    val lastSeen = (snapshot.child("lastSeen").value as? Number)?.toLong() ?: 0L
+                    val battery = (snapshot.child("batteryLevel").value as? Number)?.toInt() ?: -1
+                    val charging = snapshot.child("isCharging").value as? Boolean ?: false
+                    val activePkg = snapshot.child("activeAppPackage").value?.toString().orEmpty()
+                    val activeName = snapshot.child("activeAppName").value?.toString()?.takeIf { it.isNotBlank() } ?: "Idle"
                     ChildPresence(
                         online = online,
                         lastSeen = lastSeen,
@@ -197,7 +220,8 @@ class FirebasePresenceManager {
                         activeAppPackage = activePkg,
                         activeAppName = activeName
                     )
-                )
+                }.getOrDefault(ChildPresence())
+                trySend(presence)
             }
 
             override fun onCancelled(error: DatabaseError) {

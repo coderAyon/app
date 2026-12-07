@@ -32,6 +32,7 @@ import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,6 +59,8 @@ data class ChildUiState(
     val hardwareAndroidVersion: String = "",
     val isPairingLoading: Boolean = false,
     val pairingError: String? = null,
+    val pairingAttemptSeq: Long = 0L,
+    val isRequestingBonus: Boolean = false,
     val permissions: List<PermissionCheckItem> = emptyList(),
     val policy: ChildDevicePolicy? = null,
     val dailyReelsCount: Int = 0,
@@ -97,6 +100,7 @@ class ChildViewModel(
     )
 
     private val todayKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
+    private var pairingJob: Job? = null
 
     init {
         if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
@@ -114,9 +118,12 @@ class ChildViewModel(
                     if (!paired) {
                         _transientState.update {
                             it.copy(
+                                deviceName = preferences.getChildDeviceName(),
+                                childDeviceId = preferences.getOrCreateChildDeviceId(),
                                 isPairingLoading = false,
                                 pairingError = null,
                                 inSetupReview = false,
+                                isRequestingBonus = false,
                                 bonusRequestMessage = null,
                                 pinDialogError = null
                             )
@@ -179,6 +186,8 @@ class ChildViewModel(
             hardwareAndroidVersion = hardwareSnapshot.androidVersion,
             isPairingLoading = transient.isPairingLoading,
             pairingError = transient.pairingError,
+            pairingAttemptSeq = transient.pairingAttemptSeq,
+            isRequestingBonus = transient.isRequestingBonus,
             permissions = perms,
             policy = policy,
             dailyReelsCount = reelsCount,
@@ -216,12 +225,14 @@ class ChildViewModel(
     }
 
     fun pairWithCodeOrQr(rawInput: String) {
+        if (_transientState.value.isPairingLoading) return
         val deviceName = _transientState.value.deviceName.trim()
             .ifBlank { preferences.getDefaultDeviceName() }
         val childId = preferences.getOrCreateChildDeviceId()
+        _transientState.update { it.copy(childDeviceId = childId, isPairingLoading = true, pairingError = null) }
 
-        viewModelScope.launch {
-            _transientState.update { it.copy(isPairingLoading = true, pairingError = null) }
+        pairingJob?.cancel()
+        pairingJob = viewModelScope.launch {
             firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
                 .onSuccess {
                     BootPinGuard.markBootUnlocked(appContext, preferences)
@@ -230,7 +241,9 @@ class ChildViewModel(
                         it.copy(
                             isPairingLoading = false,
                             pairingError = null,
+                            pairingAttemptSeq = it.pairingAttemptSeq + 1L,
                             deviceName = deviceName,
+                            childDeviceId = childId,
                             inSetupReview = true
                         )
                     }
@@ -239,7 +252,8 @@ class ChildViewModel(
                     _transientState.update {
                         it.copy(
                             isPairingLoading = false,
-                            pairingError = err.localizedMessage ?: "Failed to pair child device"
+                            pairingError = err.localizedMessage ?: "Failed to pair child device",
+                            pairingAttemptSeq = it.pairingAttemptSeq + 1L
                         )
                     }
                 }
@@ -275,10 +289,13 @@ class ChildViewModel(
         return true
     }
 
-    fun closeSetupReviewIfAlreadyComplete() {
-        if (preferences.isChildSetupComplete() && uiState.value.allMandatoryGranted) {
+    fun closeSetupReviewIfAlreadyComplete(): Boolean {
+        return if (preferences.isChildSetupComplete() && uiState.value.allMandatoryGranted) {
             preferences.clearTamperBypass()
             _transientState.update { it.copy(inSetupReview = false) }
+            true
+        } else {
+            false
         }
     }
 
@@ -291,23 +308,49 @@ class ChildViewModel(
     }
 
     fun switchRoleBeforePairing() {
-        _transientState.update { it.copy(isPairingLoading = false, pairingError = null) }
+        pairingJob?.cancel()
+        pairingJob = null
+        _transientState.update {
+            it.copy(
+                isPairingLoading = false,
+                pairingError = null,
+                pairingAttemptSeq = it.pairingAttemptSeq + 1L
+            )
+        }
         preferences.setRole(AppRole.UNASSIGNED)
     }
 
     fun requestBonusReelsFromParent() {
+        if (_transientState.value.isRequestingBonus) return
         val childId = preferences.getOrCreateChildDeviceId()
         if (!preferences.isChildPaired() || childId.isBlank()) return
         viewModelScope.launch {
+            _transientState.update { it.copy(isRequestingBonus = true) }
             firebaseRepository.submitBonusRequest(
                 childDeviceId = childId,
                 requestedReels = 15,
                 reason = "Requested +15 extra Reels from device screen"
             ).onSuccess {
-                _transientState.update { it.copy(bonusRequestMessage = "Request sent to Parent!") }
+                _transientState.update {
+                    it.copy(
+                        isRequestingBonus = false,
+                        bonusRequestMessage = "Request sent to Parent!"
+                    )
+                }
+                delay(10_000L)
+                _transientState.update {
+                    if (it.bonusRequestMessage == "Request sent to Parent!") {
+                        it.copy(bonusRequestMessage = null)
+                    } else {
+                        it
+                    }
+                }
             }.onFailure { err ->
                 _transientState.update {
-                    it.copy(bonusRequestMessage = err.localizedMessage ?: "Failed to send request")
+                    it.copy(
+                        isRequestingBonus = false,
+                        bonusRequestMessage = err.localizedMessage ?: "Failed to send request"
+                    )
                 }
             }
         }
@@ -397,7 +440,9 @@ class ChildViewModel(
         val childDeviceId: String = "",
         val isPairingLoading: Boolean = false,
         val pairingError: String? = null,
+        val pairingAttemptSeq: Long = 0L,
         val inSetupReview: Boolean = false,
+        val isRequestingBonus: Boolean = false,
         val bonusRequestMessage: String? = null,
         val pinDialogError: String? = null
     )

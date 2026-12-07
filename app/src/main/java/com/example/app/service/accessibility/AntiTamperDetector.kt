@@ -24,7 +24,9 @@ object AntiTamperDetector {
         "com.oneplus.security",
         "com.vivo.permissionmanager",
         "com.iqoo.secure",
-        "com.huawei.systemmanager"
+        "com.huawei.systemmanager",
+        "com.oplus.appdetail",
+        "com.coloros.appmanager"
     )
 
     private val POWER_MENU_PACKAGES = setOf(
@@ -32,7 +34,8 @@ object AntiTamperDetector {
         "com.samsung.android.globalactions",
         "com.miui.powerkeeper",
         "com.oplus.powermenu",
-        "com.coloros.powermenu"
+        "com.coloros.powermenu",
+        "android"
     )
 
     private val APP_IDENTIFIERS = listOf(
@@ -62,12 +65,33 @@ object AntiTamperDetector {
         "turn off shieldguard",
         "accessibility shortcut",
         "forget vpn",
+        "forget",
+        "always-on vpn",
         "disconnect",
         "usage access",
         "display over other apps",
         "draw over other apps",
         "allow restricted settings",
-        "restricted settings"
+        "restricted settings",
+        "battery usage",
+        "app battery usage",
+        "background usage",
+        "private dns"
+    )
+
+    private val DATE_TIME_SCREEN_TITLES = listOf(
+        "date & time",
+        "date and time"
+    )
+
+    private val DATE_TIME_CONTROL_MARKERS = listOf(
+        "set time",
+        "set date",
+        "set time automatically",
+        "use network-provided time",
+        "automatic date",
+        "select time zone",
+        "time zone"
     )
 
     private val CONFIRMATION_DIALOG_MARKERS = listOf(
@@ -101,7 +125,7 @@ object AntiTamperDetector {
     fun mentionsProtectedApp(screenTexts: List<String>): Boolean {
         if (screenTexts.isEmpty()) return false
         return screenTexts.any { raw ->
-            val lower = raw.lowercase()
+            val lower = raw.lowercase(java.util.Locale.ROOT)
             APP_IDENTIFIERS.any { id -> lower.contains(id) }
         }
     }
@@ -110,7 +134,7 @@ object AntiTamperDetector {
         if (packageName.isNullOrBlank()) return false
         val isLauncher = packageName.contains("launcher") || packageName == "com.miui.home"
         if (!isLauncher) return false
-        val normalized = screenTexts.map { it.lowercase() }
+        val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
         val mentionsApp = normalized.any { text -> APP_IDENTIFIERS.any { text.contains(it) } }
         val hasUninstallOrInfo = normalized.any { text ->
             text.contains("uninstall") || text.contains("app info")
@@ -119,7 +143,7 @@ object AntiTamperDetector {
     }
 
     fun describeTamperAction(screenTexts: List<String>): String {
-        val joined = screenTexts.joinToString(" ").lowercase()
+        val joined = screenTexts.joinToString(" ").lowercase(java.util.Locale.ROOT)
         return when {
             joined.contains("uninstall") -> "app uninstall"
             joined.contains("clear all data") ||
@@ -135,12 +159,18 @@ object AntiTamperDetector {
                 joined.contains("restart") ||
                 joined.contains("reboot") ||
                 joined.contains("safe mode") -> "power off / restart menu"
+            joined.contains("date & time") ||
+                joined.contains("date and time") ||
+                joined.contains("set time") ||
+                joined.contains("set date") -> "date & time settings"
             joined.contains("device admin") ||
                 joined.contains("deactivate") ||
                 joined.contains("remove active admin") -> "device admin settings"
             joined.contains("accessibility") || joined.contains("use service") ->
                 "accessibility protection"
-            joined.contains("vpn") || joined.contains("disconnect") -> "VPN protection"
+            joined.contains("vpn") || joined.contains("disconnect") || joined.contains("private dns") ->
+                "VPN protection"
+            joined.contains("battery") -> "battery restriction settings"
             else -> "ShieldGuard protection settings"
         }
     }
@@ -154,7 +184,7 @@ object AntiTamperDetector {
         nowElapsedMs: Long = 0L
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive) return false
-        val normalized = screenTexts.map { it.lowercase() }
+        val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
         val mentionsOurApp = normalized.any { text ->
             APP_IDENTIFIERS.any { id -> text.contains(id) }
         }
@@ -164,6 +194,8 @@ object AntiTamperDetector {
         }
 
         if (!isSettingsOrInstallerPackage(packageName)) return false
+
+        if (isDateTimeTamperNormalized(normalized)) return true
 
         if (mentionsOurApp) {
             return normalized.any { text ->
@@ -181,6 +213,12 @@ object AntiTamperDetector {
         }
     }
 
+    private fun isDateTimeTamperNormalized(normalized: List<String>): Boolean {
+        val hasTitle = normalized.any { text -> DATE_TIME_SCREEN_TITLES.any { title -> text == title || text.startsWith(title) } }
+        val hasControl = normalized.any { text -> DATE_TIME_CONTROL_MARKERS.any { marker -> text.contains(marker) } }
+        return hasTitle && hasControl
+    }
+
     fun isPowerMenuTamperAttempt(
         packageName: String?,
         screenTexts: List<String>,
@@ -193,15 +231,27 @@ object AntiTamperDetector {
         if (!blockPowerMenuEnabled || !isSetupComplete || isTamperBypassActive) return false
         if (!isPowerMenuPackage(packageName)) return false
 
-        val normalizedTexts = screenTexts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val normalizedTexts = screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
         if (normalizedTexts.isEmpty()) return false
 
-        val normalizedMeta = (viewIds + classNames).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val normalizedMeta = (viewIds + classNames).map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
         val hasGlobalActionsMeta = normalizedMeta.any { meta ->
             meta.contains("global_actions") || meta.contains("globalactions")
         }
 
+        // Legacy AOSP "android" package only hosts Power Menu under GlobalActions metadata.
+        if (packageName == "android" && !hasGlobalActionsMeta) return false
+
         val shortLabels = normalizedTexts.filter { it.length <= 40 }
+        val looksLikeNotificationShade = shortLabels.any { text ->
+            text == "internet" ||
+                text == "bluetooth" ||
+                text == "flashlight" ||
+                text == "clear all" ||
+                text == "no notifications" ||
+                text == "quick settings"
+        }
+
         val hasPowerOffLabel = shortLabels.any { text ->
             text == "power off" ||
                 text == "shut down" ||
@@ -241,6 +291,7 @@ object AntiTamperDetector {
         if (hasGlobalActionsMeta && (hasPowerOffLabel || hasRestartLabel || hasEmergencyOrLockdownLabel)) {
             return true
         }
+        if (looksLikeNotificationShade) return false
         if (hasPowerOffLabel && hasRestartLabel) return true
         if ((hasPowerOffLabel || hasRestartLabel) && hasEmergencyOrLockdownLabel) return true
         return false

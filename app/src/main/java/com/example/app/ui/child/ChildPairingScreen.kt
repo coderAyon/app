@@ -37,7 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,8 +64,8 @@ fun ChildPairingScreen(
     onPairSubmitted: (String) -> Unit,
     onBackToRoles: () -> Unit
 ) {
-    var pairingCode by remember { mutableStateOf("") }
-    var showFullScannerDialog by remember { mutableStateOf(false) }
+    var pairingCode by rememberSaveable { mutableStateOf("") }
+    var showFullScannerDialog by rememberSaveable { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -89,7 +89,10 @@ fun ChildPairingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onBackToRoles) {
+                IconButton(
+                    enabled = !uiState.isPairingLoading,
+                    onClick = onBackToRoles
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
@@ -162,7 +165,7 @@ fun ChildPairingScreen(
                         onQrScanned = { scanned -> onPairSubmitted(scanned) },
                         height = 240.dp,
                         isPaused = uiState.isPairingLoading,
-                        resetKey = uiState.pairingError,
+                        resetKey = uiState.pairingAttemptSeq,
                         autoRequestPermission = false
                     )
                 } else {

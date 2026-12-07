@@ -3,7 +3,7 @@ package com.example.app.domain.model
 object PairingPayloadParser {
     private const val SCHEME_PREFIX = "guardian://pair"
     private val SIX_DIGITS_REGEX = Regex("""\b(\d{6})\b""")
-    private val CODE_PARAM_REGEX = Regex("""[?&]code=(\d{6})""")
+    private val CODE_PARAM_REGEX = Regex("""[?&]code=(\d{6})(?=&|$)""")
     private val PID_PARAM_REGEX = Regex("""[?&]pid=([^&\s]+)""")
 
     fun buildQrPayload(code: String, parentId: String): String {
@@ -18,6 +18,9 @@ object PairingPayloadParser {
             return trimmed
         }
         CODE_PARAM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+        if (trimmed.startsWith(SCHEME_PREFIX, ignoreCase = true)) {
+            return null
+        }
         return SIX_DIGITS_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
     }
 

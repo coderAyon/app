@@ -49,6 +49,7 @@ class NetworkUsageCollector(
             val pkgs = pm.getPackagesForUid(uid) ?: continue
             val chosenPkg = pickRepresentativePackage(pm, pkgs) ?: continue
             if (chosenPkg == context.packageName) continue
+            if (usageStatsCollector.isInfrastructurePackage(chosenPkg)) continue
 
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(chosenPkg)
             val wifi = wifiBytesByUid[uid] ?: 0L
@@ -107,7 +108,7 @@ class NetworkUsageCollector(
                     .thenByDescending { it.totalBytes }
                     .thenBy { it.appName }
             )
-            .take(50)
+            .take(80)
     }
 
     private fun queryBytesByUid(
@@ -179,7 +180,7 @@ class NetworkUsageCollector(
                 )
             )
         }
-        return merged.values.take(40)
+        return merged.values.take(60)
     }
 
     private data class MutableUsage(

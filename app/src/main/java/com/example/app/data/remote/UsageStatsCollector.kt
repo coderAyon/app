@@ -12,6 +12,7 @@ import android.os.Process
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.SocialAppCatalog
 import java.util.Calendar
+import java.util.Locale
 
 data class ScreenTimeSnapshot(
     val totalScreenTimeMs: Long,
@@ -62,7 +63,8 @@ class UsageStatsCollector(private val context: Context) {
             ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
 
         val startOfDayMs = startOfDayMillis(nowMs)
-        val events = runCatching { usageStatsManager.queryEvents(startOfDayMs, nowMs) }.getOrNull()
+        val lookbackStartMs = (startOfDayMs - LOOKBACK_WINDOW_MS).coerceAtLeast(0L)
+        val events = runCatching { usageStatsManager.queryEvents(lookbackStartMs, nowMs) }.getOrNull()
             ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
         val event = UsageEvents.Event()
 
@@ -72,8 +74,38 @@ class UsageStatsCollector(private val context: Context) {
         var latestResumedPackage = ""
         var latestResumedAt = 0L
 
+        fun closePackageSession(pkg: String, endTs: Long) {
+            activeActivitiesByPkg.remove(pkg)
+            val rawStart = activeStarts.remove(pkg) ?: return
+            val clampedStart = maxOf(rawStart, startOfDayMs)
+            if (endTs > clampedStart) {
+                perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (endTs - clampedStart)
+            }
+            if (pkg == latestResumedPackage && endTs >= latestResumedAt) {
+                latestResumedPackage = ""
+            }
+        }
+
+        fun closeAllSessions(endTs: Long) {
+            val openPackages = activeStarts.keys.toList()
+            for (pkg in openPackages) {
+                closePackageSession(pkg, endTs)
+            }
+            activeActivitiesByPkg.clear()
+            latestResumedPackage = ""
+        }
+
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val ts = event.timeStamp
+            when (event.eventType) {
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                    closeAllSessions(ts)
+                    continue
+                }
+            }
             val pkg = event.packageName ?: continue
             val activityKey = event.className ?: ""
             when (event.eventType) {
@@ -83,13 +115,13 @@ class UsageStatsCollector(private val context: Context) {
                     val activeSet = activeActivitiesByPkg.getOrPut(pkg) { HashSet() }
                     activeSet.add(activityKey)
                     if (!activeStarts.containsKey(pkg)) {
-                        activeStarts[pkg] = event.timeStamp
+                        activeStarts[pkg] = ts
                     }
-                    if (event.timeStamp >= latestResumedAt &&
+                    if (ts >= latestResumedAt &&
                         pkg != context.packageName &&
                         !isInfrastructurePackage(pkg)
                     ) {
-                        latestResumedAt = event.timeStamp
+                        latestResumedAt = ts
                         latestResumedPackage = pkg
                     }
                 }
@@ -101,28 +133,23 @@ class UsageStatsCollector(private val context: Context) {
                     if (activeSet != null) {
                         if (activityKey.isNotEmpty()) {
                             activeSet.remove(activityKey)
+                            activeSet.remove("")
                         } else {
                             activeSet.clear()
                         }
                     }
                     if (activeSet.isNullOrEmpty()) {
-                        activeActivitiesByPkg.remove(pkg)
-                        val startTs = activeStarts.remove(pkg)
-                        if (startTs != null && event.timeStamp > startTs) {
-                            perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (event.timeStamp - startTs)
-                        }
-                        if (pkg == latestResumedPackage && event.timeStamp >= latestResumedAt) {
-                            latestResumedPackage = ""
-                        }
+                        closePackageSession(pkg, ts)
                     }
                 }
             }
         }
 
-        // Add open sessions still in foreground up to nowMs
-        for ((pkg, startTs) in activeStarts) {
-            if (nowMs > startTs) {
-                perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (nowMs - startTs)
+        // Add open sessions still in foreground up to nowMs (clamped to today's midnight)
+        for ((pkg, rawStart) in activeStarts) {
+            val clampedStart = maxOf(rawStart, startOfDayMs)
+            if (nowMs > clampedStart) {
+                perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (nowMs - clampedStart)
             }
         }
 
@@ -134,7 +161,7 @@ class UsageStatsCollector(private val context: Context) {
         val canonicalUsage = LinkedHashMap<String, Long>()
 
         for ((pkg, duration) in perPackageMs) {
-            if (pkg == context.packageName || pkg == "com.android.systemui") continue
+            if (pkg == context.packageName || isInfrastructurePackage(pkg)) continue
             totalMs += duration
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
             canonicalUsage[canonicalPkg] = (canonicalUsage[canonicalPkg] ?: 0L) + duration
@@ -213,8 +240,8 @@ class UsageStatsCollector(private val context: Context) {
         return com.example.app.service.accessibility.BrowserGuardDetector.isBrowserOrSearchPackage(pkg)
     }
 
-    private fun isInfrastructurePackage(pkg: String): Boolean {
-        val lower = pkg.lowercase()
+    fun isInfrastructurePackage(pkg: String): Boolean {
+        val lower = pkg.lowercase(Locale.ROOT)
         return lower == "com.android.settings" ||
             lower == "com.android.systemui" ||
             lower.contains("packageinstaller") ||
@@ -227,6 +254,15 @@ class UsageStatsCollector(private val context: Context) {
             lower == "com.android.phone" ||
             lower == "com.google.android.gms" ||
             lower == "com.google.android.gsf" ||
+            lower == "com.android.vending" ||
+            lower == "com.miui.securitycenter" ||
+            lower == "com.samsung.android.lool" ||
+            lower == "com.coloros.safecenter" ||
+            lower == "com.oplus.safecenter" ||
+            lower == "com.oneplus.security" ||
+            lower == "com.vivo.permissionmanager" ||
+            lower == "com.iqoo.secure" ||
+            lower == "com.huawei.systemmanager" ||
             lower.contains("inputmethod") ||
             lower.contains("gboard")
     }
@@ -241,6 +277,8 @@ class UsageStatsCollector(private val context: Context) {
     }
 
     companion object {
+        private const val LOOKBACK_WINDOW_MS = 12 * 3_600_000L
+
         fun startOfDayMillis(nowMs: Long = System.currentTimeMillis()): Long {
             val cal = Calendar.getInstance().apply {
                 timeInMillis = nowMs

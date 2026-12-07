@@ -91,6 +91,7 @@ fun OverviewTab(
     allDevices: List<ChildDeviceDashboardState>,
     sevenDayLogs: List<DailyLogPoint>,
     pendingBonusRequests: List<BonusRequest>,
+    processingBonusRequestIds: Set<String> = emptySet(),
     onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
@@ -178,9 +179,11 @@ fun OverviewTab(
                         color = TextSecondary
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    val isProcessingReq = latestReq.id in processingBonusRequestIds
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = { onRespondToBonusRequest(latestReq, false) },
+                            enabled = !isProcessingReq,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -188,6 +191,7 @@ fun OverviewTab(
                         }
                         Button(
                             onClick = { onRespondToBonusRequest(latestReq, true) },
+                            enabled = !isProcessingReq,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
                             modifier = Modifier.weight(1f)
@@ -230,7 +234,9 @@ fun OverviewTab(
                     Text(
                         text = "Score $animatedScore • ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = scoreColor
+                        color = scoreColor,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

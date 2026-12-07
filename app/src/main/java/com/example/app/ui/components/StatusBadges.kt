@@ -356,14 +356,14 @@ fun PinEntryPanel(
 
                 if (secondaryActionText != null && onSecondaryAction != null) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = onSecondaryAction) {
+                    TextButton(enabled = enabled, onClick = onSecondaryAction) {
                         Text(secondaryActionText, color = IndigoSoft)
                     }
                 }
 
                 if (onDismiss != null) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(onClick = onDismiss) {
+                    TextButton(enabled = enabled, onClick = onDismiss) {
                         Text("Cancel", color = TextSecondary)
                     }
                 }

@@ -185,7 +185,10 @@ object SocialAppCatalog {
 
     fun findByPackage(packageName: String?): SocialApp? {
         if (packageName.isNullOrBlank()) return null
-        return entriesList.firstOrNull { packageName in it.aliases }
+        val trimmed = packageName.trim()
+        return entriesList.firstOrNull { app ->
+            trimmed in app.aliases || app.aliases.any { it.equals(trimmed, ignoreCase = true) }
+        }
     }
 
     fun canonicalPackageFor(packageName: String): String {
@@ -200,14 +203,14 @@ object SocialAppCatalog {
         if (packageName.isNullOrBlank()) return false
         val known = findByPackage(packageName)
         if (known != null) return known.supportsShortFormReels
-        val lower = packageName.lowercase()
+        val lower = packageName.lowercase(java.util.Locale.ROOT)
         return GENERIC_SHORT_VIDEO_TOKENS.any { lower.contains(it) }
     }
 
     fun guessCategoryLabel(packageName: String, displayName: String = ""): String {
         val known = findByPackage(packageName)
         if (known != null) return known.category.label
-        val lower = "$packageName $displayName".lowercase()
+        val lower = "$packageName $displayName".lowercase(java.util.Locale.ROOT)
         return when {
             lower.contains("browser") || lower.contains("chrome") ||
                 lower.contains("firefox") || lower.contains("opera") ||

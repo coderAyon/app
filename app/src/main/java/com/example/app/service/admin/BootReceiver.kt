@@ -3,6 +3,7 @@ package com.example.app.service.admin
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
 import com.example.app.service.monitor.BootPinGuard
@@ -11,17 +12,25 @@ import com.example.app.service.monitor.GuardianForegroundService
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        val prefs = AppPreferences(context)
+        val prefs = (context.applicationContext as? GuardianApplication)?.container?.preferences
+            ?: AppPreferences(context)
         val activeChild = prefs.getRole() == AppRole.CHILD &&
             prefs.isChildPaired() &&
             prefs.isChildSetupComplete()
         if (!activeChild) return
 
         when (action) {
-            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                BootPinGuard.syncOnBootCompleted(context, prefs)
+                runCatching { GuardianForegroundService.start(context) }
+            }
+
             ACTION_QUICKBOOT_POWERON,
             ACTION_HTC_QUICKBOOT_POWERON -> {
-                BootPinGuard.syncOnBootCompleted(context, prefs)
+                val bootCount = BootPinGuard.readSystemBootCount(context)
+                if (bootCount <= 0 || bootCount != prefs.getLastVerifiedBootCount()) {
+                    BootPinGuard.syncOnBootCompleted(context, prefs)
+                }
                 runCatching { GuardianForegroundService.start(context) }
             }
 

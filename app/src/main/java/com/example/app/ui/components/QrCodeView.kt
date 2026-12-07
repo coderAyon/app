@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun QrCodeView(
@@ -26,8 +30,10 @@ fun QrCodeView(
     modifier: Modifier = Modifier,
     size: Dp = 200.dp
 ) {
-    val bitmap = remember(payload) {
-        generateQrBitmap(payload, 512)
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = payload) {
+        value = withContext(Dispatchers.Default) {
+            generateQrBitmap(payload, 512)
+        }
     }
 
     Box(
@@ -39,10 +45,20 @@ fun QrCodeView(
     ) {
         if (bitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = bitmap!!.asImageBitmap(),
                 contentDescription = "Parent pairing QR code",
                 modifier = Modifier.size(size)
             )
+        } else {
+            Box(
+                modifier = Modifier.size(size),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Generating QR...",
+                    color = androidx.compose.ui.graphics.Color(0xFF475569)
+                )
+            }
         }
     }
 }

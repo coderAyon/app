@@ -11,7 +11,7 @@ import com.example.app.domain.model.AppRole
  */
 object AppIconManager {
 
-    private const val LAUNCHER_ALIAS_SUFFIX = ".MainLauncherAlias"
+    private const val LAUNCHER_ALIAS_CLASS = "com.example.app.MainLauncherAlias"
 
     fun shouldHideLauncherIcon(
         hideAppIcon: Boolean,
@@ -64,6 +64,6 @@ object AppIconManager {
     }
 
     private fun aliasComponent(appContext: Context): ComponentName {
-        return ComponentName(appContext, "${appContext.packageName}$LAUNCHER_ALIAS_SUFFIX")
+        return ComponentName(appContext, LAUNCHER_ALIAS_CLASS)
     }
 }

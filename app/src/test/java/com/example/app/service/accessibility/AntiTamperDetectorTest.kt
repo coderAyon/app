@@ -185,4 +185,56 @@ class AntiTamperDetectorTest {
 
         assertEquals("power off / restart menu", AntiTamperDetector.describeTamperAction(listOf("Power off", "Restart")))
     }
+
+    @Test
+    fun `blocks date-time manipulation, VPN forget, and battery restriction tampering`() {
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Date & time", "Set time automatically", "Set time"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("ShieldGuard VPN", "Disconnect", "Forget"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("ShieldGuard", "App battery usage", "Restricted"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+    }
+
+    @Test
+    fun `requires GlobalActions metadata for legacy android power menu package`() {
+        assertTrue(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "android",
+                screenTexts = listOf("Power off", "Restart"),
+                classNames = listOf("com.android.server.policy.GlobalActions\$GlobalActionsDialog"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "android",
+                screenTexts = listOf("Choose an action", "Power off", "Restart"),
+                classNames = listOf("android.app.AlertDialog"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+    }
 }

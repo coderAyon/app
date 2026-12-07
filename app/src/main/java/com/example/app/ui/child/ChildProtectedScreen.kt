@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,7 +84,7 @@ fun ChildProtectedScreen(
     onVerifyAndUnlink: (String) -> Boolean,
     onClearPinError: () -> Unit
 ) {
-    var pendingPinAction by remember { mutableStateOf<ChildPinAction?>(null) }
+    var pendingPinAction by rememberSaveable { mutableStateOf<ChildPinAction?>(null) }
 
     val policy = uiState.policy
     val reelsLimit = policy?.reelsLimit ?: 100
@@ -175,49 +178,61 @@ fun ChildProtectedScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    ProtectedStatColumn(
-                        label = "Reels Watched",
-                        value = "$animatedReelsCount / $reelsLimit",
-                        accent = IndigoSoft
-                    )
-                    ProtectedStatColumn(
-                        label = "Screen Time",
-                        value = Formatters.formatDurationMs(uiState.totalScreenTimeMs),
-                        accent = EmeraldSafe
-                    )
-                    ProtectedStatColumn(
-                        label = "Wellbeing",
-                        value = "$animatedWellbeing/100",
-                        accent = if (uiState.wellbeingScore >= 75) EmeraldSafe else Color(0xFFF59E0B)
-                    )
-                    ProtectedStatColumn(
-                        label = "Net Shield",
-                        value = if (uiState.isVpnActive) "ACTIVE" else "STANDBY",
-                        accent = if (uiState.isVpnActive) Color(0xFFF59E0B) else EmeraldSafe
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ProtectedStatColumn(
+                            label = "Reels Watched",
+                            value = "$animatedReelsCount / $reelsLimit",
+                            accent = IndigoSoft,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ProtectedStatColumn(
+                            label = "Screen Time",
+                            value = Formatters.formatDurationMs(uiState.totalScreenTimeMs),
+                            accent = EmeraldSafe,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ProtectedStatColumn(
+                            label = "Wellbeing",
+                            value = "$animatedWellbeing/100",
+                            accent = if (uiState.wellbeingScore >= 75) EmeraldSafe else Color(0xFFF59E0B),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ProtectedStatColumn(
+                            label = "Net Shield",
+                            value = if (uiState.isVpnActive) "ACTIVE" else "STANDBY",
+                            accent = if (uiState.isVpnActive) Color(0xFFF59E0B) else EmeraldSafe,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
             val bonusAlreadySent = uiState.bonusRequestMessage == "Request sent to Parent!"
             Button(
                 onClick = onRequestBonusReels,
-                enabled = !bonusAlreadySent,
+                enabled = !bonusAlreadySent && !uiState.isRequestingBonus,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
             ) {
                 Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = uiState.bonusRequestMessage ?: "Ask Parent for +15 Bonus Reels",
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -312,13 +327,19 @@ fun ChildProtectedScreen(
 private fun ProtectedStatColumn(
     label: String,
     value: String,
-    accent: Color
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.Start) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.Start
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = TextSecondary
+            color = TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -327,7 +348,9 @@ private fun ProtectedStatColumn(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),
-            color = accent
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

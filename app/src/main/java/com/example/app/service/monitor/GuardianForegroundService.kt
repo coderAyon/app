@@ -39,11 +39,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class GuardianForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listenerLock = Any()
+    private val telemetryMutex = Mutex()
     private val currentDateKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var policyObserverJob: Job? = null
     private var localEnforcementJob: Job? = null
@@ -80,8 +83,8 @@ class GuardianForegroundService : Service() {
             serviceScope.launch {
                 val childId = container.preferences.getOrCreateChildDeviceId()
                 if (container.preferences.isChildPaired()) {
-                    container.firebaseRepository.flushPendingEvents(childId)
-                    collectAndSyncTelemetryOnce()
+                    runCatching { container.firebaseRepository.flushPendingEvents(childId) }
+                    runCatching { collectAndSyncTelemetryOnce() }
                 }
             }
         }
@@ -90,7 +93,10 @@ class GuardianForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            stopSelf()
+            return
+        }
         registerScreenReceiver()
         registerConnectivityMonitor()
         startLocalEnforcementObserver()
@@ -109,9 +115,19 @@ class GuardianForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (localEnforcementJob?.isActive != true) {
+            startLocalEnforcementObserver()
+        }
+        if (telemetryLoopJob?.isActive != true) {
+            startTelemetryLoop()
+        }
         startPresenceAndRemoteListener()
         serviceScope.launch {
+            if (!container.preferences.isChildPaired()) return@launch
             val policy = container.policyDao.getPolicy()?.toDomain()
             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
             if (policy != null) {
@@ -123,17 +139,20 @@ class GuardianForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -171,9 +190,10 @@ class GuardianForegroundService : Service() {
 
             if (policyObserverJob?.isActive == true) return
             policyObserverJob = serviceScope.launch {
-                container.firebaseRepository.observeChildPolicyEvents(childId).collectLatest { event ->
+                container.firebaseRepository.observeChildPolicyEvents(childId).collect { event ->
                     when (event) {
                         is com.example.app.domain.model.ChildPolicySyncEvent.Updated -> {
+                            if (!container.preferences.isChildPaired()) return@collect
                             val remotePolicy = event.policy
                             container.policyDao.upsertRemotePolicyPreservingLocalWindows(
                                 PolicyEntity.fromDomain(remotePolicy)
@@ -205,7 +225,7 @@ class GuardianForegroundService : Service() {
         telemetryLoopJob?.cancel()
         container.presenceManager.stopChildPresence()
         container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -229,8 +249,8 @@ class GuardianForegroundService : Service() {
         container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
     }
 
-    private suspend fun collectAndSyncTelemetryOnce() {
-        if (!container.preferences.isChildPaired()) return
+    private suspend fun collectAndSyncTelemetryOnce() = telemetryMutex.withLock {
+        if (!container.preferences.isChildPaired()) return@withLock
         val childId = container.preferences.getOrCreateChildDeviceId()
         val now = System.currentTimeMillis()
         val dateKey = AppPreferences.todayDateKey(now)
@@ -247,7 +267,7 @@ class GuardianForegroundService : Service() {
 
         val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
         val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
-        if (!container.preferences.isChildPaired()) return
+        if (!container.preferences.isChildPaired()) return@withLock
 
         val dailyEntity: DailyUsageEntity = container.dailyUsageDao.updateScreenTimeMetrics(
             date = dateKey,
@@ -272,11 +292,11 @@ class GuardianForegroundService : Service() {
                     syncedToRemote = false
                 )
             }
-            container.appNetworkUsageDao.upsertAll(entities)
+            container.appNetworkUsageDao.upsertPreservingMax(entities)
         }
 
         val (batteryLevel, isCharging) = readBatteryStatus()
-        if (!container.preferences.isChildPaired()) return
+        if (!container.preferences.isChildPaired()) return@withLock
         container.presenceManager.updateChildLiveTelemetry(
             childDeviceId = childId,
             batteryLevel = batteryLevel,
@@ -290,7 +310,7 @@ class GuardianForegroundService : Service() {
             container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
         }
 
-        if (!container.preferences.isChildPaired()) return
+        if (!container.preferences.isChildPaired()) return@withLock
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
@@ -398,7 +418,7 @@ class GuardianForegroundService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context.applicationContext, GuardianForegroundService::class.java)
-            ContextCompat.startForegroundService(context.applicationContext, intent)
+            runCatching { ContextCompat.startForegroundService(context.applicationContext, intent) }
         }
 
         fun stop(context: Context) {

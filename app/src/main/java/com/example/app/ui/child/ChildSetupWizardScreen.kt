@@ -83,7 +83,9 @@ import com.example.app.ui.theme.TextSecondary
 fun ChildSetupWizardScreen(
     uiState: ChildUiState,
     onRefreshPermissions: () -> Unit,
-    onCompleteSetup: () -> Unit
+    onCompleteSetup: () -> Unit,
+    showBackToProtection: Boolean = false,
+    onBackToProtection: (() -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -221,13 +223,19 @@ fun ChildSetupWizardScreen(
                     onClick = {
                         when (item.type) {
                             ChildPermissionType.DEVICE_ADMIN -> {
-                                activityLauncher.launch(DeviceAdminHelper.createActivationIntent(context))
+                                runCatching {
+                                    activityLauncher.launch(DeviceAdminHelper.createActivationIntent(context))
+                                }.onFailure { openAppInfoSettings(context) }
                             }
                             ChildPermissionType.ACCESSIBILITY -> {
-                                activityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                runCatching {
+                                    activityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }.onFailure { openAppInfoSettings(context) }
                             }
                             ChildPermissionType.USAGE_ACCESS -> {
-                                activityLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                runCatching {
+                                    activityLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                }.onFailure { openAppInfoSettings(context) }
                             }
                             ChildPermissionType.OVERLAY -> {
                                 val intent = Intent(
@@ -235,25 +243,31 @@ fun ChildSetupWizardScreen(
                                     Uri.parse("package:${context.packageName}")
                                 )
                                 runCatching { activityLauncher.launch(intent) }.onFailure {
-                                    activityLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                                    runCatching {
+                                        activityLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                                    }.onFailure { openAppInfoSettings(context) }
                                 }
                             }
                             ChildPermissionType.VPN -> {
-                                val prepareIntent = VpnService.prepare(context)
+                                val prepareIntent = runCatching { VpnService.prepare(context) }.getOrNull()
                                 if (prepareIntent != null) {
-                                    vpnLauncher.launch(prepareIntent)
+                                    runCatching { vpnLauncher.launch(prepareIntent) }
+                                        .onFailure { openAppInfoSettings(context) }
                                 } else {
                                     onRefreshPermissions()
                                 }
                             }
                             ChildPermissionType.BATTERY_OPTIMIZATION -> {
                                 launchBatteryOptimizationIntent(context) { intent ->
-                                    activityLauncher.launch(intent)
+                                    runCatching { activityLauncher.launch(intent) }
+                                        .onFailure { openAppInfoSettings(context) }
                                 }
                             }
                             ChildPermissionType.NOTIFICATIONS -> {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    runCatching {
+                                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }.onFailure { openAppInfoSettings(context) }
                                 }
                             }
                         }
@@ -264,7 +278,13 @@ fun ChildSetupWizardScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Button(
-                onClick = onCompleteSetup,
+                onClick = {
+                    if (showBackToProtection && onBackToProtection != null) {
+                        onBackToProtection()
+                    } else {
+                        onCompleteSetup()
+                    }
+                },
                 enabled = uiState.allMandatoryGranted,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -279,9 +299,10 @@ fun ChildSetupWizardScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (uiState.allMandatoryGranted) {
-                        "Complete Setup & Activate Protection"
+                        if (showBackToProtection) "Return to Active Protection"
+                        else "Complete Setup & Activate Protection"
                     } else {
-                        "Grant All 6 Core Permissions to Finish"
+                        "Grant All 6 Core Permissions to Keep Protected"
                     },
                     fontWeight = FontWeight.Bold
                 )
@@ -379,6 +400,7 @@ private fun launchBatteryOptimizationIntent(
         Uri.parse("package:${context.packageName}")
     )
     runCatching { launch(direct) }.onFailure {
-        launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        runCatching { launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            .onFailure { openAppInfoSettings(context) }
     }
 }

@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -68,7 +69,15 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastPowerMenuScanElapsedMs: Long = 0L
 
     @Volatile
+    private var lastPowerMenuActionElapsedMs: Long = 0L
+
+    @Volatile
     private var lastBootGuardCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastReelRemoteSyncElapsedMs: Long = 0L
+
+    private val reelsAlertLock = Any()
 
     private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
 
@@ -84,8 +93,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
         val prefs = container.preferences
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
-            if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
-                container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+            serviceScope.launch {
+                if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
+                    container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+                }
             }
         }
     }
@@ -98,7 +109,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
 
-        if (prefs.isChildSetupComplete() && container.policyEnforcementCoordinator.isBootPinLockPending()) {
+        if (prefs.isChildSetupComplete() && prefs.isPendingBootPinVerification()) {
             if (nowElapsed - lastBootGuardCheckElapsedMs >= 400L) {
                 lastBootGuardCheckElapsedMs = nowElapsed
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
@@ -110,11 +121,19 @@ class GuardianAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
+            return
+        }
+
+        if (event.isPassword) return
+
         if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                currentForegroundPackage = eventPkg
+                if (eventPkg != "android") {
+                    currentForegroundPackage = eventPkg
+                }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                 trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                 handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed)
@@ -188,24 +207,27 @@ class GuardianAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                // Periodically evict an already-open app if Parent locked it or enabled Study Mode
+                // Periodically evict an already-open app (including Split-Screen windows)
+                val blockTargetPkg = if (eventPkg != "android") eventPkg else activePkg
                 if (nowElapsed - lastForegroundBlockCheckElapsedMs >= FOREGROUND_BLOCK_CHECK_MS) {
                     lastForegroundBlockCheckElapsedMs = nowElapsed
-                    checkForegroundAppLockedOrBlockedAsync(activePkg)
+                    checkForegroundAppLockedOrBlockedAsync(blockTargetPkg)
                 }
 
-                if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
+                val browserTargetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
+                val reelsTargetPkg = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) eventPkg else activePkg
+                if (BrowserGuardDetector.isBrowserOrSearchPackage(browserTargetPkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
-                        checkBrowserGuardAsync(activePkg, uiContext)
+                        checkBrowserGuardAsync(browserTargetPkg, uiContext)
                     }
-                } else if (SocialAppCatalog.isShortFormCapablePackage(activePkg)) {
+                } else if (SocialAppCatalog.isShortFormCapablePackage(reelsTargetPkg)) {
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
                         val uiContext = extractUiContext(rootInActiveWindow)
-                        if (reelsDetector.updateConfirmedContext(activePkg, uiContext, nowElapsed)) {
-                            checkReelsLimitReachedAsync(activePkg)
+                        if (reelsDetector.updateConfirmedContext(reelsTargetPkg, uiContext, nowElapsed)) {
+                            checkReelsLimitReachedAsync(reelsTargetPkg)
                         }
                     }
                 }
@@ -264,7 +286,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
-            if (pkg in blockedSet && !container.preferences.isContentOverrideActive(now)) {
+            if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
                     if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
@@ -291,12 +313,12 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (isSettingsOrPlay) return@launch
 
             if (BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
-                !container.preferences.isContentOverrideActive(now)
+                !container.preferences.isContentOverrideActive()
             ) {
                 evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
             }
 
-            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isContentOverrideActive(now)) {
+            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isContentOverrideActive()) {
                 if (policy.isMindfulBreakActive(now)) {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
@@ -320,7 +342,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
-            if (pkg in blockedSet && !container.preferences.isContentOverrideActive(now)) {
+            if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
                     if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
@@ -349,7 +371,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             val now = System.currentTimeMillis()
-            if (container.preferences.isContentOverrideActive(now)) return@launch
+            if (container.preferences.isContentOverrideActive()) return@launch
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val currentReels = todayUsage?.dailyReelsCount ?: 0
             evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
@@ -373,7 +395,6 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!decision.blocked) return
 
         mainHandler.post {
-            if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
@@ -386,10 +407,22 @@ class GuardianAccessibilityService : AccessibilityService() {
             )
         }
 
-        val alertKey = "${decision.matchedTarget.lowercase()}_${decision.isIncognitoDetected}"
-        val prevAlert = lastBrowserAlertAt[alertKey] ?: 0L
-        if (now - prevAlert >= BROWSER_ALERT_COOLDOWN_MS && container.preferences.isChildPaired()) {
-            lastBrowserAlertAt[alertKey] = now
+        val sanitizedTarget = if (decision.matchedTarget.startsWith("search:", ignoreCase = true)) {
+            "adult search query"
+        } else {
+            decision.matchedTarget
+        }
+        val alertKey = "${sanitizedTarget.lowercase(java.util.Locale.ROOT)}_${decision.isIncognitoDetected}"
+        var shouldSendAlert = false
+        lastBrowserAlertAt.compute(alertKey) { _, prev ->
+            if (prev == null || now - prev >= BROWSER_ALERT_COOLDOWN_MS) {
+                shouldSendAlert = true
+                now
+            } else {
+                prev
+            }
+        }
+        if (shouldSendAlert && container.preferences.isChildPaired()) {
             val childId = container.preferences.getOrCreateChildDeviceId()
             val surface = if (decision.isIncognitoDetected) "Incognito / Private Mode" else "Browser"
             container.firebaseRepository.pushSecurityAlert(
@@ -401,7 +434,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     } else {
                         "Restricted Website Blocked"
                     },
-                    detail = "Blocked \"${decision.matchedTarget}\" in $surface ($pkg)",
+                    detail = "Blocked $sanitizedTarget in $surface ($pkg)",
                     timestamp = now
                 )
             )
@@ -523,11 +556,14 @@ class GuardianAccessibilityService : AccessibilityService() {
             blockPowerMenuEnabled = prefs.isBlockPowerMenuEnabled()
         )
         if (!isPowerTamper) return
-        if (nowElapsed - lastTamperActionElapsedMs < 1_200L) return
-        lastTamperActionElapsedMs = nowElapsed
+        if (nowElapsed - lastPowerMenuActionElapsedMs < 1_200L) return
+        lastPowerMenuActionElapsedMs = nowElapsed
 
         mainHandler.post {
             performGlobalAction(GLOBAL_ACTION_BACK)
+            if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
+                return@post
+            }
             val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
             val lockedOnKeyguard = km?.isKeyguardLocked == true
             if (!lockedOnKeyguard && Settings.canDrawOverlays(applicationContext)) {
@@ -569,7 +605,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             val now = System.currentTimeMillis()
-            if (container.preferences.isContentOverrideActive(now)) return@launch
+            if (container.preferences.isContentOverrideActive()) return@launch
             if (sourcePkg.isNotBlank() && currentForegroundPackage.isNotBlank() && currentForegroundPackage != sourcePkg) {
                 return@launch
             }
@@ -591,14 +627,17 @@ class GuardianAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             val now = System.currentTimeMillis()
             val dateKey = AppPreferences.todayDateKey(now)
+            if (!container.preferences.isChildPaired()) return@launch
             var updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
             val policy = container.policyDao.getPolicy()?.toDomain()
             val childId = container.preferences.getOrCreateChildDeviceId()
+            var forceRemoteSync = false
 
-            if (policy != null && !container.preferences.isContentOverrideActive(now)) {
+            if (policy != null && !container.preferences.isContentOverrideActive()) {
                 if (policy.doomscrollGuardEnabled &&
                     reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
                 ) {
+                    forceRemoteSync = true
                     val breakUntil = now + MINDFUL_BREAK_DURATION_MS
                     container.policyDao.updateMindfulBreak(breakUntil, now)
                     updated = container.dailyUsageDao.incrementDoomscrollBursts(dateKey, now)
@@ -615,9 +654,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                         )
                     }
                 } else if (updated.dailyReelsCount >= policy.reelsLimit) {
+                    forceRemoteSync = true
                     enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, updated.dailyReelsCount)
-                    if (lastReelsLimitAlertDate != dateKey && container.preferences.isChildPaired()) {
-                        lastReelsLimitAlertDate = dateKey
+                    val shouldSendLimitAlert = synchronized(reelsAlertLock) {
+                        if (lastReelsLimitAlertDate != dateKey) {
+                            lastReelsLimitAlertDate = dateKey
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldSendLimitAlert && container.preferences.isChildPaired()) {
                         container.firebaseRepository.pushSecurityAlert(
                             childDeviceId = childId,
                             alert = SecurityAlert(
@@ -631,7 +678,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (container.preferences.isChildPaired()) {
+            if (container.preferences.isChildPaired() &&
+                (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 15_000L)
+            ) {
+                lastReelRemoteSyncElapsedMs = nowElapsed
                 val networkStats = container.appNetworkUsageDao.getByDate(dateKey).map { it.toDomain() }
                 val activeAppName = container.usageStatsCollector.resolveAppLabel(currentForegroundPackage)
                 container.firebaseRepository.pushChildTelemetry(
@@ -684,6 +734,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun extractEventTexts(event: AccessibilityEvent): List<String> {
+        if (event.isPassword) return emptyList()
         val list = ArrayList<String>(4)
         event.text.forEach { cs ->
             val s = cs?.toString()?.trim()
@@ -713,18 +764,23 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
         val activeRoot = rootInActiveWindow
-        collectTree(activeRoot, viewIds, texts, classes, inputs)
+        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = 110, recycleRoot = false)
         val eventSource = runCatching { event.source }.getOrNull()
         if (eventSource != null && eventSource != activeRoot) {
-            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 40)
+            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 35, recycleRoot = true)
         }
 
         if (includeAllWindows) {
+            var remainingBudget = 80
             runCatching {
                 windows?.forEach { win ->
+                    if (remainingBudget <= 0) return@forEach
                     val winRoot = win.root ?: return@forEach
                     if (winRoot != activeRoot) {
-                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = 60)
+                        val before = texts.size + viewIds.size
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(40), recycleRoot = true)
+                        val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
+                        remainingBudget -= delta
                     }
                 }
             }
@@ -738,7 +794,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         val texts = ArrayList<String>(48)
         val classes = ArrayList<String>(24)
         val inputs = ArrayList<String>(8)
-        collectTree(root, viewIds, texts, classes, inputs)
+        collectTree(root, viewIds, texts, classes, inputs, recycleRoot = false)
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 
@@ -748,39 +804,45 @@ class GuardianAccessibilityService : AccessibilityService() {
         texts: MutableList<String>,
         classes: MutableList<String>,
         inputs: MutableList<String>,
-        maxNodes: Int = MAX_INSPECTED_NODES
+        maxNodes: Int = MAX_INSPECTED_NODES,
+        recycleRoot: Boolean = false
     ) {
         if (root == null) return
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         var visited = 0
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
         while (queue.isNotEmpty() && visited < maxNodes) {
             val (node, depth) = queue.removeFirst()
             visited++
+            val isRootNode = node === root
 
+            val isSensitiveField = runCatching { node.isPassword }.getOrDefault(false)
             val resId = node.viewIdResourceName?.takeIf { it.isNotBlank() }
             if (resId != null) viewIds.add(resId)
             val cls = node.className?.toString()?.takeIf { it.isNotBlank() }
             if (cls != null) classes.add(cls)
 
-            val txt = node.text?.toString()?.takeIf { it.isNotBlank() }
-            val desc = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-            if (txt != null) texts.add(txt)
-            if (desc != null) texts.add(desc)
+            if (!isSensitiveField) {
+                val txt = node.text?.toString()?.takeIf { it.isNotBlank() }
+                val desc = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                if (txt != null) texts.add(txt)
+                if (desc != null) texts.add(desc)
 
-            val idLower = resId?.lowercase().orEmpty()
-            val clsLower = cls?.lowercase().orEmpty()
-            val isUrlOrSearchNode = node.isEditable ||
-                clsLower.endsWith("edittext") ||
-                idLower.contains("url") ||
-                idLower.contains("omnibox") ||
-                idLower.contains("address") ||
-                idLower.contains("search") ||
-                idLower.contains("query") ||
-                idLower.contains("location_bar")
-            if (isUrlOrSearchNode && txt != null) {
-                inputs.add(txt)
+                val idLower = resId?.lowercase().orEmpty()
+                val clsLower = cls?.lowercase().orEmpty()
+                val isUrlOrSearchNode = node.isEditable ||
+                    clsLower.endsWith("edittext") ||
+                    idLower.contains("url") ||
+                    idLower.contains("omnibox") ||
+                    idLower.contains("address") ||
+                    idLower.contains("search") ||
+                    idLower.contains("query") ||
+                    idLower.contains("location_bar")
+                if (isUrlOrSearchNode && txt != null) {
+                    inputs.add(txt)
+                }
             }
 
             if (depth < MAX_INSPECTED_DEPTH) {
@@ -788,6 +850,19 @@ class GuardianAccessibilityService : AccessibilityService() {
                 for (i in 0 until count) {
                     val child = node.getChild(i) ?: continue
                     queue.add(child to depth + 1)
+                }
+            }
+            if (shouldRecycle && (!isRootNode || recycleRoot)) {
+                @Suppress("DEPRECATION")
+                runCatching { node.recycle() }
+            }
+        }
+        if (shouldRecycle) {
+            while (queue.isNotEmpty()) {
+                val (leftover, _) = queue.removeFirst()
+                if (leftover !== root || recycleRoot) {
+                    @Suppress("DEPRECATION")
+                    runCatching { leftover.recycle() }
                 }
             }
         }

@@ -129,4 +129,22 @@ class BrowserGuardDetectorTest {
         )
         assertFalse(safeNewsDecision.blocked)
     }
+
+    @Test
+    fun `blocks adult search even when benign words like research or wikipedia are appended`() {
+        val evasiveSearch = ScreenUiContext(
+            viewIds = listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view"),
+            textsAndDescriptions = listOf("porn research - Google Search"),
+            classNames = listOf("android.widget.TextView"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=porn+research")
+        )
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = "org.mozilla.firefox",
+            uiContext = evasiveSearch,
+            policy = defaultPolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue(decision.blocked)
+        assertTrue(decision.isAdultContent)
+    }
 }

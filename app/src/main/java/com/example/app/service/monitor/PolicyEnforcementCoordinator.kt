@@ -2,6 +2,7 @@ package com.example.app.service.monitor
 
 import android.content.Context
 import android.net.VpnService
+import android.provider.Settings
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.remote.FirebaseRepository
@@ -33,7 +34,31 @@ class PolicyEnforcementCoordinator(
     @Volatile
     private var bootAlertSentThisSession: Boolean = false
 
+    init {
+        overlayLockManager.onPinBruteForceAttempt = { attempts ->
+            val childId = preferences.getOrCreateChildDeviceId()
+            if (preferences.isChildPaired() && childId.isNotBlank()) {
+                scope.launch {
+                    firebaseRepository.pushSecurityAlert(
+                        childDeviceId = childId,
+                        alert = SecurityAlert(
+                            type = SecurityAlertType.TAMPER_ATTEMPT,
+                            title = "Multiple Wrong PIN Attempts",
+                            detail = "Detected $attempts consecutive incorrect Parent PIN entries on lock screen.",
+                            timestamp = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun applyPolicy(policy: ChildDevicePolicy, dailyReelsCount: Int) {
+        if (preferences.getRole() != AppRole.CHILD || !preferences.isChildPaired()) {
+            SmartControlVpnService.stop(appContext)
+            overlayLockManager.hideOverlay()
+            return
+        }
         val now = System.currentTimeMillis()
         preferences.setBootSecuritySettings(
             requirePinAfterBoot = policy.requirePinAfterBoot,
@@ -51,7 +76,7 @@ class PolicyEnforcementCoordinator(
         )
 
         if (shouldLockDevice) {
-            if (!lastLockActiveState) {
+            if (!lastLockActiveState || !Settings.canDrawOverlays(appContext)) {
                 DeviceAdminHelper.lockNow(appContext)
             }
             if (!overlayLockManager.isShowing() ||
@@ -67,6 +92,9 @@ class PolicyEnforcementCoordinator(
                 }
             }
         } else if (shouldRequireBootPin) {
+            if (!Settings.canDrawOverlays(appContext)) {
+                DeviceAdminHelper.lockNow(appContext)
+            }
             if (!overlayLockManager.isShowing() ||
                 overlayLockManager.currentMode() != LockOverlayMode.BOOT_PIN_REQUIRED
             ) {
@@ -164,7 +192,9 @@ class PolicyEnforcementCoordinator(
             requirePinAfterBoot = requirePinAfterBoot,
             pendingBootPin = preferences.isPendingBootPinVerification(),
             currentBootCount = currentBootCount,
-            lastVerifiedBootCount = preferences.getLastVerifiedBootCount()
+            lastVerifiedBootCount = preferences.getLastVerifiedBootCount(),
+            currentElapsedMs = android.os.SystemClock.elapsedRealtime(),
+            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs()
         )
     }
 
@@ -186,7 +216,9 @@ class PolicyEnforcementCoordinator(
             requirePinAfterBoot = true,
             pendingBootPin = preferences.isPendingBootPinVerification(),
             currentBootCount = currentBootCount,
-            lastVerifiedBootCount = preferences.getLastVerifiedBootCount()
+            lastVerifiedBootCount = preferences.getLastVerifiedBootCount(),
+            currentElapsedMs = android.os.SystemClock.elapsedRealtime(),
+            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs()
         )
         if (active) {
             if (!preferences.isPendingBootPinVerification()) {

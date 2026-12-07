@@ -178,4 +178,50 @@ class PinAndPolicyDomainTest {
         assertFalse("youtube.com" in policy.effectiveBlockedDomains(dailyReelsCount = 0, scheduleStudyActive = false))
         assertTrue("youtube.com" in policy.effectiveBlockedDomains(dailyReelsCount = 0, scheduleStudyActive = true))
     }
+
+    @Test
+    fun `pin hasher enforces ASCII digits and non-blank salt`() {
+        assertFalse(PinHasher.isValidPinFormat("١٢٣٤"))
+        assertFalse(PinHasher.verifyPin("4829", "", PinHasher.hashPin("4829", "salt")))
+    }
+
+    @Test
+    fun `pairing parser validates full code query boundaries and rejects wrong query keys`() {
+        assertNull(PairingPayloadParser.extractPairingCode("guardian://pair?code=1234567"))
+        assertNull(PairingPayloadParser.extractPairingCode("guardian://pair?pid=123456"))
+        assertEquals("654321", PairingPayloadParser.extractPairingCode("guardian://pair?pid=abc&code=654321"))
+    }
+
+    @Test
+    fun `domain catalog and social catalog preserve boundaries and package casing`() {
+        assertEquals("m.com", BlockedDomainsCatalog.normalizeDomain("m.com"))
+        assertEquals("facebook.com", BlockedDomainsCatalog.normalizeDomain("m.facebook.com"))
+        assertEquals("instagram.com", BlockedDomainsCatalog.normalizeDomain("WWW.INSTAGRAM.COM"))
+        assertEquals("com.MyCustom.App", SocialAppCatalog.canonicalPackageFor("com.MyCustom.App"))
+        assertEquals(SocialApp.INSTAGRAM, SocialAppCatalog.findByPackage("COM.INSTAGRAM.ANDROID"))
+    }
+
+    @Test
+    fun `effectiveBlockedDomains mirrors blocked social apps when DNS filter enabled`() {
+        val policy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            dnsFilterEnabled = true,
+            blockAdultDomains = false,
+            blockSocialWeb = false,
+            blockedPackages = setOf("com.instagram.android")
+        )
+        assertTrue("instagram.com" in policy.effectiveBlockedDomains())
+    }
+
+    @Test
+    fun `wellbeing scorer clamps negative daily reels count`() {
+        val score = WellbeingScorer.computeScore(
+            dailyReelsCount = -10,
+            reelsLimit = 50,
+            totalScreenTimeMs = 0L,
+            doomscrollBurstsToday = 0
+        )
+        assertEquals(100, score)
+    }
 }

@@ -107,6 +107,7 @@ data class ChildDevicePolicy(
     val hideAppIcon: Boolean = false,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
+    val lockUpdatedAt: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val updatedAt: Long = 0L
 ) {
@@ -153,7 +154,9 @@ data class ChildDevicePolicy(
         ) {
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
         } else {
-            for (pkg in effectiveInternetBlockedPackages()) {
+            val packagesToBlockWeb = effectiveInternetBlockedPackages() +
+                effectiveBlockedPackages(scheduleStudyActive)
+            for (pkg in packagesToBlockWeb) {
                 domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
             }
         }

@@ -251,4 +251,46 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `avoids false YouTube comment false positive and prioritizes active Instagram clips container`() {
+        val youtubeRegularVideoComments = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/watch_player"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Comment", "Subscribe"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = youtubeRegularVideoComments,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 600,
+                nowElapsedMs = 20_000L
+            )
+        )
+
+        val instagramReelsWithOffscreenTray = ScreenUiContext(
+            viewIds = listOf(
+                "com.instagram.android:id/reel_tray",
+                "com.instagram.android:id/clips_video_container"
+            ),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Original audio"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.instagram.android",
+                uiContext = instagramReelsWithOffscreenTray,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 1200,
+                nowElapsedMs = 24_000L
+            )
+        )
+    }
 }

@@ -183,4 +183,50 @@ class DnsPacketFilterTest {
         // DNS RCODE = 3 (NXDOMAIN)
         assertEquals(3, resp[51].toInt() and 0x0F)
     }
+
+    @Test
+    fun `parses IPv6 UDP DNS query preceded by Hop-by-Hop and Routing extension headers`() {
+        val questionBytes = encodeDnsQuestion("tiktok.com")
+        val dnsPayload = ByteArray(12 + questionBytes.size).apply {
+            this[0] = 0x2B
+            this[1] = 0x11
+            this[2] = 0x01
+            this[3] = 0x00
+            this[4] = 0x00
+            this[5] = 0x01
+            System.arraycopy(questionBytes, 0, this, 12, questionBytes.size)
+        }
+        val udpLen = 8 + dnsPayload.size
+        val extHeadersLen = 8 + 8 // Hop-by-Hop (0) + Routing (43)
+        val payloadLen = extHeadersLen + udpLen
+        val packet = ByteArray(40 + payloadLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x60.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(0.toShort())
+        buf.putShort(payloadLen.toShort())
+        buf.put(0.toByte()) // Next Header = Hop-by-Hop (0)
+        buf.put(64.toByte())
+        buf.put(ByteArray(16) { idx -> if (idx == 15) 1 else 0x20 })
+        buf.put(ByteArray(16) { idx -> if (idx == 15) 2 else 0x20 })
+        // Hop-by-Hop extension header (8 bytes total, Hdr Ext Len = 0 -> (0 + 1) * 8 = 8)
+        buf.put(43.toByte()) // Next Header = Routing (43)
+        buf.put(0.toByte())
+        buf.put(ByteArray(6))
+        // Routing extension header (8 bytes total)
+        buf.put(17.toByte()) // Next Header = UDP (17)
+        buf.put(0.toByte())
+        buf.put(ByteArray(6))
+        // UDP + DNS
+        buf.putShort(51234.toShort())
+        buf.putShort(53.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.putShort(0.toShort())
+        buf.put(dnsPayload)
+
+        val parsed = DnsPacketFilter.parseUdpDnsQuery(packet, packet.size)
+        assertNotNull(parsed)
+        assertEquals(6, parsed!!.ipVersion)
+        assertEquals("tiktok.com", parsed.queriedDomain)
+    }
 }

@@ -185,6 +185,9 @@ private fun ShieldGuardAppRoot(
                 ) { stage ->
                     when (stage) {
                         ChildScreenStage.PAIRING -> {
+                            BackHandler(enabled = !uiState.isPairingLoading) {
+                                childVm.switchRoleBeforePairing()
+                            }
                             ChildPairingScreen(
                                 uiState = uiState,
                                 onPairSubmitted = childVm::pairWithCodeOrQr,
@@ -193,13 +196,18 @@ private fun ShieldGuardAppRoot(
                         }
 
                         ChildScreenStage.SETUP_WIZARD -> {
-                            BackHandler(enabled = container.preferences.isChildSetupComplete()) {
+                            val isReview = container.preferences.isChildSetupComplete()
+                            BackHandler(enabled = isReview) {
                                 childVm.closeSetupReviewIfAlreadyComplete()
                             }
                             ChildSetupWizardScreen(
                                 uiState = uiState,
                                 onRefreshPermissions = childVm::refreshPermissions,
-                                onCompleteSetup = childVm::completeSetupWizard
+                                onCompleteSetup = childVm::completeSetupWizard,
+                                showBackToProtection = isReview,
+                                onBackToProtection = {
+                                    childVm.closeSetupReviewIfAlreadyComplete()
+                                }
                             )
                         }
 

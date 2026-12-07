@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,23 +91,34 @@ fun ParentAuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var email by remember(uiState.parentEmail) { mutableStateOf(uiState.parentEmail) }
-    var password by remember(uiState.parentId, uiState.authStage) { mutableStateOf("") }
-    var pin by remember(uiState.parentId, uiState.authStage) { mutableStateOf("") }
-    var nickname by remember(uiState.parentId) { mutableStateOf("") }
-    var avatarBase64 by remember(uiState.parentId) { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var email by rememberSaveable(uiState.parentEmail) { mutableStateOf(uiState.parentEmail) }
+    var password by rememberSaveable(uiState.parentId, uiState.authStage) { mutableStateOf("") }
+    var pin by rememberSaveable(uiState.parentId, uiState.authStage) { mutableStateOf("") }
+    var nickname by rememberSaveable(uiState.parentId) { mutableStateOf("") }
+    var avatarBase64 by rememberSaveable(uiState.parentId) { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = !uiState.isAuthLoading && uiState.authStage != ParentAuthStage.AUTHENTICATED) {
+        onBackToRoles()
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
+                isProcessingPhoto = true
+                photoError = null
                 val encoded = AvatarImageCodec.encodePickedImageToBase64(context, uri)
                 if (encoded != null) {
                     avatarBase64 = encoded
+                } else {
+                    photoError = "Could not load selected image."
                 }
+                isProcessingPhoto = false
             }
         }
     }
@@ -136,7 +149,10 @@ fun ParentAuthScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onBackToRoles) {
+                IconButton(
+                    enabled = !uiState.isAuthLoading,
+                    onClick = onBackToRoles
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
@@ -230,11 +246,13 @@ fun ParentAuthScreen(
                                     avatarBase64 = avatarBase64,
                                     size = 62.dp,
                                     showEditBadge = true,
-                                    onClick = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
+                                    onClick = if (!isProcessingPhoto && !uiState.isAuthLoading) {
+                                        {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                    } else null
                                 )
                                 OutlinedTextField(
                                     value = nickname,
@@ -302,7 +320,8 @@ fun ParentAuthScreen(
                             )
                         }
 
-                        if (!uiState.authError.isNullOrBlank()) {
+                        val displayAuthError = uiState.authError ?: photoError
+                        if (!displayAuthError.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(14.dp))
                             Box(
                                 modifier = Modifier
@@ -312,7 +331,7 @@ fun ParentAuthScreen(
                                     .padding(12.dp)
                             ) {
                                 Text(
-                                    text = uiState.authError,
+                                    text = displayAuthError,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFFFCA5A5)
                                 )
@@ -329,7 +348,7 @@ fun ParentAuthScreen(
                                     onRegister(email, password, pin, nickname, avatarBase64)
                                 }
                             },
-                            enabled = !uiState.isAuthLoading,
+                            enabled = !uiState.isAuthLoading && !isProcessingPhoto,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                             modifier = Modifier

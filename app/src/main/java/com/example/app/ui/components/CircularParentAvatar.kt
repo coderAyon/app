@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,11 +71,34 @@ object AvatarImageCodec {
             }.getOrNull()
         }
 
-    fun decodeBase64ToImageBitmap(base64: String?): ImageBitmap? {
+    private val decodedBitmapCache = android.util.LruCache<String, ImageBitmap>(24)
+
+    private fun cacheKey(base64: String): String = "${base64.length}:${base64.hashCode()}"
+
+    fun peekCachedBitmap(base64: String?): ImageBitmap? {
         if (base64.isNullOrBlank()) return null
+        return decodedBitmapCache.get(cacheKey(base64))
+    }
+
+    fun decodeBase64ToImageBitmap(base64: String?, maxDimPx: Int = TARGET_SIZE_PX): ImageBitmap? {
+        if (base64.isNullOrBlank()) return null
+        val key = cacheKey(base64)
+        decodedBitmapCache.get(key)?.let { return it }
         return runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide > 0 && maxSide / sampleSize > maxDimPx) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+            if (decoded != null) {
+                decodedBitmapCache.put(key, decoded)
+            }
+            decoded
         }.getOrNull()
     }
 
@@ -117,6 +142,21 @@ object AvatarImageCodec {
 }
 
 @Composable
+fun rememberDecodedBase64Bitmap(base64: String?): ImageBitmap? {
+    val cached = AvatarImageCodec.peekCachedBitmap(base64)
+    val state by produceState<ImageBitmap?>(initialValue = cached, key1 = base64) {
+        value = if (base64.isNullOrBlank()) {
+            null
+        } else {
+            AvatarImageCodec.peekCachedBitmap(base64) ?: withContext(Dispatchers.Default) {
+                AvatarImageCodec.decodeBase64ToImageBitmap(base64)
+            }
+        }
+    }
+    return state
+}
+
+@Composable
 fun CircularParentAvatar(
     nickname: String,
     avatarBase64: String,
@@ -124,9 +164,7 @@ fun CircularParentAvatar(
     showEditBadge: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
-    val imageBitmap = remember(avatarBase64) {
-        AvatarImageCodec.decodeBase64ToImageBitmap(avatarBase64)
-    }
+    val imageBitmap = rememberDecodedBase64Bitmap(avatarBase64)
     val initials = remember(nickname) {
         val parts = nickname.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         when {

@@ -136,9 +136,9 @@ class ReelsDetector(
     }
 
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
-        val ids = uiContext.viewIds.map { it.lowercase() }
-        val texts = uiContext.textsAndDescriptions.map { it.lowercase() }
-        val classes = uiContext.classNames.map { it.lowercase() }
+        val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
+        val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
+        val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
 
         val hasVerticalContainer = classes.any {
             it.contains("viewpager") || it.contains("recyclerview") || it.contains("verticalviewpager")
@@ -147,7 +147,7 @@ class ReelsDetector(
         return when (socialApp) {
             SocialApp.TIKTOK -> {
                 val excluded = texts.any {
-                    it.contains("edit profile") || it.contains("settings and privacy") || it.contains("direct messages")
+                    it == "edit profile" || it == "settings and privacy" || it == "direct messages"
                 }
                 if (excluded) return false
                 val idMatch = ids.any {
@@ -163,20 +163,20 @@ class ReelsDetector(
             }
 
             SocialApp.INSTAGRAM -> {
-                val isStoriesTray = ids.any {
-                    it.contains("reel_tray") || it.contains("stories_tray") || it.contains("story_viewer")
-                }
-                if (isStoriesTray) return false
-                val idMatch = ids.any {
+                val clipsIdsPresent = ids.any {
                     it.contains("clips_video_container") ||
                         it.contains("clips_viewer") ||
                         it.contains("clips_ufi") ||
                         it.contains("clips_") ||
                         it.contains("reel_viewer")
                 }
+                val isStoriesTray = !clipsIdsPresent && ids.any {
+                    it.contains("reel_tray") || it.contains("stories_tray") || it.contains("story_viewer")
+                }
+                if (isStoriesTray) return false
                 val textSignals = listOf("reels", "remix", "original audio", "audio", "like", "comment", "share")
                 val textHits = texts.count { text -> textSignals.any { signal -> text.contains(signal) } }
-                idMatch || (hasVerticalContainer && textHits >= 2 && texts.any { it.contains("reel") || it.contains("audio") || it.contains("remix") })
+                clipsIdsPresent || (hasVerticalContainer && textHits >= 2 && texts.any { it.contains("reel") || it.contains("audio") || it.contains("remix") })
             }
 
             SocialApp.YOUTUBE -> {
@@ -187,10 +187,9 @@ class ReelsDetector(
                         it.contains("shorts_player") ||
                         it.contains("reel_time_bar")
                 }
-                val hasShortsLabel = texts.any { it == "shorts" || it.contains("shorts") || it.contains("remix") }
-                val hasActionRail = texts.any { it.contains("dislike") || it.contains("subscribe") } &&
-                    texts.any { it.contains("comment") || it.contains("share") }
-                idMatch || (hasVerticalContainer && hasShortsLabel && hasActionRail)
+                val hasShortsLabel = texts.any { it == "shorts" || it.contains("remix") }
+                val hasShortsSpecificAction = texts.any { it.contains("remix") || it.contains("shorts_player") }
+                idMatch || (hasVerticalContainer && hasShortsLabel && hasShortsSpecificAction)
             }
 
             SocialApp.FACEBOOK -> {

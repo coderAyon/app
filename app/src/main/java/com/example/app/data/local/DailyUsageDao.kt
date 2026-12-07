@@ -58,24 +58,42 @@ interface DailyUsageDao {
         nowMs: Long
     ): DailyUsageEntity {
         val current = getByDate(date) ?: DailyUsageEntity(date = date, lastUpdatedAt = nowMs)
+        val nextTotal = maxOf(current.totalScreenTimeMs, totalScreenTimeMs)
+        val nextFb = maxOf(current.facebookTimeMs, facebookTimeMs)
+        val nextIg = maxOf(current.instagramTimeMs, instagramTimeMs)
+        val nextYt = maxOf(current.youtubeTimeMs, youtubeTimeMs)
+        val nextTt = maxOf(current.tiktokTimeMs, tiktokTimeMs)
+        val metricsChanged = nextTotal != current.totalScreenTimeMs ||
+            nextFb != current.facebookTimeMs ||
+            nextIg != current.instagramTimeMs ||
+            nextYt != current.youtubeTimeMs ||
+            nextTt != current.tiktokTimeMs
         val updated = current.copy(
-            totalScreenTimeMs = maxOf(current.totalScreenTimeMs, totalScreenTimeMs),
-            facebookTimeMs = maxOf(current.facebookTimeMs, facebookTimeMs),
-            instagramTimeMs = maxOf(current.instagramTimeMs, instagramTimeMs),
-            youtubeTimeMs = maxOf(current.youtubeTimeMs, youtubeTimeMs),
-            tiktokTimeMs = maxOf(current.tiktokTimeMs, tiktokTimeMs),
-            lastUpdatedAt = nowMs,
-            syncedToRemote = false
+            totalScreenTimeMs = nextTotal,
+            facebookTimeMs = nextFb,
+            instagramTimeMs = nextIg,
+            youtubeTimeMs = nextYt,
+            tiktokTimeMs = nextTt,
+            lastUpdatedAt = if (metricsChanged || current.lastUpdatedAt == 0L) nowMs else current.lastUpdatedAt,
+            syncedToRemote = if (metricsChanged) false else current.syncedToRemote
         )
-        upsert(updated)
+        if (metricsChanged || current.lastUpdatedAt == 0L) {
+            upsert(updated)
+        }
         return updated
     }
 
     @Query(
         "UPDATE daily_usage SET syncedToRemote = 1 " +
-            "WHERE date = :date AND dailyReelsCount = :expectedReelsCount AND doomscrollBursts = :expectedBursts"
+            "WHERE date = :date AND dailyReelsCount = :expectedReelsCount " +
+            "AND doomscrollBursts = :expectedBursts AND lastUpdatedAt = :expectedUpdatedAt"
     )
-    suspend fun markSyncedIfUnchanged(date: String, expectedReelsCount: Int, expectedBursts: Int)
+    suspend fun markSyncedIfUnchanged(
+        date: String,
+        expectedReelsCount: Int,
+        expectedBursts: Int,
+        expectedUpdatedAt: Long
+    )
 
     @Query("UPDATE daily_usage SET syncedToRemote = 1 WHERE date = :date")
     suspend fun markSynced(date: String)

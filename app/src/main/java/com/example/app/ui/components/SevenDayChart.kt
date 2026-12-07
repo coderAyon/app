@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +54,7 @@ fun SevenDayTrendCard(
     todayScreenTimeFallback: Long,
     todayDateKey: String
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0 = Reels, 1 = Screen Time (mins)
+    var mode by rememberSaveable { mutableIntStateOf(0) } // 0 = Reels, 1 = Screen Time (mins)
 
     val displayPoints = remember(logs, todayReelsFallback, todayScreenTimeFallback, todayDateKey) {
         val merged = logs.map { pt ->
@@ -127,14 +129,16 @@ fun SevenDayTrendCard(
             displayPoints.forEachIndexed { index, pt ->
                 val raw = values[index]
                 val labelText = if (mode == 0) {
-                    "${pt.dailyReelsCount}"
+                    "${pt.dailyReelsCount.coerceAtLeast(0)}"
                 } else {
-                    "${(pt.totalScreenTimeMs / 60_000L)}m"
+                    "${(pt.totalScreenTimeMs.coerceAtLeast(0L) / 60_000L)}m"
                 }
                 Text(
                     text = labelText,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (mode == 0 && pt.dailyReelsCount >= reelsLimit) CrimsonAlert else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
@@ -150,8 +154,11 @@ fun SevenDayTrendCard(
         ) {
             val count = displayPoints.size.coerceAtLeast(1)
             val slotWidth = size.width / count.toFloat()
-            val barWidth = (slotWidth * 0.46f).coerceIn(14f, 36f)
-            val corner = CornerRadius(10f, 10f)
+            val minBarPx = 8.dp.toPx()
+            val maxBarPx = 22.dp.toPx()
+            val barWidth = (slotWidth * 0.46f).coerceIn(minBarPx, maxBarPx)
+            val cornerPx = 5.dp.toPx()
+            val corner = CornerRadius(cornerPx, cornerPx)
 
             if (mode == 0 && reelsLimit > 0) {
                 val limitFraction = (reelsLimit.toFloat() / maxVal).coerceIn(0f, 1f)
@@ -160,8 +167,8 @@ fun SevenDayTrendCard(
                     color = CrimsonAlert.copy(alpha = 0.55f),
                     start = Offset(0f, limitY),
                     end = Offset(size.width, limitY),
-                    strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    strokeWidth = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
                 )
             }
 

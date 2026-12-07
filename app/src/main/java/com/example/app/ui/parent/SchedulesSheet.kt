@@ -2,6 +2,7 @@ package com.example.app.ui.parent
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,8 +32,10 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +62,8 @@ fun SchedulesSheet(
     onDismiss: () -> Unit
 ) {
     var draftRules by remember(schedules) { mutableStateOf(schedules) }
-    var editingTarget by remember { mutableStateOf<Pair<Int, Boolean>?>(null) } // index, isStartTime
+    var editingIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var editingIsStart by rememberSaveable { mutableStateOf(true) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -147,19 +151,34 @@ fun SchedulesSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { editingTarget = index to true },
+                                onClick = {
+                                    editingIndex = index
+                                    editingIsStart = true
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("From: ${ScheduleEvaluator.formatClock(rule.startHour, rule.startMinute)}")
                             }
                             OutlinedButton(
-                                onClick = { editingTarget = index to false },
+                                onClick = {
+                                    editingIndex = index
+                                    editingIsStart = false
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("To: ${ScheduleEvaluator.formatClock(rule.endHour, rule.endMinute)}")
                             }
+                        }
+
+                        if (rule.enabled && rule.startHour == rule.endHour && rule.startMinute == rule.endMinute) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Start and End times cannot match — pick different times.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrimsonAlert
+                            )
                         }
                     }
                 }
@@ -167,7 +186,14 @@ fun SchedulesSheet(
 
             Button(
                 onClick = {
-                    onSaveSchedules(draftRules)
+                    val sanitized = draftRules.map { rule ->
+                        if (rule.startHour == rule.endHour && rule.startMinute == rule.endMinute) {
+                            rule.copy(enabled = false)
+                        } else {
+                            rule
+                        }
+                    }
+                    onSaveSchedules(sanitized)
                     onDismiss()
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -181,17 +207,20 @@ fun SchedulesSheet(
         }
     }
 
-    val activeEdit = editingTarget
-    if (activeEdit != null) {
-        val (idx, isStart) = activeEdit
-        val targetRule = draftRules[idx]
+    val targetRule = draftRules.getOrNull(editingIndex)
+    if (editingIndex >= 0 && targetRule == null) {
+        editingIndex = -1
+    }
+    if (targetRule != null) {
+        val idx = editingIndex
+        val isStart = editingIsStart
         val pickerState = rememberTimePickerState(
             initialHour = if (isStart) targetRule.startHour else targetRule.endHour,
             initialMinute = if (isStart) targetRule.startMinute else targetRule.endMinute,
             is24Hour = false
         )
         AlertDialog(
-            onDismissRequest = { editingTarget = null },
+            onDismissRequest = { editingIndex = -1 },
             containerColor = SlateCard,
             title = {
                 Text(
@@ -199,31 +228,37 @@ fun SchedulesSheet(
                     color = TextPrimary
                 )
             },
-            text = { TimePicker(state = pickerState) },
+            text = {
+                Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    TimePicker(state = pickerState)
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         draftRules = draftRules.toMutableList().apply {
-                            this[idx] = if (isStart) {
-                                targetRule.copy(
-                                    startHour = pickerState.hour,
-                                    startMinute = pickerState.minute
-                                )
-                            } else {
-                                targetRule.copy(
-                                    endHour = pickerState.hour,
-                                    endMinute = pickerState.minute
-                                )
+                            if (idx in indices) {
+                                this[idx] = if (isStart) {
+                                    targetRule.copy(
+                                        startHour = pickerState.hour,
+                                        startMinute = pickerState.minute
+                                    )
+                                } else {
+                                    targetRule.copy(
+                                        endHour = pickerState.hour,
+                                        endMinute = pickerState.minute
+                                    )
+                                }
                             }
                         }
-                        editingTarget = null
+                        editingIndex = -1
                     }
                 ) {
                     Text("Set", color = IndigoSoft, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingTarget = null }) {
+                TextButton(onClick = { editingIndex = -1 }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

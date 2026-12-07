@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppNetworkUsageEntity::class,
         PendingSyncEventEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -26,6 +26,30 @@ abstract class GuardianDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: GuardianDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE policies ADD COLUMN dnsFilterEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE policies ADD COLUMN blockSocialWeb INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE policies ADD COLUMN blockAdultDomains INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE policies ADD COLUMN blockedDomainsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN doomscrollGuardEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE policies ADD COLUMN mindfulBreakUntilMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE policies ADD COLUMN schedulesJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE daily_usage ADD COLUMN doomscrollBursts INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE policies ADD COLUMN deviceManufacturer TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN deviceModel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN productName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN androidVersion TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN phoneFinish TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE policies ADD COLUMN devicePhotoBase64 TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -40,6 +64,12 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE policies ADD COLUMN lockUpdatedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): GuardianDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -47,8 +77,14 @@ abstract class GuardianDatabase : RoomDatabase() {
                     GuardianDatabase::class.java,
                     "shieldguard_guardian.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { instance = it }
             }

@@ -6,7 +6,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
+import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
 
@@ -16,7 +24,8 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        val prefs = AppPreferences(context)
+        val prefs = (context.applicationContext as? GuardianApplication)?.container?.preferences
+            ?: AppPreferences(context)
         if (prefs.isChildSetupComplete() && !prefs.isTamperBypassActive()) {
             return "ShieldGuard Device Protection is managed by a Parent PIN."
         }
@@ -26,6 +35,27 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onDisabled(context: Context, intent: Intent) {
         super.onDisabled(context, intent)
         Toast.makeText(context, "ShieldGuard Device Admin disabled", Toast.LENGTH_SHORT).show()
+        val app = context.applicationContext as? GuardianApplication ?: return
+        val prefs = app.container.preferences
+        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && !prefs.isTamperBypassActive()) {
+            val childId = prefs.getOrCreateChildDeviceId()
+            val pendingResult = goAsync()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    app.container.firebaseRepository.pushSecurityAlert(
+                        childDeviceId = childId,
+                        alert = SecurityAlert(
+                            type = SecurityAlertType.TAMPER_ATTEMPT,
+                            title = "Device Admin Disabled",
+                            detail = "ShieldGuard Device Admin was deactivated on child device without active bypass.",
+                            timestamp = System.currentTimeMillis()
+                        )
+                    )
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
     }
 }
 

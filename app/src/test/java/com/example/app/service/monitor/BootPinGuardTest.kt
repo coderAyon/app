@@ -148,4 +148,34 @@ class BootPinGuardTest {
             )
         )
     }
+
+    @Test
+    fun `detects reboot via monotonic elapsed realtime regression when BOOT_COUNT is unavailable`() {
+        assertTrue(
+            BootPinGuard.shouldRequireBootPin(
+                role = AppRole.CHILD,
+                isChildPaired = true,
+                isSetupComplete = true,
+                requirePinAfterBoot = true,
+                pendingBootPin = false,
+                currentBootCount = -1,
+                lastVerifiedBootCount = -1,
+                currentElapsedMs = 45_000L,
+                lastVerifiedElapsedMs = 300_000L
+            )
+        )
+        assertFalse(
+            BootPinGuard.shouldRequireBootPin(
+                role = AppRole.CHILD,
+                isChildPaired = true,
+                isSetupComplete = true,
+                requirePinAfterBoot = true,
+                pendingBootPin = false,
+                currentBootCount = -1,
+                lastVerifiedBootCount = -1,
+                currentElapsedMs = 450_000L,
+                lastVerifiedElapsedMs = 300_000L
+            )
+        )
+    }
 }

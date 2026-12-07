@@ -35,7 +35,8 @@ class AppContainer(context: Context) {
             policyDao = policyDao,
             dailyUsageDao = dailyUsageDao,
             networkUsageDao = appNetworkUsageDao,
-            pendingSyncEventDao = pendingSyncEventDao
+            pendingSyncEventDao = pendingSyncEventDao,
+            context = appContext
         )
     }
 

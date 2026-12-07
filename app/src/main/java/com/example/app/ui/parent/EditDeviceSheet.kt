@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import kotlinx.coroutines.launch
 fun EditDeviceSheet(
     device: ChildDeviceDashboardState,
     isSaving: Boolean,
+    errorMessage: String? = null,
     onSave: (
         childDeviceId: String,
         deviceName: String,
@@ -85,19 +87,20 @@ fun EditDeviceSheet(
     val scope = rememberCoroutineScope()
     val policy = device.policy
 
-    var deviceName by remember(policy.childDeviceId, policy.deviceName) {
+    var deviceName by rememberSaveable(policy.childDeviceId, policy.deviceName) {
         mutableStateOf(policy.deviceName)
     }
-    var productName by remember(policy.childDeviceId, policy.productName) {
+    var productName by rememberSaveable(policy.childDeviceId, policy.productName) {
         mutableStateOf(policy.productName)
     }
-    var phoneFinish by remember(policy.childDeviceId, policy.phoneFinish) {
+    var phoneFinish by rememberSaveable(policy.childDeviceId, policy.phoneFinish) {
         mutableStateOf(policy.phoneFinish)
     }
-    var photoBase64 by remember(policy.childDeviceId, policy.devicePhotoBase64) {
+    var photoBase64 by rememberSaveable(policy.childDeviceId, policy.devicePhotoBase64) {
         mutableStateOf(policy.devicePhotoBase64)
     }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -105,9 +108,12 @@ fun EditDeviceSheet(
         if (uri != null) {
             scope.launch {
                 isProcessingPhoto = true
+                photoError = null
                 val encoded = AvatarImageCodec.encodePickedImageToBase64(context, uri)
                 if (encoded != null) {
                     photoBase64 = encoded
+                } else {
+                    photoError = "Could not load selected image."
                 }
                 isProcessingPhoto = false
             }
@@ -289,6 +295,15 @@ fun EditDeviceSheet(
                         Text("Use Auto", color = CrimsonAlert)
                     }
                 }
+            }
+
+            val inlineError = photoError ?: errorMessage
+            if (!inlineError.isNullOrBlank()) {
+                Text(
+                    text = inlineError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CrimsonAlert
+                )
             }
 
             Button(

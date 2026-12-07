@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,7 @@ fun AlertsAndRequestsSheet(
     childName: String,
     alerts: List<SecurityAlert>,
     bonusRequests: List<BonusRequest>,
+    processingBonusRequestIds: Set<String> = emptySet(),
     onRespondToRequest: (BonusRequest, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -98,39 +100,44 @@ fun AlertsAndRequestsSheet(
                     color = EmeraldSafe
                 )
                 pendingRequests.forEach { req ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = EmeraldBg.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "Requesting +${req.requestedReels} Bonus Reels",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "${req.reason.ifBlank { "Extra time requested" }} • ${Formatters.formatLastSeen(req.createdAt)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(
-                                    onClick = { onRespondToRequest(req, false) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Decline", color = CrimsonAlert)
-                                }
-                                Button(
-                                    onClick = { onRespondToRequest(req, true) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Approve", fontWeight = FontWeight.Bold)
+                    key(req.id) {
+                        val isProcessing = req.id in processingBonusRequestIds
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = EmeraldBg.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = "Requesting +${req.requestedReels} Bonus Reels",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "${req.reason.ifBlank { "Extra time requested" }} • ${Formatters.formatLastSeen(req.createdAt)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onRespondToRequest(req, false) },
+                                        enabled = !isProcessing,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Decline", color = CrimsonAlert)
+                                    }
+                                    Button(
+                                        onClick = { onRespondToRequest(req, true) },
+                                        enabled = !isProcessing,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Approve", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -175,6 +182,7 @@ fun AlertsAndRequestsSheet(
                 }
             } else {
                 alerts.forEach { alert ->
+                    key(alert.id.ifBlank { "${alert.timestamp}_${alert.title}" }) {
                     val (icon, tint) = when (alert.type) {
                         SecurityAlertType.TAMPER_ATTEMPT -> Icons.Rounded.Security to CrimsonAlert
                         SecurityAlertType.WEBSITE_BLOCKED -> Icons.Rounded.PublicOff to AmberWarn
@@ -236,6 +244,7 @@ fun AlertsAndRequestsSheet(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

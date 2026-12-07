@@ -1,5 +1,8 @@
 package com.example.app.data.remote
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.app.data.local.AppNetworkUsageDao
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.DailyUsageDao
@@ -28,12 +31,14 @@ import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.WellbeingScorer
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +46,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -53,12 +60,22 @@ class FirebaseRepository(
     private val policyDao: PolicyDao,
     private val dailyUsageDao: DailyUsageDao,
     private val networkUsageDao: AppNetworkUsageDao,
-    private val pendingSyncEventDao: PendingSyncEventDao
+    private val pendingSyncEventDao: PendingSyncEventDao,
+    private val context: Context? = null
 ) {
     private val secureRandom = SecureRandom()
+    private val flushMutex = Mutex()
 
     private fun auth(): FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
     private fun firestore(): FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+
+    private fun isOnline(): Boolean {
+        val ctx = context ?: return true
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     fun currentAuthUid(): String? = auth()?.currentUser?.takeIf { !it.isAnonymous }?.uid
 
@@ -69,7 +86,15 @@ class FirebaseRepository(
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val result = firebaseAuth.signInWithEmailAndPassword(email.trim(), password).await()
         val uid = result.user?.uid ?: error("Sign-in succeeded without user ID")
-        val userDoc = db.collection(COLLECTION_USERS).document(uid).get().await()
+        val userRef = db.collection(COLLECTION_USERS).document(uid)
+        val userDoc = runCatching {
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                userRef.get(Source.SERVER).await()
+            }
+        }.getOrElse {
+            val cached = runCatching { userRef.get(Source.CACHE).await() }.getOrNull()
+            if (cached != null && cached.exists()) cached else throw it
+        }
         val pinHash = userDoc.getString("parentPinHash").orEmpty()
         val nickname = userDoc.getString("parentNickname").orEmpty()
         val avatarBase64 = userDoc.getString("parentAvatarBase64").orEmpty()
@@ -139,21 +164,36 @@ class FirebaseRepository(
     suspend fun saveParentPin(parentId: String, pin: String): Result<String> = runCatching {
         require(PinHasher.isValidPinFormat(pin)) { "Parent PIN must be 4 digits" }
         require(parentId.isNotBlank()) { "Parent account required" }
-        val pinHash = PinHasher.hashPin(pin, parentId)
-        preferences.setParentPinHash(pinHash)
-
         val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val pinHash = PinHasher.hashPin(pin, parentId)
+        val now = System.currentTimeMillis()
+        val userUpdate = mutableMapOf<String, Any>(
+            "parentPinHash" to pinHash,
+            "updatedAt" to now
+        )
+        preferences.getParentEmail().takeIf { it.isNotBlank() }?.let { userUpdate["email"] = it }
+        preferences.getParentNickname().takeIf { it.isNotBlank() }?.let { userUpdate["parentNickname"] = it }
+
         withTimeout(8_000L) {
             db.collection(COLLECTION_USERS).document(parentId)
-                .set(mapOf("parentPinHash" to pinHash, "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
+                .set(userUpdate, SetOptions.merge())
                 .await()
+
+            preferences.setParentPinHash(pinHash)
 
             val pairedDevices = db.collection(COLLECTION_DEVICES)
                 .whereEqualTo("parentId", parentId)
                 .get()
                 .await()
             for (doc in pairedDevices.documents) {
-                runCatching { doc.reference.update("parentPinHash", pinHash).await() }
+                runCatching {
+                    doc.reference.update(
+                        mapOf(
+                            "parentPinHash" to pinHash,
+                            "updatedAt" to now
+                        )
+                    ).await()
+                }
             }
         }
         pinHash
@@ -179,21 +219,46 @@ class FirebaseRepository(
     suspend fun generatePairingSession(parentId: String, pinHash: String): Result<PairingCodeSession> = runCatching {
         require(parentId.isNotBlank()) { "Parent account required" }
         val db = firestore() ?: error("Cloud Firestore is not initialized")
-        val code = String.format(Locale.US, "%06d", secureRandom.nextInt(1_000_000))
         val now = System.currentTimeMillis()
         val expiresAt = now + PAIRING_CODE_TTL_MS
-        val payload = mapOf(
-            "code" to code,
-            "parentId" to parentId,
-            "parentPinHash" to pinHash,
-            "createdAt" to now,
-            "expiresAt" to expiresAt,
-            "used" to false,
-            "claimedByDeviceId" to ""
-        )
+        var finalCode = ""
+
         try {
             withTimeout(12_000L) {
-                db.collection(COLLECTION_PAIRING_CODES).document(code).set(payload).await()
+                repeat(4) { attempt ->
+                    val candidate = String.format(Locale.US, "%06d", secureRandom.nextInt(1_000_000))
+                    val docRef = db.collection(COLLECTION_PAIRING_CODES).document(candidate)
+                    val claimed = db.runTransaction { tx ->
+                        val existing = tx.get(docRef)
+                        val existingUsed = existing.getBoolean("used") ?: false
+                        val existingExpiresAt = existing.getLong("expiresAt") ?: 0L
+                        val activeCollision = existing.exists() &&
+                            !existingUsed &&
+                            (existingExpiresAt == 0L || existingExpiresAt > now) &&
+                            attempt < 3
+                        if (activeCollision) {
+                            false
+                        } else {
+                            tx.set(
+                                docRef,
+                                mapOf(
+                                    "code" to candidate,
+                                    "parentId" to parentId,
+                                    "parentPinHash" to pinHash,
+                                    "createdAt" to now,
+                                    "expiresAt" to expiresAt,
+                                    "used" to false,
+                                    "claimedByDeviceId" to ""
+                                )
+                            )
+                            true
+                        }
+                    }.await()
+                    if (claimed) {
+                        finalCode = candidate
+                        return@withTimeout
+                    }
+                }
             }
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -201,11 +266,14 @@ class FirebaseRepository(
             }
             throw e
         }
+
+        if (finalCode.isBlank()) error("Could not allocate unique pairing code. Please try again.")
+
         PairingCodeSession(
-            code = code,
+            code = finalCode,
             parentId = parentId,
             parentPinHash = pinHash,
-            qrPayload = PairingPayloadParser.buildQrPayload(code, parentId),
+            qrPayload = PairingPayloadParser.buildQrPayload(finalCode, parentId),
             createdAt = now,
             expiresAt = expiresAt
         )
@@ -230,60 +298,72 @@ class FirebaseRepository(
         val hw = preferences.readDeviceHardwareSnapshot()
         val now = System.currentTimeMillis()
 
-        val initialPolicy = withTimeout(12_000L) {
-            db.runTransaction { tx ->
-                val snapshot = tx.get(codeRef)
-                if (!snapshot.exists()) {
-                    throw IllegalStateException("Pairing code $code was not found. Generate a new code in Parent Mode.")
-                }
-                val used = snapshot.getBoolean("used") ?: false
-                val expiresAt = snapshot.getLong("expiresAt") ?: 0L
-                if (used) {
-                    throw IllegalStateException("Pairing code $code has already been used.")
-                }
-                if (expiresAt in 1 until now) {
-                    throw IllegalStateException("Pairing code $code has expired. Generate a fresh code on the Parent phone.")
-                }
+        val initialPolicy = try {
+            withTimeout(12_000L) {
+                db.runTransaction { tx ->
+                    val snapshot = tx.get(codeRef)
+                    if (!snapshot.exists()) {
+                        throw IllegalStateException("Pairing code $code was not found. Generate a new code in Parent Mode.")
+                    }
+                    val used = snapshot.getBoolean("used") ?: false
+                    val expiresAt = snapshot.getLong("expiresAt") ?: 0L
+                    if (used) {
+                        throw IllegalStateException("Pairing code $code has already been used.")
+                    }
+                    if (expiresAt > 0L && now > expiresAt + PAIRING_CLOCK_SKEW_TOLERANCE_MS) {
+                        throw IllegalStateException("Pairing code $code has expired. Generate a fresh code on the Parent phone.")
+                    }
 
-                val parentId = snapshot.getString("parentId")?.takeIf { it.isNotBlank() }
-                    ?: PairingPayloadParser.extractParentId(rawCodeOrQr)
-                    ?: throw IllegalStateException("Pairing record missing Parent ID")
-                val parentPinHash = snapshot.getString("parentPinHash").orEmpty()
+                    val parentId = snapshot.getString("parentId")?.takeIf { it.isNotBlank() }
+                        ?: PairingPayloadParser.extractParentId(rawCodeOrQr)
+                        ?: throw IllegalStateException("Pairing record missing Parent ID")
+                    val parentPinHash = snapshot.getString("parentPinHash").orEmpty()
 
-                val policy = ChildDevicePolicy(
-                    childDeviceId = childDeviceId,
-                    parentId = parentId,
-                    deviceName = deviceName,
-                    deviceManufacturer = hw.manufacturer,
-                    deviceModel = hw.model,
-                    productName = hw.productName,
-                    androidVersion = hw.androidVersion,
-                    phoneFinish = "",
-                    devicePhotoBase64 = "",
-                    parentPinHash = parentPinHash,
-                    reelsLimit = 100,
-                    isDeviceLocked = false,
-                    studyModeEnabled = false,
-                    cutAllSocialInternet = false,
-                    blockedPackages = emptySet(),
-                    internetBlockedPackages = emptySet(),
-                    emergencyUnlockedUntilMs = 0L,
-                    updatedAt = now
-                )
-
-                tx.set(deviceRef, buildInitialDeviceDocument(policy, now))
-                tx.update(
-                    codeRef,
-                    mapOf(
-                        "used" to true,
-                        "claimedByDeviceId" to childDeviceId,
-                        "claimedAt" to now
+                    val policy = ChildDevicePolicy(
+                        childDeviceId = childDeviceId,
+                        parentId = parentId,
+                        deviceName = deviceName,
+                        deviceManufacturer = hw.manufacturer,
+                        deviceModel = hw.model,
+                        productName = hw.productName,
+                        androidVersion = hw.androidVersion,
+                        phoneFinish = "",
+                        devicePhotoBase64 = "",
+                        parentPinHash = parentPinHash,
+                        reelsLimit = 100,
+                        isDeviceLocked = false,
+                        studyModeEnabled = false,
+                        cutAllSocialInternet = false,
+                        blockedPackages = emptySet(),
+                        internetBlockedPackages = emptySet(),
+                        emergencyUnlockedUntilMs = 0L,
+                        updatedAt = now
                     )
-                )
-                policy
-            }.await()
+
+                    tx.set(deviceRef, buildInitialDeviceDocument(policy, now))
+                    tx.update(
+                        codeRef,
+                        mapOf(
+                            "used" to true,
+                            "claimedByDeviceId" to childDeviceId,
+                            "claimedAt" to now
+                        )
+                    )
+                    policy
+                }.await()
+            }
+        } catch (t: Throwable) {
+            val committed = withTimeoutOrNull(4_000L) {
+                runCatching { deviceRef.get(Source.SERVER).await() }
+                    .getOrNull()
+                    ?.let { doc -> if (doc.exists()) parsePolicy(doc) else null }
+            }
+            committed ?: throw t
         }
 
+        dailyUsageDao.clearAll()
+        networkUsageDao.clearAll()
+        pendingSyncEventDao.clearAll()
         policyDao.upsertPolicy(PolicyEntity.fromDomain(initialPolicy))
         preferences.setParentId(initialPolicy.parentId)
         preferences.setParentPinHash(initialPolicy.parentPinHash)
@@ -324,6 +404,7 @@ class FirebaseRepository(
             "hideAppIcon" to false,
             "requirePinAfterBoot" to true,
             "blockPowerMenu" to true,
+            "lockUpdatedAt" to 0L,
             "schedulesJson" to ScheduleCodec.encode(ScheduleRule.defaults()),
             "wellbeingScore" to 100,
             "pairedAt" to now,
@@ -347,20 +428,50 @@ class FirebaseRepository(
             return@callbackFlow
         }
 
-        val registration = db.collection(COLLECTION_DEVICES)
-            .whereEqualTo("parentId", parentId)
-            .addSnapshotListener { snapshots, error ->
-                if (error != null || snapshots == null) return@addSnapshotListener
-                val list = snapshots.documents.mapNotNull { doc ->
-                    runCatching { parseDashboardState(doc) }.getOrNull()
-                }
-                    .sortedBy { it.policy.deviceName }
-                if (list.isNotEmpty() || !snapshots.metadata.isFromCache) {
-                    preferences.saveCachedPairedDevices(parentId, list)
-                    trySend(list)
-                }
+        var registration: ListenerRegistration? = null
+        val regLock = Any()
+        var retryDelayMs = 4_000L
+
+        fun attachListener() {
+            synchronized(regLock) {
+                if (!isActive) return
+                registration?.remove()
+                registration = db.collection(COLLECTION_DEVICES)
+                    .whereEqualTo("parentId", parentId)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                registration?.remove()
+                                registration = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attachListener()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val list = snapshots.documents.mapNotNull { doc ->
+                            runCatching { parseDashboardState(doc) }.getOrNull()
+                        }
+                            .sortedBy { it.policy.deviceName }
+                        if (list.isNotEmpty() || !snapshots.metadata.isFromCache) {
+                            preferences.saveCachedPairedDevices(parentId, list)
+                            trySend(list)
+                        }
+                    }
             }
-        awaitClose { registration.remove() }
+        }
+        attachListener()
+        awaitClose {
+            synchronized(regLock) {
+                registration?.remove()
+                registration = null
+            }
+        }
     }
 
     fun observeChildPolicyEvents(childDeviceId: String): Flow<ChildPolicySyncEvent> = callbackFlow {
@@ -372,6 +483,16 @@ class FirebaseRepository(
 
         var registration: ListenerRegistration? = null
         val regLock = Any()
+
+        suspend fun ensureAnonAuth() {
+            val firebaseAuth = auth() ?: return
+            while (isActive && firebaseAuth.currentUser == null) {
+                val signedIn = runCatching { firebaseAuth.signInAnonymously().await() }.isSuccess
+                if (!signedIn) {
+                    delay(5_000L)
+                }
+            }
+        }
 
         fun attachListener() {
             synchronized(regLock) {
@@ -387,6 +508,7 @@ class FirebaseRepository(
                             }
                             launch {
                                 delay(5_000L)
+                                ensureAnonAuth()
                                 if (isActive) attachListener()
                             }
                             return@addSnapshotListener
@@ -401,7 +523,10 @@ class FirebaseRepository(
                             parsedPolicy = parsedPolicy
                         ) ?: return@addSnapshotListener
 
-                        if (event is ChildPolicySyncEvent.Updated) {
+                        if (event is ChildPolicySyncEvent.Updated &&
+                            preferences.isChildPaired() &&
+                            preferences.getOrCreateChildDeviceId() == childDeviceId
+                        ) {
                             if (event.policy.parentPinHash.isNotBlank()) {
                                 preferences.setParentPinHash(event.policy.parentPinHash)
                             }
@@ -415,15 +540,7 @@ class FirebaseRepository(
         }
 
         val authJob = launch {
-            val firebaseAuth = auth()
-            if (firebaseAuth != null) {
-                while (isActive && firebaseAuth.currentUser == null) {
-                    val signedIn = runCatching { firebaseAuth.signInAnonymously().await() }.isSuccess
-                    if (!signedIn) {
-                        delay(5_000L)
-                    }
-                }
-            }
+            ensureAnonAuth()
             if (isActive) {
                 attachListener()
             }
@@ -442,9 +559,11 @@ class FirebaseRepository(
             .mapNotNull { (it as? ChildPolicySyncEvent.Updated)?.policy }
 
     suspend fun setDeviceLocked(childDeviceId: String, locked: Boolean): Result<Unit> {
+        val now = System.currentTimeMillis()
         val fields = mutableMapOf<String, Any>(
             "isDeviceLocked" to locked,
-            "updatedAt" to System.currentTimeMillis()
+            "lockUpdatedAt" to now,
+            "updatedAt" to now
         )
         if (locked) {
             fields["emergencyUnlockedUntilMs"] = 0L
@@ -487,15 +606,13 @@ class FirebaseRepository(
         childDeviceId: String,
         packageName: String,
         blocked: Boolean,
-        currentBlocked: Set<String>
+        @Suppress("UNUSED_PARAMETER") currentBlocked: Set<String> = emptySet()
     ): Result<Unit> {
-        val updated = currentBlocked.toMutableSet().apply {
-            if (blocked) add(packageName) else remove(packageName)
-        }
+        val op = if (blocked) FieldValue.arrayUnion(packageName) else FieldValue.arrayRemove(packageName)
         return updateDeviceFields(
             childDeviceId,
             mapOf(
-                "blockedPackages" to updated.sorted(),
+                "blockedPackages" to op,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -505,15 +622,28 @@ class FirebaseRepository(
         childDeviceId: String,
         packageName: String,
         blocked: Boolean,
-        currentBlocked: Set<String>
+        @Suppress("UNUSED_PARAMETER") currentBlocked: Set<String> = emptySet()
     ): Result<Unit> {
-        val updated = currentBlocked.toMutableSet().apply {
-            if (blocked) add(packageName) else remove(packageName)
-        }
+        val op = if (blocked) FieldValue.arrayUnion(packageName) else FieldValue.arrayRemove(packageName)
         return updateDeviceFields(
             childDeviceId,
             mapOf(
-                "internetBlockedPackages" to updated.sorted(),
+                "internetBlockedPackages" to op,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateBlockedDomain(
+        childDeviceId: String,
+        domain: String,
+        add: Boolean
+    ): Result<Unit> {
+        val op = if (add) FieldValue.arrayUnion(domain) else FieldValue.arrayRemove(domain)
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "blockedDomains" to op,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -521,7 +651,9 @@ class FirebaseRepository(
 
     suspend fun unlinkChildDevice(childDeviceId: String): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
-        db.collection(COLLECTION_DEVICES).document(childDeviceId).delete().await()
+        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+            db.collection(COLLECTION_DEVICES).document(childDeviceId).delete().await()
+        }
     }
 
     suspend fun updateChildDeviceProfile(
@@ -621,30 +753,60 @@ class FirebaseRepository(
             awaitClose {}
             return@callbackFlow
         }
-        val reg = db.collection(COLLECTION_DEVICES)
-            .document(childDeviceId)
-            .collection(SUBCOLLECTION_SECURITY_ALERTS)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .limit(30)
-            .addSnapshotListener { snapshots, error ->
-                if (error != null || snapshots == null) return@addSnapshotListener
-                val list = snapshots.documents.mapNotNull { doc ->
-                    runCatching {
-                        val type = runCatching {
-                            SecurityAlertType.valueOf(doc.getString("type") ?: SecurityAlertType.TAMPER_ATTEMPT.name)
-                        }.getOrDefault(SecurityAlertType.TAMPER_ATTEMPT)
-                        SecurityAlert(
-                            id = doc.id,
-                            type = type,
-                            title = doc.getString("title") ?: "Security Event",
-                            detail = doc.getString("detail").orEmpty(),
-                            timestamp = doc.getLong("timestamp") ?: 0L
-                        )
-                    }.getOrNull()
-                }
-                trySend(list)
+        var reg: ListenerRegistration? = null
+        val regLock = Any()
+        var retryDelayMs = 4_000L
+
+        fun attach() {
+            synchronized(regLock) {
+                if (!isActive) return
+                reg?.remove()
+                reg = db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                    .orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(30)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                reg?.remove()
+                                reg = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attach()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val list = snapshots.documents.mapNotNull { doc ->
+                            runCatching {
+                                val type = runCatching {
+                                    SecurityAlertType.valueOf(doc.getString("type") ?: SecurityAlertType.TAMPER_ATTEMPT.name)
+                                }.getOrDefault(SecurityAlertType.TAMPER_ATTEMPT)
+                                SecurityAlert(
+                                    id = doc.id,
+                                    type = type,
+                                    title = doc.getString("title") ?: "Security Event",
+                                    detail = doc.getString("detail").orEmpty(),
+                                    timestamp = doc.getLong("timestamp") ?: 0L
+                                )
+                            }.getOrNull()
+                        }
+                        trySend(list)
+                    }
             }
-        awaitClose { reg.remove() }
+        }
+        attach()
+        awaitClose {
+            synchronized(regLock) {
+                reg?.remove()
+                reg = null
+            }
+        }
     }
 
     fun observeBonusRequests(childDeviceId: String): Flow<List<BonusRequest>> = callbackFlow {
@@ -654,31 +816,61 @@ class FirebaseRepository(
             awaitClose {}
             return@callbackFlow
         }
-        val reg = db.collection(COLLECTION_DEVICES)
-            .document(childDeviceId)
-            .collection(SUBCOLLECTION_BONUS_REQUESTS)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(15)
-            .addSnapshotListener { snapshots, error ->
-                if (error != null || snapshots == null) return@addSnapshotListener
-                val list = snapshots.documents.mapNotNull { doc ->
-                    runCatching {
-                        val status = runCatching {
-                            BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
-                        }.getOrDefault(BonusRequestStatus.PENDING)
-                        BonusRequest(
-                            id = doc.id,
-                            childDeviceId = doc.getString("childDeviceId") ?: childDeviceId,
-                            requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt(),
-                            reason = doc.getString("reason").orEmpty(),
-                            status = status,
-                            createdAt = doc.getLong("createdAt") ?: 0L
-                        )
-                    }.getOrNull()
-                }
-                trySend(list)
+        var reg: ListenerRegistration? = null
+        val regLock = Any()
+        var retryDelayMs = 4_000L
+
+        fun attach() {
+            synchronized(regLock) {
+                if (!isActive) return
+                reg?.remove()
+                reg = db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_BONUS_REQUESTS)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(15)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                reg?.remove()
+                                reg = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attach()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val list = snapshots.documents.mapNotNull { doc ->
+                            runCatching {
+                                val status = runCatching {
+                                    BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
+                                }.getOrDefault(BonusRequestStatus.PENDING)
+                                BonusRequest(
+                                    id = doc.id,
+                                    childDeviceId = doc.getString("childDeviceId") ?: childDeviceId,
+                                    requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt(),
+                                    reason = doc.getString("reason").orEmpty(),
+                                    status = status,
+                                    createdAt = doc.getLong("createdAt") ?: 0L
+                                )
+                            }.getOrNull()
+                        }
+                        trySend(list)
+                    }
             }
-        awaitClose { reg.remove() }
+        }
+        attach()
+        awaitClose {
+            synchronized(regLock) {
+                reg?.remove()
+                reg = null
+            }
+        }
     }
 
     suspend fun submitBonusRequest(
@@ -716,29 +908,36 @@ class FirebaseRepository(
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val newStatus = if (approved) BonusRequestStatus.APPROVED else BonusRequestStatus.DECLINED
+        val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
+        val reqRef = deviceRef.collection(SUBCOLLECTION_BONUS_REQUESTS).document(request.id)
+
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .collection(SUBCOLLECTION_BONUS_REQUESTS)
-                .document(request.id)
-                .update(
+            db.runTransaction { tx ->
+                val reqSnap = tx.get(reqRef)
+                val existingStatus = reqSnap.getString("status") ?: BonusRequestStatus.PENDING.name
+                if (existingStatus != BonusRequestStatus.PENDING.name) {
+                    return@runTransaction
+                }
+                val deviceSnap = if (approved) tx.get(deviceRef) else null
+                tx.update(
+                    reqRef,
                     mapOf(
                         "status" to newStatus.name,
                         "resolvedAt" to now
                     )
                 )
-                .await()
-
-            if (approved) {
-                val newLimit = (currentReelsLimit + request.requestedReels).coerceIn(1, 500)
-                updateDeviceFields(
-                    childDeviceId,
-                    mapOf(
-                        "reelsLimit" to newLimit,
-                        "updatedAt" to now
+                if (approved && deviceSnap != null && deviceSnap.exists()) {
+                    val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
+                    val newLimit = (serverLimit + request.requestedReels).coerceIn(1, 500)
+                    tx.update(
+                        deviceRef,
+                        mapOf(
+                            "reelsLimit" to newLimit,
+                            "updatedAt" to now
+                        )
                     )
-                ).getOrThrow()
-            }
+                }
+            }.await()
         }
     }
 
@@ -749,51 +948,88 @@ class FirebaseRepository(
             awaitClose {}
             return@callbackFlow
         }
-        val reg = db.collection(COLLECTION_DEVICES)
-            .document(childDeviceId)
-            .collection(SUBCOLLECTION_DAILY_LOGS)
-            .orderBy("date", Query.Direction.DESCENDING)
-            .limit(7)
-            .addSnapshotListener { snapshots, error ->
-                if (error != null || snapshots == null) return@addSnapshotListener
-                val points = snapshots.documents.mapNotNull { doc ->
-                    runCatching {
-                        val date = doc.getString("date") ?: doc.id
-                        DailyLogPoint(
-                            date = date,
-                            dailyReelsCount = (doc.getLong("dailyReelsCount") ?: 0L).toInt(),
-                            totalScreenTimeMs = doc.getLong("totalScreenTimeMs") ?: 0L,
-                            wellbeingScore = (doc.getLong("wellbeingScore") ?: 100L).toInt()
-                        )
-                    }.getOrNull()
-                }.sortedBy { it.date }
-                trySend(points)
+        var reg: ListenerRegistration? = null
+        val regLock = Any()
+        var retryDelayMs = 4_000L
+
+        fun attach() {
+            synchronized(regLock) {
+                if (!isActive) return
+                reg?.remove()
+                reg = db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_DAILY_LOGS)
+                    .orderBy("date", Query.Direction.DESCENDING)
+                    .limit(7)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                reg?.remove()
+                                reg = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attach()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val points = snapshots.documents.mapNotNull { doc ->
+                            runCatching {
+                                val date = doc.getString("date") ?: doc.id
+                                DailyLogPoint(
+                                    date = date,
+                                    dailyReelsCount = (doc.getLong("dailyReelsCount") ?: 0L).toInt(),
+                                    totalScreenTimeMs = doc.getLong("totalScreenTimeMs") ?: 0L,
+                                    wellbeingScore = (doc.getLong("wellbeingScore") ?: 100L).toInt()
+                                )
+                            }.getOrNull()
+                        }.sortedBy { it.date }
+                        trySend(points)
+                    }
             }
-        awaitClose { reg.remove() }
+        }
+        attach()
+        awaitClose {
+            synchronized(regLock) {
+                reg?.remove()
+                reg = null
+            }
+        }
     }
 
     suspend fun pushSecurityAlert(childDeviceId: String, alert: SecurityAlert) {
-        val db = firestore()
+        if (!preferences.isChildPaired() || childDeviceId.isBlank()) return
+        val db = firestore() ?: return
         val ts = if (alert.timestamp > 0L) alert.timestamp else System.currentTimeMillis()
-        if (db == null || childDeviceId.isBlank()) return
-        val sent = runCatching {
-            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
-                db.collection(COLLECTION_DEVICES)
-                    .document(childDeviceId)
-                    .collection(SUBCOLLECTION_SECURITY_ALERTS)
-                    .add(
-                        mapOf(
-                            "type" to alert.type.name,
-                            "title" to alert.title,
-                            "detail" to alert.detail,
-                            "timestamp" to ts
+        val docId = deterministicAlertId(alert.type.name, ts, alert.title, alert.detail)
+        val sent = if (isOnline()) {
+            runCatching {
+                withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                    db.collection(COLLECTION_DEVICES)
+                        .document(childDeviceId)
+                        .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                        .document(docId)
+                        .set(
+                            mapOf(
+                                "type" to alert.type.name,
+                                "title" to alert.title,
+                                "detail" to alert.detail,
+                                "timestamp" to ts
+                            )
                         )
-                    )
-                    .await()
-            }
-        }.isSuccess
+                        .await()
+                }
+            }.isSuccess
+        } else {
+            false
+        }
         if (!sent) {
             val payload = JSONObject().apply {
+                put("docId", docId)
                 put("type", alert.type.name)
                 put("title", alert.title)
                 put("detail", alert.detail)
@@ -821,10 +1057,11 @@ class FirebaseRepository(
         activeAppName: String,
         extraAppUsageMs: Map<String, Long> = emptyMap()
     ): Result<Unit> = runCatching {
-        if (!preferences.isChildPaired()) return@runCatching
+        if (!preferences.isChildPaired() || !isOnline()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
-        val socialUsageMap = dailyUsage.socialUsageMap().toMutableMap().apply {
+        val baseSocialMap = dailyUsage.socialUsageMap()
+        val fullSocialMap = baseSocialMap.toMutableMap().apply {
             for ((pkg, ms) in extraAppUsageMs) {
                 val existing = this[pkg] ?: 0L
                 if (ms > existing) {
@@ -838,7 +1075,7 @@ class FirebaseRepository(
             totalScreenTimeMs = dailyUsage.totalScreenTimeMs,
             doomscrollBurstsToday = dailyUsage.doomscrollBursts
         )
-        val serializedNetwork = networkStats.take(50).map { item ->
+        val serializedNetwork = networkStats.take(80).map { item ->
             mapOf(
                 "packageName" to item.packageName,
                 "appName" to item.appName,
@@ -855,12 +1092,18 @@ class FirebaseRepository(
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
             "doomscrollBursts" to dailyUsage.doomscrollBursts,
             "wellbeingScore" to wellbeingScore,
-            "socialAppUsageMs" to socialUsageMap,
             "networkStats" to serializedNetwork,
             "activeAppPackage" to activeAppPackage,
             "activeAppName" to activeAppName,
             "lastTelemetryAt" to now
         )
+        if (extraAppUsageMs.isNotEmpty()) {
+            summaryUpdate["socialAppUsageMs"] = fullSocialMap
+        } else {
+            for ((pkg, ms) in baseSocialMap) {
+                summaryUpdate["socialAppUsageMs.$pkg"] = ms
+            }
+        }
         if (batteryLevel in 0..100) {
             summaryUpdate["batteryLevel"] = batteryLevel
             summaryUpdate["isCharging"] = isCharging
@@ -869,51 +1112,68 @@ class FirebaseRepository(
         if (hw.model.isNotBlank()) summaryUpdate["deviceModel"] = hw.model
         if (hw.androidVersion.isNotBlank()) summaryUpdate["androidVersion"] = hw.androidVersion
 
-        // Update (rather than merge-set) with bounded timeout so offline writes don't hang telemetry
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.collection(COLLECTION_DEVICES)
                 .document(childDeviceId)
                 .update(summaryUpdate)
                 .await()
 
-            val logPayload = mapOf(
+            val logPayload = mutableMapOf<String, Any>(
                 "date" to dateKey,
                 "dailyReelsCount" to dailyUsage.dailyReelsCount,
                 "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
                 "doomscrollBursts" to dailyUsage.doomscrollBursts,
                 "wellbeingScore" to wellbeingScore,
-                "socialAppUsageMs" to socialUsageMap,
                 "networkStats" to serializedNetwork,
                 "updatedAt" to now
             )
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .collection(SUBCOLLECTION_DAILY_LOGS)
-                .document(dateKey)
-                .set(logPayload, SetOptions.merge())
-                .await()
+            if (extraAppUsageMs.isNotEmpty()) {
+                logPayload["socialAppUsageMs"] = fullSocialMap
+                db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_DAILY_LOGS)
+                    .document(dateKey)
+                    .set(logPayload, SetOptions.merge())
+                    .await()
+            } else {
+                logPayload["socialAppUsageMs"] = baseSocialMap
+                db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_DAILY_LOGS)
+                    .document(dateKey)
+                    .set(logPayload, SetOptions.merge())
+                    .await()
+            }
         }
 
-        dailyUsageDao.markSyncedIfUnchanged(dateKey, dailyUsage.dailyReelsCount, dailyUsage.doomscrollBursts)
+        dailyUsageDao.markSyncedIfUnchanged(
+            date = dateKey,
+            expectedReelsCount = dailyUsage.dailyReelsCount,
+            expectedBursts = dailyUsage.doomscrollBursts,
+            expectedUpdatedAt = dailyUsage.lastUpdatedAt
+        )
         networkUsageDao.markDateSynced(dateKey)
     }
 
     suspend fun pushEmergencyUnlock(childDeviceId: String, unlockedUntilMs: Long) {
+        val now = System.currentTimeMillis()
         val fields = mapOf(
             "isDeviceLocked" to false,
             "emergencyUnlockedUntilMs" to unlockedUntilMs,
-            "updatedAt" to System.currentTimeMillis()
+            "lockUpdatedAt" to now,
+            "updatedAt" to now
         )
-        val result = updateDeviceFields(childDeviceId, fields)
+        val result = if (isOnline()) updateDeviceFields(childDeviceId, fields) else Result.failure(IllegalStateException("Offline"))
         if (result.isFailure) {
             val payload = JSONObject().apply {
                 put("unlockedUntilMs", unlockedUntilMs)
+                put("lockUpdatedAt", now)
             }.toString()
             pendingSyncEventDao.insert(
                 PendingSyncEventEntity(
                     eventType = EVENT_EMERGENCY_UNLOCK,
                     payloadJson = payload,
-                    createdAt = System.currentTimeMillis()
+                    createdAt = now
                 )
             )
         }
@@ -931,9 +1191,14 @@ class FirebaseRepository(
         )
     }
 
-    suspend fun flushPendingEvents(childDeviceId: String) {
+    suspend fun flushPendingEvents(childDeviceId: String) = flushMutex.withLock {
         val db = firestore() ?: return
-        if (childDeviceId.isBlank() || !preferences.isChildPaired()) return
+        if (childDeviceId.isBlank() || !preferences.isChildPaired() || !isOnline()) return
+        val deviceExists = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+            runCatching { db.collection(COLLECTION_DEVICES).document(childDeviceId).get(Source.SERVER).await().exists() }.getOrNull()
+        } ?: return
+        if (!deviceExists) return
+
         val policyReelsLimit = policyDao.getPolicy()?.reelsLimit ?: 100
 
         // Flush unsynced daily usage history docs first
@@ -954,7 +1219,7 @@ class FirebaseRepository(
                 "doomscrollBursts" to entry.doomscrollBursts,
                 "wellbeingScore" to score,
                 "socialAppUsageMs" to entry.socialUsageMap(),
-                "networkStats" to networkList.take(50).map { item ->
+                "networkStats" to networkList.take(80).map { item ->
                     mapOf(
                         "packageName" to item.packageName,
                         "appName" to item.appName,
@@ -967,9 +1232,8 @@ class FirebaseRepository(
             )
             val result = runCatching {
                 withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
-                    val parentDoc = db.collection(COLLECTION_DEVICES).document(childDeviceId).get().await()
-                    if (!parentDoc.exists()) throw IllegalStateException("UNLINKED")
-                    parentDoc.reference
+                    db.collection(COLLECTION_DEVICES)
+                        .document(childDeviceId)
                         .collection(SUBCOLLECTION_DAILY_LOGS)
                         .document(entry.date)
                         .set(payload, SetOptions.merge())
@@ -977,18 +1241,26 @@ class FirebaseRepository(
                 }
             }
             if (result.isSuccess) {
-                dailyUsageDao.markSyncedIfUnchanged(entry.date, entry.dailyReelsCount, entry.doomscrollBursts)
+                dailyUsageDao.markSyncedIfUnchanged(
+                    date = entry.date,
+                    expectedReelsCount = entry.dailyReelsCount,
+                    expectedBursts = entry.doomscrollBursts,
+                    expectedUpdatedAt = entry.lastUpdatedAt
+                )
                 networkUsageDao.markDateSynced(entry.date)
-            } else if (result.exceptionOrNull()?.message == "UNLINKED") {
-                return
             }
         }
 
         // Flush queued command/alert events
         val events = pendingSyncEventDao.getAll()
         val nowMs = System.currentTimeMillis()
+        val staleCutoffMs = nowMs - 7L * 24L * 3_600_000L
         for (event in events) {
             if (!preferences.isChildPaired()) break
+            if (event.createdAt < staleCutoffMs) {
+                pendingSyncEventDao.deleteById(event.id)
+                continue
+            }
             val json = runCatching { JSONObject(event.payloadJson) }.getOrNull()
             if (json == null) {
                 pendingSyncEventDao.deleteById(event.id)
@@ -999,6 +1271,7 @@ class FirebaseRepository(
                     when (event.eventType) {
                         EVENT_EMERGENCY_UNLOCK -> {
                             val until = json.optLong("unlockedUntilMs", 0L)
+                            val lockTs = json.optLong("lockUpdatedAt", System.currentTimeMillis())
                             if (until > nowMs) {
                                 db.collection(COLLECTION_DEVICES)
                                     .document(childDeviceId)
@@ -1006,6 +1279,7 @@ class FirebaseRepository(
                                         mapOf(
                                             "isDeviceLocked" to false,
                                             "emergencyUnlockedUntilMs" to until,
+                                            "lockUpdatedAt" to lockTs,
                                             "updatedAt" to System.currentTimeMillis()
                                         )
                                     )
@@ -1013,29 +1287,43 @@ class FirebaseRepository(
                             }
                         }
                         EVENT_TAMPER_ALERT -> {
+                            val ts = json.optLong("timestamp", event.createdAt)
+                            val detail = json.optString("detail")
+                            val docId = json.optString("docId").ifBlank {
+                                deterministicAlertId(SecurityAlertType.TAMPER_ATTEMPT.name, ts, "Settings Tamper Blocked", detail)
+                            }
                             db.collection(COLLECTION_DEVICES)
                                 .document(childDeviceId)
                                 .collection(SUBCOLLECTION_SECURITY_ALERTS)
-                                .add(
+                                .document(docId)
+                                .set(
                                     mapOf(
                                         "type" to SecurityAlertType.TAMPER_ATTEMPT.name,
                                         "title" to "Settings Tamper Blocked",
-                                        "detail" to json.optString("detail"),
-                                        "timestamp" to json.optLong("timestamp", event.createdAt)
+                                        "detail" to detail,
+                                        "timestamp" to ts
                                     )
                                 )
                                 .await()
                         }
                         EVENT_SECURITY_ALERT -> {
+                            val type = json.optString("type", SecurityAlertType.TAMPER_ATTEMPT.name)
+                            val title = json.optString("title", "Security Event")
+                            val detail = json.optString("detail")
+                            val ts = json.optLong("timestamp", event.createdAt)
+                            val docId = json.optString("docId").ifBlank {
+                                deterministicAlertId(type, ts, title, detail)
+                            }
                             db.collection(COLLECTION_DEVICES)
                                 .document(childDeviceId)
                                 .collection(SUBCOLLECTION_SECURITY_ALERTS)
-                                .add(
+                                .document(docId)
+                                .set(
                                     mapOf(
-                                        "type" to json.optString("type", SecurityAlertType.TAMPER_ATTEMPT.name),
-                                        "title" to json.optString("title", "Security Event"),
-                                        "detail" to json.optString("detail"),
-                                        "timestamp" to json.optLong("timestamp", event.createdAt)
+                                        "type" to type,
+                                        "title" to title,
+                                        "detail" to detail,
+                                        "timestamp" to ts
                                     )
                                 )
                                 .await()
@@ -1044,12 +1332,19 @@ class FirebaseRepository(
                     }
                 }
             }
-            val err = result.exceptionOrNull()
-            val isNotFound = (err as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.NOT_FOUND
-            if (result.isSuccess || isNotFound) {
+            val code = (result.exceptionOrNull() as? FirebaseFirestoreException)?.code
+            val shouldDrop = result.isSuccess ||
+                code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (shouldDrop) {
                 pendingSyncEventDao.deleteById(event.id)
             }
         }
+    }
+
+    private fun deterministicAlertId(type: String, ts: Long, title: String, detail: String): String {
+        val hash = "$type|$title|$detail".hashCode().toUInt().toString(16)
+        return "alert_${type}_${ts}_$hash"
     }
 
     private suspend fun updateDeviceFields(childDeviceId: String, fields: Map<String, Any>): Result<Unit> = runCatching {
@@ -1100,6 +1395,7 @@ class FirebaseRepository(
             hideAppIcon = doc.getBoolean("hideAppIcon") ?: false,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
+            lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )
@@ -1109,7 +1405,9 @@ class FirebaseRepository(
         val policy = parsePolicy(doc) ?: return null
         val todayKey = AppPreferences.todayDateKey()
         val remoteDateKey = doc.getString("currentDateKey") ?: todayKey
-        val isToday = remoteDateKey == todayKey
+        val lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L
+        val isToday = remoteDateKey == todayKey ||
+            (lastTelemetryAt > 0L && AppPreferences.todayDateKey(lastTelemetryAt) == todayKey)
 
         val reelsCount = if (isToday) (doc.getLong("dailyReelsCount") ?: 0L).toInt() else 0
         val totalScreenTime = if (isToday) (doc.getLong("totalScreenTimeMs") ?: 0L) else 0L
@@ -1197,6 +1495,7 @@ class FirebaseRepository(
         private const val EVENT_TAMPER_ALERT = "TAMPER_ALERT"
         private const val EVENT_SECURITY_ALERT = "SECURITY_ALERT"
         private const val PAIRING_CODE_TTL_MS = 15 * 60_000L
+        private const val PAIRING_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000L
         private const val FIRESTORE_WRITE_TIMEOUT_MS = 4_500L
     }
 }

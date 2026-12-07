@@ -38,6 +38,7 @@ data class PolicyEntity(
     val hideAppIcon: Boolean = false,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
+    val lockUpdatedAt: Long = 0L,
     val schedulesJson: String = "",
     val updatedAt: Long
 ) {
@@ -69,6 +70,7 @@ data class PolicyEntity(
             hideAppIcon = hideAppIcon,
             requirePinAfterBoot = requirePinAfterBoot,
             blockPowerMenu = blockPowerMenu,
+            lockUpdatedAt = lockUpdatedAt,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = updatedAt
         )
@@ -106,6 +108,7 @@ data class PolicyEntity(
                 hideAppIcon = policy.hideAppIcon,
                 requirePinAfterBoot = policy.requirePinAfterBoot,
                 blockPowerMenu = policy.blockPowerMenu,
+                lockUpdatedAt = policy.lockUpdatedAt,
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
                 updatedAt = policy.updatedAt
             )

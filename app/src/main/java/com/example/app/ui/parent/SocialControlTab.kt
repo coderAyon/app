@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,9 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +95,7 @@ private data class ManagedAppRowModel(
     val isCatalogSocial: Boolean
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SocialControlTab(
     child: ChildDeviceDashboardState,
@@ -98,14 +103,17 @@ fun SocialControlTab(
     onToggleAppLock: (String, Boolean) -> Unit
 ) {
     val policy = child.policy
-    var draftLimit by remember(policy.childDeviceId) {
+    var draftLimit by rememberSaveable(policy.childDeviceId) {
         mutableIntStateOf(policy.reelsLimit.coerceIn(1, 500))
     }
-    var numberText by remember(policy.childDeviceId) {
+    var numberText by rememberSaveable(policy.childDeviceId) {
         mutableStateOf(policy.reelsLimit.coerceIn(1, 500).toString())
     }
-    var searchQuery by remember(policy.childDeviceId) { mutableStateOf("") }
-    var selectedFilter by remember(policy.childDeviceId) { mutableStateOf(AppFilterTab.ALL) }
+    var searchQuery by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
+    var selectedFilter by rememberSaveable(policy.childDeviceId) { mutableStateOf(AppFilterTab.ALL) }
+    val expandedBlockedPackages = remember(policy.blockedPackages) {
+        SocialAppCatalog.expandWithAliases(policy.blockedPackages)
+    }
 
     LaunchedEffect(policy.reelsLimit) {
         val synced = policy.reelsLimit.coerceIn(1, 500)
@@ -240,9 +248,10 @@ fun SocialControlTab(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 listOf(25, 50, 100, 200).forEach { preset ->
                     FilterChip(
@@ -380,7 +389,8 @@ fun SocialControlTab(
             }
         } else {
             filteredApps.forEach { app ->
-                val explicitlyBlocked = app.packageName in policy.blockedPackages
+                key(app.packageName) {
+                val explicitlyBlocked = app.packageName in expandedBlockedPackages
                 val blockedByStudyMode = policy.studyModeEnabled && app.isCatalogSocial
                 val effectiveBlocked = explicitlyBlocked || blockedByStudyMode
                 val isAppOn = !effectiveBlocked
@@ -478,6 +488,7 @@ fun SocialControlTab(
                             )
                         )
                     }
+                }
                 }
             }
         }

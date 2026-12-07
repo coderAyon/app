@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -16,6 +17,24 @@ interface AppNetworkUsageDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<AppNetworkUsageEntity>)
+
+    @Transaction
+    suspend fun upsertPreservingMax(items: List<AppNetworkUsageEntity>) {
+        if (items.isEmpty()) return
+        val existingMap = getByDate(items.first().date).associateBy { it.packageName }
+        val merged = items.map { item ->
+            val prev = existingMap[item.packageName]
+            if (prev == null) {
+                item
+            } else {
+                item.copy(
+                    wifiBytes = maxOf(prev.wifiBytes, item.wifiBytes),
+                    mobileBytes = maxOf(prev.mobileBytes, item.mobileBytes)
+                )
+            }
+        }
+        upsertAll(merged)
+    }
 
     @Query("UPDATE app_network_usage SET syncedToRemote = 1 WHERE date = :date")
     suspend fun markDateSynced(date: String)

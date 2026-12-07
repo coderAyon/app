@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -37,9 +39,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
+import com.example.app.domain.model.BlockedDomainsCatalog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +76,8 @@ fun NetworkMonitorTab(
     onRemoveBlockedDomain: (String) -> Unit
 ) {
     val policy = child.policy
-    var domainInput by remember { mutableStateOf("") }
+    var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
+    val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
     val statsList = if (child.appNetworkStats.isNotEmpty()) {
         child.appNetworkStats
@@ -191,7 +197,10 @@ fun NetworkMonitorTab(
 
             if (policy.dnsFilterEnabled) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
                         selected = policy.blockSocialWeb,
                         onClick = {
@@ -228,6 +237,16 @@ fun NetworkMonitorTab(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                val submitDomain = {
+                    val normalized = BlockedDomainsCatalog.normalizeDomain(domainInput)
+                    if (normalized.isNotBlank()) {
+                        onAddBlockedDomain(normalized)
+                        domainInput = ""
+                    } else if (domainInput.isNotBlank()) {
+                        onAddBlockedDomain(domainInput)
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -238,6 +257,8 @@ fun NetworkMonitorTab(
                         onValueChange = { domainInput = it },
                         placeholder = { Text("Block site (e.g. reddit.com)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitDomain() }),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ElectricIndigo,
                             unfocusedBorderColor = SlateBorder,
@@ -247,14 +268,7 @@ fun NetworkMonitorTab(
                         modifier = Modifier.weight(1f)
                     )
 
-                    IconButton(
-                        onClick = {
-                            if (domainInput.isNotBlank()) {
-                                onAddBlockedDomain(domainInput)
-                                domainInput = ""
-                            }
-                        }
-                    ) {
+                    IconButton(onClick = submitDomain) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Add domain",
@@ -295,10 +309,11 @@ fun NetworkMonitorTab(
         )
 
         statsList.forEach { app ->
-            val socialApp = SocialAppCatalog.findByPackage(app.packageName)
-            val isExplicitlyBlocked = app.packageName in policy.internetBlockedPackages
-            val isEffectiveBlocked = isExplicitlyBlocked ||
-                (socialApp != null && policy.cutAllSocialInternet)
+            key(app.packageName) {
+                val socialApp = SocialAppCatalog.findByPackage(app.packageName)
+                val isExplicitlyBlocked = app.packageName in expandedInternetBlocked
+                val isEffectiveBlocked = isExplicitlyBlocked ||
+                    (socialApp != null && policy.cutAllSocialInternet)
 
             GuardianCard(
                 borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.65f) else SlateBorder
@@ -401,6 +416,7 @@ fun NetworkMonitorTab(
                         )
                     }
                 }
+            }
             }
         }
 

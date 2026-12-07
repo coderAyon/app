@@ -31,8 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -195,6 +198,8 @@ fun PairChildSheet(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                var copiedJustNow by remember { mutableStateOf(false) }
+                val copyScope = rememberCoroutineScope()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -203,6 +208,11 @@ fun PairChildSheet(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("Pairing Code", session.code))
+                            copiedJustNow = true
+                            copyScope.launch {
+                                delay(2_000L)
+                                copiedJustNow = false
+                            }
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
@@ -213,7 +223,7 @@ fun PairChildSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text("Copy Code")
+                        Text(if (copiedJustNow) "Copied!" else "Copy Code")
                     }
 
                     Button(

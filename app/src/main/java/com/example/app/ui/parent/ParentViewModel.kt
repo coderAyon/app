@@ -18,6 +18,7 @@ import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -61,6 +63,8 @@ data class ParentUiState(
     val editingChildDeviceId: String? = null,
     val isSavingProfile: Boolean = false,
     val isSavingDeviceProfile: Boolean = false,
+    val deviceProfileError: String? = null,
+    val processingBonusRequestIds: Set<String> = emptySet(),
     val securityAlerts: List<SecurityAlert> = emptyList(),
     val bonusRequests: List<BonusRequest> = emptyList(),
     val sevenDayLogs: List<DailyLogPoint> = emptyList(),
@@ -89,60 +93,74 @@ class ParentViewModel(
     private val _localState = MutableStateFlow(initialState())
     private val parentIdFlow = MutableStateFlow(_localState.value.parentId)
 
+    private var authJob: Job? = null
+    private var pinVerifyJob: Job? = null
+
     @Volatile
     private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
 
-    private val remoteDevicesWithPresence: Flow<List<ChildDeviceDashboardState>> =
+    @Volatile
+    private var pairSheetOpenedAtMs: Long = 0L
+
+    private val remoteDevicesBaseFlow: Flow<List<ChildDeviceDashboardState>> =
         parentIdFlow.flatMapLatest { pid ->
             if (pid.isBlank()) {
                 flowOf(emptyList())
             } else {
-                firebaseRepository.observePairedDevices(pid).flatMapLatest { devices ->
-                    if (devices.isEmpty()) {
-                        flowOf(emptyList())
-                    } else {
-                        val presenceFlows: List<Flow<Pair<String, ChildPresence>>> =
-                            devices.map { item ->
-                                val id = item.policy.childDeviceId
-                                presenceManager.observeChildPresence(id)
-                                    .map { p -> id to p }
-                                    .onStart { emit(id to item.presence) }
-                            }
-                        combine(presenceFlows) { presenceArray ->
-                            val presenceById = presenceArray.toMap()
-                            devices.map { item ->
-                                val rtdb = presenceById[item.policy.childDeviceId]
-                                if (rtdb != null) {
-                                    item.copy(
-                                        presence = item.presence.copy(
-                                            online = rtdb.online,
-                                            lastSeen = if (rtdb.lastSeen > 0L) rtdb.lastSeen else item.presence.lastSeen,
-                                            batteryLevel = if (rtdb.batteryLevel >= 0) rtdb.batteryLevel else item.presence.batteryLevel,
-                                            isCharging = rtdb.isCharging,
-                                            activeAppPackage = rtdb.activeAppPackage.ifBlank { item.presence.activeAppPackage },
-                                            activeAppName = rtdb.activeAppName.ifBlank { item.presence.activeAppName }
-                                        )
-                                    )
-                                } else {
-                                    item
-                                }
-                            }
+                firebaseRepository.observePairedDevices(pid)
+                    .onStart { emit(preferences.getCachedPairedDevices(pid)) }
+            }
+        }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
+
+    private val childPresenceMapFlow: Flow<Map<String, ChildPresence>> =
+        remoteDevicesBaseFlow
+            .map { devices -> devices.map { it.policy.childDeviceId }.distinct().sorted() }
+            .distinctUntilChanged()
+            .flatMapLatest { ids ->
+                if (ids.isEmpty()) {
+                    flowOf(emptyMap())
+                } else {
+                    combine(
+                        ids.map { id ->
+                            presenceManager.observeChildPresence(id).map { p -> id to p }
                         }
-                    }
-                }.onStart {
-                    emit(preferences.getCachedPairedDevices(pid))
+                    ) { pairs -> pairs.toMap() }
                 }
             }
-        }.onStart { emit(emptyList()) }
+            .onStart { emit(emptyMap()) }
+            .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
+
+    private val remoteDevicesWithPresence: Flow<List<ChildDeviceDashboardState>> =
+        combine(remoteDevicesBaseFlow, childPresenceMapFlow) { devices, presenceById ->
+            devices.map { item ->
+                val rtdb = presenceById[item.policy.childDeviceId]
+                if (rtdb != null) {
+                    item.copy(
+                        presence = item.presence.copy(
+                            online = rtdb.online,
+                            lastSeen = if (rtdb.lastSeen > 0L) rtdb.lastSeen else item.presence.lastSeen,
+                            batteryLevel = if (rtdb.batteryLevel >= 0) rtdb.batteryLevel else item.presence.batteryLevel,
+                            isCharging = rtdb.isCharging,
+                            activeAppPackage = rtdb.activeAppPackage.ifBlank { item.presence.activeAppPackage },
+                            activeAppName = rtdb.activeAppName.ifBlank { item.presence.activeAppName }
+                        )
+                    )
+                } else {
+                    item
+                }
+            }
+        }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
     private val activeSelectedChildIdFlow: Flow<String> = combine(
-        _localState.map { it.selectedChildId },
-        remoteDevicesWithPresence
+        _localState.map { it.selectedChildId }.distinctUntilChanged(),
+        remoteDevicesBaseFlow
     ) { picked, devices ->
         val fallback = picked.ifBlank { preferences.getSelectedChildId() }
         devices.firstOrNull { it.policy.childDeviceId == fallback }?.policy?.childDeviceId
             ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
-    }.distinctUntilChanged()
+    }
+        .distinctUntilChanged()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
     private val alertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSecurityAlerts(cid)
@@ -156,6 +174,17 @@ class ParentViewModel(
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSevenDayLogs(cid)
     }.onStart { emit(emptyList()) }
 
+    private val pairAutoCloseFlow: Flow<List<ChildDeviceDashboardState>> = _localState
+        .map { it.showPairSheet }
+        .distinctUntilChanged()
+        .flatMapLatest { showing ->
+            if (!showing) {
+                flowOf(emptyList())
+            } else {
+                remoteDevicesBaseFlow
+            }
+        }
+
     val uiState: StateFlow<ParentUiState> = combine(
         _localState,
         remoteDevicesWithPresence,
@@ -167,9 +196,15 @@ class ParentViewModel(
         val effectiveSelection = devices.firstOrNull { it.policy.childDeviceId == savedSelection }
             ?.policy?.childDeviceId
             ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
+
+        val hasDevices = effectiveSelection.isNotBlank()
         state.copy(
             pairedDevices = devices,
             selectedChildId = effectiveSelection,
+            showAlertsSheet = if (hasDevices) state.showAlertsSheet else false,
+            showSchedulesSheet = if (hasDevices) state.showSchedulesSheet else false,
+            showAllDevicesSheet = if (devices.isNotEmpty()) state.showAllDevicesSheet else false,
+            editingChildDeviceId = if (hasDevices) state.editingChildDeviceId else null,
             securityAlerts = alerts,
             bonusRequests = requests,
             sevenDayLogs = logs
@@ -182,30 +217,29 @@ class ParentViewModel(
 
     init {
         viewModelScope.launch {
-            uiState.map { it.pairedDevices }
-                .distinctUntilChanged()
-                .collect { devices ->
-                    if (!_localState.value.showPairSheet) return@collect
-                    val newlyPaired = devices.firstOrNull {
-                        it.policy.childDeviceId !in deviceIdsSnapshotBeforePair
-                    } ?: return@collect
+            pairAutoCloseFlow.collect { devices ->
+                if (!_localState.value.showPairSheet || devices.isEmpty()) return@collect
+                val newlyPaired = devices.firstOrNull { dev ->
+                    dev.policy.childDeviceId !in deviceIdsSnapshotBeforePair &&
+                        (deviceIdsSnapshotBeforePair.isNotEmpty() || dev.policy.updatedAt >= pairSheetOpenedAtMs - 10_000L)
+                } ?: return@collect
 
-                    deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
-                    preferences.setSelectedChildId(newlyPaired.policy.childDeviceId)
-                    _localState.update {
-                        it.copy(
-                            selectedChildId = newlyPaired.policy.childDeviceId,
-                            showPairSheet = false,
-                            pairingSession = null,
-                            statusBanner = "${newlyPaired.policy.deviceName} paired!"
-                        )
-                    }
+                deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
+                preferences.setSelectedChildId(newlyPaired.policy.childDeviceId)
+                _localState.update {
+                    it.copy(
+                        selectedChildId = newlyPaired.policy.childDeviceId,
+                        showPairSheet = false,
+                        pairingSession = null,
+                        statusBanner = "${newlyPaired.policy.deviceName} paired!"
+                    )
                 }
+            }
         }
     }
 
     private fun initialState(): ParentUiState {
-        val uid = firebaseRepository.currentAuthUid() ?: preferences.getParentId()
+        val uid = firebaseRepository.currentAuthUid().orEmpty()
         val email = preferences.getParentEmail()
         val pinHash = preferences.getParentPinHash()
         val stage = when {
@@ -228,7 +262,8 @@ class ParentViewModel(
             _localState.update { it.copy(authError = "Enter a valid email and at least 6-character password.") }
             return
         }
-        viewModelScope.launch {
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
             _localState.update { it.copy(isAuthLoading = true, authError = null) }
             firebaseRepository.signInParent(email, password)
                 .onSuccess { (uid, pinHash) ->
@@ -271,7 +306,8 @@ class ParentViewModel(
             _localState.update { it.copy(authError = "Enter a 4-digit numeric Parent PIN.") }
             return
         }
-        viewModelScope.launch {
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
             _localState.update { it.copy(isAuthLoading = true, authError = null) }
             firebaseRepository.registerParent(email, password, pin, nickname, avatarBase64)
                 .onSuccess { uid ->
@@ -308,11 +344,11 @@ class ParentViewModel(
     }
 
     fun openEditDeviceSheet(childDeviceId: String) {
-        _localState.update { it.copy(editingChildDeviceId = childDeviceId) }
+        _localState.update { it.copy(editingChildDeviceId = childDeviceId, deviceProfileError = null) }
     }
 
     fun closeEditDeviceSheet() {
-        _localState.update { it.copy(editingChildDeviceId = null) }
+        _localState.update { it.copy(editingChildDeviceId = null, deviceProfileError = null) }
     }
 
     fun saveChildDeviceProfile(
@@ -323,7 +359,7 @@ class ParentViewModel(
         devicePhotoBase64: String
     ) {
         viewModelScope.launch {
-            _localState.update { it.copy(isSavingDeviceProfile = true) }
+            _localState.update { it.copy(isSavingDeviceProfile = true, deviceProfileError = null) }
             firebaseRepository.updateChildDeviceProfile(
                 childDeviceId = childDeviceId,
                 deviceName = deviceName,
@@ -335,6 +371,7 @@ class ParentViewModel(
                     it.copy(
                         isSavingDeviceProfile = false,
                         editingChildDeviceId = null,
+                        deviceProfileError = null,
                         statusBanner = "Device preview updated"
                     )
                 }
@@ -342,6 +379,7 @@ class ParentViewModel(
                 _localState.update {
                     it.copy(
                         isSavingDeviceProfile = false,
+                        deviceProfileError = err.localizedMessage ?: "Failed to update device preview",
                         statusBanner = err.localizedMessage ?: "Failed to update device preview"
                     )
                 }
@@ -409,6 +447,7 @@ class ParentViewModel(
     }
 
     fun verifyParentPin(pin: String) {
+        if (_localState.value.isAuthLoading) return
         val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
         val expected = preferences.getParentPinHash()
         if (PinHasher.verifyPin(pin, pid, expected)) {
@@ -422,12 +461,15 @@ class ParentViewModel(
         }
 
         // Fall back cleanly to Firestore parentPinHash in case local PIN hash was stale/cleared
-        viewModelScope.launch {
+        pinVerifyJob?.cancel()
+        pinVerifyJob = viewModelScope.launch {
+            _localState.update { it.copy(isAuthLoading = true, pinError = null) }
             val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
             if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
                 preferences.setParentPinHash(remoteHash)
                 _localState.update {
                     it.copy(
+                        isAuthLoading = false,
                         authStage = ParentAuthStage.AUTHENTICATED,
                         pinError = null
                     )
@@ -435,12 +477,18 @@ class ParentViewModel(
             } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
                 _localState.update {
                     it.copy(
+                        isAuthLoading = false,
                         authStage = ParentAuthStage.CREATE_PIN,
                         pinError = null
                     )
                 }
             } else {
-                _localState.update { it.copy(pinError = "Incorrect 4-digit Parent PIN") }
+                _localState.update {
+                    it.copy(
+                        isAuthLoading = false,
+                        pinError = "Incorrect 4-digit Parent PIN"
+                    )
+                }
             }
         }
     }
@@ -452,12 +500,9 @@ class ParentViewModel(
 
     fun openPairSheet() {
         deviceIdsSnapshotBeforePair = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
-        _localState.update { it.copy(showPairSheet = true) }
-        if (_localState.value.pairingSession == null ||
-            _localState.value.pairingSession!!.expiresAt <= System.currentTimeMillis()
-        ) {
-            regeneratePairingCode()
-        }
+        pairSheetOpenedAtMs = System.currentTimeMillis()
+        _localState.update { it.copy(showPairSheet = true, pairingError = null) }
+        regeneratePairingCode()
     }
 
     fun closePairSheet() {
@@ -609,6 +654,17 @@ class ParentViewModel(
             firebaseRepository.unlinkChildDevice(child.policy.childDeviceId)
                 .onSuccess {
                     preferences.removeCachedPairedDevice(parentId, child.policy.childDeviceId)
+                    if (preferences.getSelectedChildId() == child.policy.childDeviceId) {
+                        preferences.setSelectedChildId("")
+                    }
+                    _localState.update { state ->
+                        state.copy(
+                            selectedChildId = if (state.selectedChildId == child.policy.childDeviceId) "" else state.selectedChildId,
+                            showAlertsSheet = false,
+                            showSchedulesSheet = false,
+                            editingChildDeviceId = if (state.editingChildDeviceId == child.policy.childDeviceId) null else state.editingChildDeviceId
+                        )
+                    }
                     showBanner("${child.policy.deviceName} unlinked")
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to unlink device") }
@@ -663,19 +719,34 @@ class ParentViewModel(
     }
 
     fun respondToBonusRequest(request: BonusRequest, approved: Boolean) {
-        val child = uiState.value.selectedChild ?: return
+        if (request.id in _localState.value.processingBonusRequestIds) return
+        val selectedChild = uiState.value.selectedChild
+        val targetChildId = request.childDeviceId.ifBlank {
+            selectedChild?.policy?.childDeviceId.orEmpty()
+        }
+        if (targetChildId.isBlank()) return
+        val currentLimit = uiState.value.pairedDevices
+            .firstOrNull { it.policy.childDeviceId == targetChildId }
+            ?.policy?.reelsLimit ?: selectedChild?.policy?.reelsLimit ?: 100
+
         viewModelScope.launch {
+            _localState.update {
+                it.copy(processingBonusRequestIds = it.processingBonusRequestIds + request.id)
+            }
             firebaseRepository.respondToBonusRequest(
-                childDeviceId = child.policy.childDeviceId,
+                childDeviceId = targetChildId,
                 request = request,
                 approved = approved,
-                currentReelsLimit = child.policy.reelsLimit
+                currentReelsLimit = currentLimit
             ).onSuccess {
                 showBanner(
                     if (approved) "Approved +${request.requestedReels} bonus Reels"
                     else "Bonus request declined"
                 )
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to respond to request") }
+            _localState.update {
+                it.copy(processingBonusRequestIds = it.processingBonusRequestIds - request.id)
+            }
         }
     }
 
@@ -704,24 +775,27 @@ class ParentViewModel(
             showBanner("Enter a valid domain like example.com")
             return
         }
-        val updated = child.policy.blockedDomains + normalized
-        updateDnsShield(
-            enabled = true,
-            blockSocialWeb = child.policy.blockSocialWeb,
-            blockAdultDomains = child.policy.blockAdultDomains,
-            blockedDomains = updated
-        )
+        viewModelScope.launch {
+            if (!child.policy.dnsFilterEnabled) {
+                firebaseRepository.setDnsFilterConfig(
+                    childDeviceId = child.policy.childDeviceId,
+                    enabled = true,
+                    blockSocialWeb = child.policy.blockSocialWeb,
+                    blockAdultDomains = child.policy.blockAdultDomains,
+                    blockedDomains = child.policy.blockedDomains + normalized
+                )
+            } else {
+                firebaseRepository.updateBlockedDomain(child.policy.childDeviceId, normalized, add = true)
+            }.onFailure { showBanner(it.localizedMessage ?: "Failed to add blocked domain") }
+        }
     }
 
     fun removeBlockedDomain(domain: String) {
         val child = uiState.value.selectedChild ?: return
-        val updated = child.policy.blockedDomains - domain
-        updateDnsShield(
-            enabled = child.policy.dnsFilterEnabled,
-            blockSocialWeb = child.policy.blockSocialWeb,
-            blockAdultDomains = child.policy.blockAdultDomains,
-            blockedDomains = updated
-        )
+        viewModelScope.launch {
+            firebaseRepository.updateBlockedDomain(child.policy.childDeviceId, domain, add = false)
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to remove domain") }
+        }
     }
 
     fun dismissBanner() {
@@ -733,6 +807,8 @@ class ParentViewModel(
     }
 
     fun signOutAndSwitchRole() {
+        authJob?.cancel()
+        pinVerifyJob?.cancel()
         firebaseRepository.signOutParent()
         parentIdFlow.value = ""
         _localState.value = initialState()
@@ -740,6 +816,9 @@ class ParentViewModel(
     }
 
     fun switchRoleWithoutSignOut() {
+        authJob?.cancel()
+        pinVerifyJob?.cancel()
+        _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
     }
 

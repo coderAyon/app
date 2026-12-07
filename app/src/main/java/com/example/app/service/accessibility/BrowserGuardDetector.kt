@@ -27,8 +27,13 @@ object BrowserGuardDetector {
         "com.chrome.canary",
         "org.mozilla.firefox",
         "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
         "org.mozilla.focus",
         "org.mozilla.klar",
+        "org.cromite.cromite",
+        "org.bromite.bromite",
+        "mark.via.gp",
+        "com.ecosia.android",
         "com.sec.android.app.sbrowser",
         "com.sec.android.app.sbrowser.beta",
         "com.microsoft.emmx",
@@ -239,16 +244,22 @@ object BrowserGuardDetector {
     }
 
     private fun looksLikeSafeAcademicContext(text: String): Boolean {
-        val lower = text.lowercase()
-        return lower.contains("anti-pornography") || lower.contains("research") || lower.contains("wikipedia")
+        val lower = text.lowercase(java.util.Locale.ROOT)
+        return lower.contains("anti-pornography") || lower.contains("en.wikipedia.org")
     }
 
     private fun extractUrlsFromTexts(texts: List<String>): List<String> {
         return texts.filter { t ->
-            val lower = t.lowercase()
-            lower.contains("http://") || lower.contains("https://") || lower.contains("search?") || lower.contains(".xxx")
+            val lower = t.lowercase(java.util.Locale.ROOT)
+            lower.contains("http://") ||
+                lower.contains("https://") ||
+                lower.contains("search?") ||
+                lower.contains(".xxx") ||
+                BARE_DOMAIN_SNIPPET_REGEX.containsMatchIn(lower)
         }
     }
+
+    private val BARE_DOMAIN_SNIPPET_REGEX = Regex("""\b[a-z0-9-]{2,}\.(?:com|net|org|xxx|porn|sex|tv|io|cc|me)\b""")
 
     private fun extractNormalizedHosts(text: String): List<String> {
         val tokens = text.split(' ', '\n', '\t', ',', ';', '"', '\'', '(', ')')

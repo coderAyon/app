@@ -31,18 +31,32 @@ object DnsPacketFilter {
         val version = (packet[0].toInt() ushr 4) and 0x0F
         if (version != 6) return null
 
-        val nextHeader = packet[6].toInt() and 0xFF
-        if (nextHeader != PROTOCOL_UDP) return null
-
         val payloadLen = ((packet[4].toInt() and 0xFF) shl 8) or (packet[5].toInt() and 0xFF)
-        val ipHeaderLen = 40
-        val expectedPacketLen = (ipHeaderLen + payloadLen).coerceAtMost(length)
-        if (expectedPacketLen < ipHeaderLen + 20) return null
+        var nextHeader = packet[6].toInt() and 0xFF
+        var offset = 40
+        val expectedPacketLen = (40 + payloadLen).coerceAtMost(length)
+
+        var extCount = 0
+        while (nextHeader != PROTOCOL_UDP && extCount < 4) {
+            extCount++
+            when (nextHeader) {
+                0, 43, 60 -> {
+                    if (offset + 2 > expectedPacketLen) return null
+                    nextHeader = packet[offset].toInt() and 0xFF
+                    val extLen = ((packet[offset + 1].toInt() and 0xFF) + 1) * 8
+                    if (extLen <= 0 || offset + extLen > expectedPacketLen) return null
+                    offset += extLen
+                }
+                else -> return null
+            }
+        }
+        if (nextHeader != PROTOCOL_UDP) return null
+        if (expectedPacketLen < offset + 20) return null
 
         val srcIp = packet.copyOfRange(8, 24)
         val dstIp = packet.copyOfRange(24, 40)
 
-        val udpStart = ipHeaderLen
+        val udpStart = offset
         val srcPort = ((packet[udpStart].toInt() and 0xFF) shl 8) or (packet[udpStart + 1].toInt() and 0xFF)
         val dstPort = ((packet[udpStart + 2].toInt() and 0xFF) shl 8) or (packet[udpStart + 3].toInt() and 0xFF)
         if (dstPort != DNS_PORT) return null

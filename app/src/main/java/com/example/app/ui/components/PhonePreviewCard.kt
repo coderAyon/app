@@ -202,7 +202,8 @@ private fun SpecInfoRow(
             fontSize = 12.5.sp,
             color = TextSecondary,
             maxLines = 1,
-            modifier = Modifier.width(92.dp)
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(104.dp)
         )
         Text(
             text = value,
@@ -226,9 +227,7 @@ fun PhoneMiniatureThumbnail(
     width: Dp = 76.dp,
     height: Dp = 88.dp
 ) {
-    val customBitmap = remember(photoBase64) {
-        AvatarImageCodec.decodeBase64ToImageBitmap(photoBase64)
-    }
+    val customBitmap = rememberDecodedBase64Bitmap(photoBase64)
 
     Box(
         modifier = modifier.size(width = width, height = height),
@@ -360,6 +359,7 @@ private fun DrawScope.drawDualAnglePhone(profile: ResolvedPhoneProfile) {
     val screenTop = frontTop + bezel
     val screenW = frontW - bezel * 2f
     val screenH = frontH - bezel * 2f
+    if (w <= 0f || h <= 0f || screenW <= 1f || screenH <= 1f) return
     val screenRadius = (frontRadius - bezel * 0.7f).coerceAtLeast(2f)
 
     val screenPath = androidx.compose.ui.graphics.Path().apply {

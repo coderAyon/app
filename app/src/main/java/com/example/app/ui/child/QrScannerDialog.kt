@@ -191,18 +191,22 @@ fun BuiltInQrScannerView(
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     val scanLock = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val isDisposed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val latestIsPaused by rememberUpdatedState(isPaused)
     val latestOnQrScanned by rememberUpdatedState(onQrScanned)
 
-    LaunchedEffect(resetKey) {
-        scanLock.set(false)
+    LaunchedEffect(resetKey, isPaused) {
+        if (!isPaused) {
+            scanLock.set(false)
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             runCatching { cameraProviderRef?.unbindAll() }
-            runCatching { scanner.close() }
             runCatching { analysisExecutor.shutdown() }
+            runCatching { scanner.close() }
         }
     }
 
@@ -224,8 +228,10 @@ fun BuiltInQrScannerView(
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
 
                 cameraProviderFuture.addListener({
+                    if (isDisposed.get()) return@addListener
                     val cameraProvider = runCatching { cameraProviderFuture.get() }
                         .getOrNull() ?: return@addListener
+                    if (isDisposed.get()) return@addListener
                     cameraProviderRef = cameraProvider
 
                     val preview = Preview.Builder().build().apply {
@@ -237,38 +243,50 @@ fun BuiltInQrScannerView(
                         .build()
                         .apply {
                             setAnalyzer(analysisExecutor) { imageProxy ->
+                                if (isDisposed.get()) {
+                                    imageProxy.close()
+                                    return@setAnalyzer
+                                }
                                 val mediaImage = imageProxy.image
                                 if (mediaImage != null && !scanLock.get() && !latestIsPaused) {
-                                    val inputImage = InputImage.fromMediaImage(
-                                        mediaImage,
-                                        imageProxy.imageInfo.rotationDegrees
-                                    )
-                                    scanner.process(inputImage)
-                                        .addOnSuccessListener { barcodes ->
-                                            val match = barcodes.firstNotNullOfOrNull {
-                                                it.rawValue?.takeIf { raw -> raw.isNotBlank() }
+                                    try {
+                                        val inputImage = InputImage.fromMediaImage(
+                                            mediaImage,
+                                            imageProxy.imageInfo.rotationDegrees
+                                        )
+                                        scanner.process(inputImage)
+                                            .addOnSuccessListener { barcodes ->
+                                                val match = barcodes.firstNotNullOfOrNull {
+                                                    it.rawValue?.takeIf { raw -> raw.isNotBlank() }
+                                                }
+                                                if (match != null && !latestIsPaused && !isDisposed.get() &&
+                                                    scanLock.compareAndSet(false, true)
+                                                ) {
+                                                    latestOnQrScanned(match)
+                                                }
                                             }
-                                            if (match != null && !latestIsPaused && scanLock.compareAndSet(false, true)) {
-                                                latestOnQrScanned(match)
+                                            .addOnCompleteListener {
+                                                imageProxy.close()
                                             }
-                                        }
-                                        .addOnCompleteListener {
-                                            imageProxy.close()
-                                        }
+                                    } catch (_: Throwable) {
+                                        imageProxy.close()
+                                    }
                                 } else {
                                     imageProxy.close()
                                 }
                             }
                         }
 
-                    runCatching {
-                        cameraProvider.unbindAll()
-                        cameraRef = cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            imageAnalysis
-                        )
+                    if (!isDisposed.get()) {
+                        runCatching {
+                            cameraProvider.unbindAll()
+                            cameraRef = cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                imageAnalysis
+                            )
+                        }
                     }
                 }, ContextCompat.getMainExecutor(ctx))
 

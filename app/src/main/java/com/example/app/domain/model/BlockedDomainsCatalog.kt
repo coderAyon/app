@@ -1,5 +1,7 @@
 package com.example.app.domain.model
 
+import java.util.Locale
+
 object BlockedDomainsCatalog {
 
     val FACEBOOK_DOMAINS = setOf("facebook.com", "fb.com", "fbcdn.net", "messenger.com")
@@ -144,7 +146,7 @@ object BlockedDomainsCatalog {
     )
 
     fun isAdultDomainHost(domain: String): Boolean {
-        val clean = domain.trim().lowercase().trimEnd('.')
+        val clean = domain.trim().lowercase(Locale.ROOT).trimEnd('.')
         if (clean.isBlank() || !clean.contains('.')) return false
         if (ADULT_TLDS.any { clean.endsWith(it) }) return true
         return ADULT_HOST_KEYWORDS.any { token -> clean.contains(token) }
@@ -173,7 +175,7 @@ object BlockedDomainsCatalog {
     }
 
     fun normalizeDomain(raw: String): String {
-        val cleaned = raw.trim().lowercase()
+        var cleaned = raw.trim().lowercase(Locale.ROOT)
             .removePrefix("https://")
             .removePrefix("http://")
             .substringBefore("/")
@@ -181,10 +183,16 @@ object BlockedDomainsCatalog {
             .substringBefore("#")
             .substringAfterLast("@")
             .substringBefore(":")
-            .removePrefix("www.")
-            .removePrefix("m.")
-            .removePrefix("mobile.")
             .trim('.')
+        if (cleaned.startsWith("www.") && cleaned.count { it == '.' } >= 2) {
+            cleaned = cleaned.removePrefix("www.")
+        }
+        if (cleaned.startsWith("mobile.") && cleaned.count { it == '.' } >= 2) {
+            cleaned = cleaned.removePrefix("mobile.")
+        } else if (cleaned.startsWith("m.") && cleaned.count { it == '.' } >= 2) {
+            cleaned = cleaned.removePrefix("m.")
+        }
+        cleaned = cleaned.trim('.')
         return if (cleaned.contains('.') && cleaned.length >= 4 && !cleaned.contains(' ')) {
             cleaned
         } else {

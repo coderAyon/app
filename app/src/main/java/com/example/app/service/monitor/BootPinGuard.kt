@@ -1,6 +1,7 @@
 package com.example.app.service.monitor
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
@@ -28,14 +29,19 @@ object BootPinGuard {
         requirePinAfterBoot: Boolean,
         pendingBootPin: Boolean,
         currentBootCount: Int,
-        lastVerifiedBootCount: Int
+        lastVerifiedBootCount: Int,
+        currentElapsedMs: Long = -1L,
+        lastVerifiedElapsedMs: Long = -1L
     ): Boolean {
         if (role != AppRole.CHILD || !isChildPaired || !isSetupComplete) return false
         if (!requirePinAfterBoot) return false
         if (pendingBootPin) return true
-        return currentBootCount > 0 &&
-            lastVerifiedBootCount > 0 &&
-            currentBootCount != lastVerifiedBootCount
+        if (currentBootCount > 0 && lastVerifiedBootCount > 0) {
+            return currentBootCount != lastVerifiedBootCount
+        }
+        return currentElapsedMs >= 0L &&
+            lastVerifiedElapsedMs > 0L &&
+            currentElapsedMs < lastVerifiedElapsedMs
     }
 
     fun evaluateBootCompletedTrigger(

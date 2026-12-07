@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,9 +68,10 @@ fun ParentProfileSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var nickname by remember(currentNickname) { mutableStateOf(currentNickname) }
-    var avatarBase64 by remember(currentAvatarBase64) { mutableStateOf(currentAvatarBase64) }
+    var nickname by rememberSaveable(currentNickname) { mutableStateOf(currentNickname) }
+    var avatarBase64 by rememberSaveable(currentAvatarBase64) { mutableStateOf(currentAvatarBase64) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -77,9 +79,12 @@ fun ParentProfileSheet(
         if (uri != null) {
             scope.launch {
                 isProcessingPhoto = true
+                photoError = null
                 val encoded = AvatarImageCodec.encodePickedImageToBase64(context, uri)
                 if (encoded != null) {
                     avatarBase64 = encoded
+                } else {
+                    photoError = "Could not load selected image."
                 }
                 isProcessingPhoto = false
             }
@@ -170,6 +175,15 @@ fun ParentProfileSheet(
                         Text("Remove", color = CrimsonAlert)
                     }
                 }
+            }
+
+            if (!photoError.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = photoError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CrimsonAlert
+                )
             }
 
             Spacer(modifier = Modifier.height(18.dp))

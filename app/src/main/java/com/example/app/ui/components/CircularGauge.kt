@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,7 +43,7 @@ fun CircularGauge(
     size: Dp = 132.dp,
     strokeWidth: Dp = 12.dp
 ) {
-    val clamped = progress.coerceIn(0f, 1f)
+    val clamped = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = clamped,
         animationSpec = tween(durationMillis = 650),
@@ -70,8 +71,11 @@ fun CircularGauge(
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokePx = strokeWidth.toPx()
-                val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+                val strokePx = strokeWidth.toPx().coerceAtLeast(1f)
+                val arcSize = Size(
+                    (this.size.width - strokePx).coerceAtLeast(1f),
+                    (this.size.height - strokePx).coerceAtLeast(1f)
+                )
                 val topLeft = Offset(strokePx / 2f, strokePx / 2f)
 
                 drawArc(
@@ -100,7 +104,10 @@ fun CircularGauge(
                 }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.padding(horizontal = strokeWidth + 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = primaryValue,
                     style = MaterialTheme.typography.headlineMedium.copy(
