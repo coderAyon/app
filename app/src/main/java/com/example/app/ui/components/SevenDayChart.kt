@@ -55,8 +55,18 @@ fun SevenDayTrendCard(
     var mode by remember { mutableIntStateOf(0) } // 0 = Reels, 1 = Screen Time (mins)
 
     val displayPoints = remember(logs, todayReelsFallback, todayScreenTimeFallback, todayDateKey) {
-        if (logs.isEmpty()) {
-            listOf(
+        val merged = logs.map { pt ->
+            if (pt.date == todayDateKey) {
+                pt.copy(
+                    dailyReelsCount = maxOf(pt.dailyReelsCount, todayReelsFallback),
+                    totalScreenTimeMs = maxOf(pt.totalScreenTimeMs, todayScreenTimeFallback)
+                )
+            } else {
+                pt
+            }
+        }.toMutableList()
+        if (merged.none { it.date == todayDateKey }) {
+            merged.add(
                 DailyLogPoint(
                     date = todayDateKey,
                     dailyReelsCount = todayReelsFallback,
@@ -64,9 +74,8 @@ fun SevenDayTrendCard(
                     wellbeingScore = 100
                 )
             )
-        } else {
-            logs.takeLast(7)
         }
+        merged.sortedBy { it.date }.takeLast(7)
     }
 
     GuardianCard {

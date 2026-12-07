@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -44,6 +46,7 @@ class SmartControlVpnService : VpnService() {
     private var currentBlockedPackages: Set<String> = emptySet()
     private var currentBlockedDomains: Set<String> = emptySet()
     private val tunWriteLock = Any()
+    private val upstreamDnsLimiter = Semaphore(24)
     private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
 
     override fun onCreate() {
@@ -213,14 +216,16 @@ class SmartControlVpnService : VpnService() {
                     val parsed = DnsPacketFilter.parseIpv4UdpDnsQuery(buffer, readBytes) ?: continue
                     if (DnsPacketFilter.matchesBlockedDomain(parsed.queriedDomain, currentBlockedDomains)) {
                         val responseBytes = DnsPacketFilter.buildBlockedDnsResponse(parsed)
-                        writeToTun(output, responseBytes)
+                        writeToTun(tun, output, responseBytes)
                         reportBlockedDomainAttempt(parsed.queriedDomain)
                     } else {
                         launch {
-                            val upstreamReply = forwardDnsUpstream(parsed.dnsPayload)
+                            val upstreamReply = upstreamDnsLimiter.withPermit {
+                                forwardDnsUpstream(parsed.dnsPayload)
+                            }
                             if (upstreamReply != null && vpnInterface === tun) {
                                 val wrapped = DnsPacketFilter.wrapDnsResponseInIpv4Udp(parsed, upstreamReply)
-                                writeToTun(output, wrapped)
+                                writeToTun(tun, output, wrapped)
                             }
                         }
                     }
@@ -234,8 +239,9 @@ class SmartControlVpnService : VpnService() {
         }
     }
 
-    private fun writeToTun(output: FileOutputStream, packet: ByteArray) {
+    private fun writeToTun(tun: ParcelFileDescriptor, output: FileOutputStream, packet: ByteArray) {
         synchronized(tunWriteLock) {
+            if (vpnInterface !== tun) return
             runCatching {
                 output.write(packet)
             }
@@ -307,12 +313,7 @@ class SmartControlVpnService : VpnService() {
     }
 
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     override fun onRevoke() {

@@ -1,6 +1,7 @@
 package com.example.app.ui.child
 
 import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -8,6 +9,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -69,7 +71,7 @@ data class ChildUiState(
 }
 
 class ChildViewModel(
-    private val context: Context,
+    application: Application,
     private val preferences: AppPreferences,
     private val policyDao: PolicyDao,
     private val dailyUsageDao: DailyUsageDao,
@@ -78,9 +80,9 @@ class ChildViewModel(
     private val firebaseRepository: FirebaseRepository,
     private val presenceManager: FirebasePresenceManager,
     private val usageStatsCollector: UsageStatsCollector
-) : ViewModel() {
+) : AndroidViewModel(application) {
 
-    private val appContext = context.applicationContext
+    private val appContext: Application get() = getApplication()
     private val hardwareSnapshot = preferences.readDeviceHardwareSnapshot()
     private val _permissionsFlow = MutableStateFlow(buildPermissionList())
     private val _transientState = MutableStateFlow(
@@ -359,7 +361,7 @@ class ChildViewModel(
     )
 
     class Factory(
-        private val context: Context,
+        private val application: Application,
         private val preferences: AppPreferences,
         private val policyDao: PolicyDao,
         private val dailyUsageDao: DailyUsageDao,
@@ -372,7 +374,7 @@ class ChildViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return ChildViewModel(
-                context = context,
+                application = application,
                 preferences = preferences,
                 policyDao = policyDao,
                 dailyUsageDao = dailyUsageDao,

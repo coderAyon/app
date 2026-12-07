@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,7 +106,7 @@ fun SchedulesSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.Rounded.MenuBook,
+                                    imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
                                     contentDescription = null,
                                     tint = if (isBedtime) Color(0xFFFCA5A5) else IndigoSoft
                                 )

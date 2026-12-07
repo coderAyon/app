@@ -171,10 +171,18 @@ class GuardianForegroundService : Service() {
         telemetryLoopJob?.cancel()
         telemetryLoopJob = serviceScope.launch {
             while (isActive) {
+                runCatching { enforceLocalPolicySnapshot() }
                 runCatching { collectAndSyncTelemetryOnce() }
                 delay(TELEMETRY_INTERVAL_MS)
             }
         }
+    }
+
+    private suspend fun enforceLocalPolicySnapshot() {
+        if (!container.preferences.isChildPaired()) return
+        val policy = container.policyDao.getPolicy()?.toDomain() ?: return
+        val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+        container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
     }
 
     private suspend fun collectAndSyncTelemetryOnce() {

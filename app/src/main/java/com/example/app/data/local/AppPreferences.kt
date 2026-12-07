@@ -108,9 +108,13 @@ class AppPreferences(context: Context) {
     }
 
     fun getDefaultDeviceName(): String {
-        val systemDeviceName = runCatching {
-            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
-        }.getOrNull()?.trim().orEmpty()
+        val systemDeviceName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            runCatching {
+                Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
+            }.getOrNull()?.trim().orEmpty()
+        } else {
+            ""
+        }
         if (systemDeviceName.isNotBlank() && !systemDeviceName.equals(Build.MODEL, ignoreCase = true)) {
             return systemDeviceName
         }

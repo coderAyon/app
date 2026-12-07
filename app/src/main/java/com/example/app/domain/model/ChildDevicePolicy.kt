@@ -126,17 +126,19 @@ data class ChildDevicePolicy(
     }
 
     fun effectiveBlockedDomains(dailyReelsCount: Int = 0): Set<String> {
+        if (!dnsFilterEnabled) return emptySet()
+
         val domains = LinkedHashSet<String>()
         for (custom in blockedDomains) {
             val clean = BlockedDomainsCatalog.normalizeDomain(custom)
             if (clean.isNotBlank()) domains.add(clean)
         }
 
-        if (dnsFilterEnabled && blockAdultDomains) {
+        if (blockAdultDomains) {
             domains.addAll(BlockedDomainsCatalog.ADULT_AND_GAMBLING_DOMAINS)
         }
 
-        if (dnsFilterEnabled && (blockSocialWeb || studyModeEnabled || cutAllSocialInternet || dailyReelsCount >= reelsLimit)) {
+        if (blockSocialWeb || studyModeEnabled || cutAllSocialInternet || dailyReelsCount >= reelsLimit) {
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
         } else {
             for (pkg in effectiveInternetBlockedPackages()) {

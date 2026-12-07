@@ -17,7 +17,7 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             val prefs = AppPreferences(context)
             if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
-                GuardianForegroundService.start(context)
+                runCatching { GuardianForegroundService.start(context) }
             }
         }
     }

@@ -134,7 +134,7 @@ private fun ShieldGuardAppRoot(
         AppRole.CHILD -> {
             val childVm: ChildViewModel = viewModel(
                 factory = ChildViewModel.Factory(
-                    context = activityContext.applicationContext,
+                    application = activityContext.application,
                     preferences = container.preferences,
                     policyDao = container.policyDao,
                     dailyUsageDao = container.dailyUsageDao,

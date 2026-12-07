@@ -709,12 +709,14 @@ class FirebaseRepository(
             "wellbeingScore" to wellbeingScore,
             "socialAppUsageMs" to socialUsageMap,
             "networkStats" to serializedNetwork,
-            "batteryLevel" to batteryLevel,
-            "isCharging" to isCharging,
             "activeAppPackage" to activeAppPackage,
             "activeAppName" to activeAppName,
             "lastTelemetryAt" to now
         )
+        if (batteryLevel in 0..100) {
+            summaryUpdate["batteryLevel"] = batteryLevel
+            summaryUpdate["isCharging"] = isCharging
+        }
         if (hw.manufacturer.isNotBlank()) summaryUpdate["deviceManufacturer"] = hw.manufacturer
         if (hw.model.isNotBlank()) summaryUpdate["deviceModel"] = hw.model
         if (hw.androidVersion.isNotBlank()) summaryUpdate["androidVersion"] = hw.androidVersion

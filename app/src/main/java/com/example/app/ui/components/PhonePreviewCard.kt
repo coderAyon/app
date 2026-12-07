@@ -62,9 +62,9 @@ fun DevicePreviewCard(
     batteryLevel: Int,
     isSelected: Boolean,
     showSelectionHighlight: Boolean,
+    modifier: Modifier = Modifier,
     onSelect: (() -> Unit)? = null,
-    onEditClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onEditClick: (() -> Unit)? = null
 ) {
     val cardColor = Color(0xFF151822)
     val borderStroke = when {
@@ -220,11 +220,11 @@ private fun SpecInfoRow(
 fun PhoneMiniatureThumbnail(
     profile: ResolvedPhoneProfile,
     photoBase64: String,
+    modifier: Modifier = Modifier,
     isOnline: Boolean = false,
     showOnlineDot: Boolean = false,
     width: Dp = 76.dp,
-    height: Dp = 88.dp,
-    modifier: Modifier = Modifier
+    height: Dp = 88.dp
 ) {
     val customBitmap = remember(photoBase64) {
         AvatarImageCodec.decodeBase64ToImageBitmap(photoBase64)

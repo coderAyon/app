@@ -124,7 +124,7 @@ class OverlayLockManager(
             headline = "$appName Locked by Parent",
             subtitle = reason,
             showReturnHomeButton = true,
-            showBonusRequestButton = !studyModeActive,
+            showBonusRequestButton = false,
             onReturnHome = onReturnHome,
             onRequestBonusReels = onRequestBonusReels,
             onPinUnlocked = onParentOverride

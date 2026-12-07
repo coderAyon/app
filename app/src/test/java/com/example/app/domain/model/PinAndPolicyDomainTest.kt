@@ -53,4 +53,29 @@ class PinAndPolicyDomainTest {
         assertFalse(policy.isRemoteLockActive(nowMs = 1_500L))
         assertTrue(policy.isRemoteLockActive(nowMs = 3_000L))
     }
+
+    @Test
+    fun `dns domains stay empty when dnsFilterEnabled is false so per-app VPN sinkhole activates`() {
+        val sinkholeOnlyPolicy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            dnsFilterEnabled = false,
+            cutAllSocialInternet = true,
+            internetBlockedPackages = setOf("com.instagram.android"),
+            blockedDomains = setOf("reddit.com")
+        )
+        assertTrue(sinkholeOnlyPolicy.effectiveBlockedDomains().isEmpty())
+
+        val dnsActivePolicy = sinkholeOnlyPolicy.copy(
+            dnsFilterEnabled = true,
+            blockSocialWeb = false,
+            blockAdultDomains = true,
+            cutAllSocialInternet = false
+        )
+        val domains = dnsActivePolicy.effectiveBlockedDomains()
+        assertTrue("reddit.com" in domains)
+        assertTrue("instagram.com" in domains)
+        assertTrue("pornhub.com" in domains)
+        assertFalse("youtube.com" in domains)
+    }
 }

@@ -26,8 +26,8 @@ import com.example.app.ui.theme.IndigoBright
 
 @Composable
 fun ShieldGuardLogo(
-    size: Dp = 64.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp
 ) {
     val cornerRadius = (size.value * 0.28f).dp
     Box(

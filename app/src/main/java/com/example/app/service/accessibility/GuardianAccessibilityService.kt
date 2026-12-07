@@ -110,6 +110,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     recordReelWatchedAndEnforce(nowElapsed)
                 }
             }
+
+            else -> Unit
         }
     }
 
