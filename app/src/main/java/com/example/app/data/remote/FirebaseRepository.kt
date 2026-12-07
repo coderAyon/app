@@ -288,6 +288,10 @@ class FirebaseRepository(
         preferences.setParentId(initialPolicy.parentId)
         preferences.setParentPinHash(initialPolicy.parentPinHash)
         preferences.setChildDeviceName(deviceName)
+        preferences.setBootSecuritySettings(
+            requirePinAfterBoot = initialPolicy.requirePinAfterBoot,
+            blockPowerMenu = initialPolicy.blockPowerMenu
+        )
         preferences.setChildPaired(true)
         initialPolicy
     }
@@ -318,6 +322,8 @@ class FirebaseRepository(
             "doomscrollGuardEnabled" to true,
             "mindfulBreakUntilMs" to 0L,
             "hideAppIcon" to false,
+            "requirePinAfterBoot" to true,
+            "blockPowerMenu" to true,
             "schedulesJson" to ScheduleCodec.encode(ScheduleRule.defaults()),
             "wellbeingScore" to 100,
             "pairedAt" to now,
@@ -583,6 +589,26 @@ class FirebaseRepository(
             childDeviceId,
             mapOf(
                 "hideAppIcon" to hidden,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setRequirePinAfterBoot(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "requirePinAfterBoot" to enabled,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setBlockPowerMenu(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "blockPowerMenu" to enabled,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -1072,6 +1098,8 @@ class FirebaseRepository(
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
             mindfulBreakUntilMs = doc.getLong("mindfulBreakUntilMs") ?: 0L,
             hideAppIcon = doc.getBoolean("hideAppIcon") ?: false,
+            requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
+            blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )

@@ -538,6 +538,34 @@ class ParentViewModel(
         }
     }
 
+    fun setRequirePinAfterBoot(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setRequirePinAfterBoot(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "Shield PIN required after restart for ${child.policy.deviceName}"
+                        else "Post-restart Shield PIN disabled for ${child.policy.deviceName}"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update restart PIN rule") }
+        }
+    }
+
+    fun setBlockPowerMenu(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setBlockPowerMenu(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "Power & Restart menu PIN guard active on ${child.policy.deviceName}"
+                        else "Power & Restart menu guard turned off"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update power menu guard") }
+        }
+    }
+
     fun applyReelsLimit(limit: Int) {
         val child = uiState.value.selectedChild ?: return
         val clamped = limit.coerceIn(1, 500)

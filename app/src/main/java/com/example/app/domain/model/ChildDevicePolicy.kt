@@ -105,6 +105,8 @@ data class ChildDevicePolicy(
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
+    val requirePinAfterBoot: Boolean = true,
+    val blockPowerMenu: Boolean = true,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val updatedAt: Long = 0L
 ) {

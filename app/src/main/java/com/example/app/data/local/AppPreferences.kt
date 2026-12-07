@@ -203,6 +203,58 @@ class AppPreferences(context: Context) {
         return nowMs < prefs.getLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
     }
 
+    fun isRequirePinAfterBootEnabled(): Boolean =
+        prefs.getBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, true)
+
+    fun isBlockPowerMenuEnabled(): Boolean =
+        prefs.getBoolean(KEY_BLOCK_POWER_MENU, true)
+
+    fun setBootSecuritySettings(requirePinAfterBoot: Boolean, blockPowerMenu: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, requirePinAfterBoot)
+            .putBoolean(KEY_BLOCK_POWER_MENU, blockPowerMenu)
+            .apply()
+    }
+
+    fun isPendingBootPinVerification(): Boolean =
+        prefs.getBoolean(KEY_PENDING_BOOT_PIN, false)
+
+    fun getLastVerifiedBootCount(): Int =
+        prefs.getInt(KEY_LAST_VERIFIED_BOOT_COUNT, -1)
+
+    fun getLastTriggeredBootCount(): Int =
+        prefs.getInt(KEY_LAST_TRIGGERED_BOOT_COUNT, -1)
+
+    fun markBootPinPending(currentBootCount: Int) {
+        prefs.edit()
+            .putBoolean(KEY_PENDING_BOOT_PIN, true)
+            .putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
+            .apply()
+    }
+
+    fun markBootPinVerified(currentBootCount: Int) {
+        val editor = prefs.edit().putBoolean(KEY_PENDING_BOOT_PIN, false)
+        if (currentBootCount > 0) {
+            editor.putInt(KEY_LAST_VERIFIED_BOOT_COUNT, currentBootCount)
+            editor.putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
+        }
+        editor.apply()
+    }
+
+    fun ensureBaselineBootCount(currentBootCount: Int) {
+        if (currentBootCount <= 0) return
+        if (getLastVerifiedBootCount() <= 0 && !isPendingBootPinVerification()) {
+            prefs.edit()
+                .putInt(KEY_LAST_VERIFIED_BOOT_COUNT, currentBootCount)
+                .putInt(KEY_LAST_TRIGGERED_BOOT_COUNT, currentBootCount)
+                .apply()
+        }
+    }
+
+    fun clearBootPinLock(currentBootCount: Int = -1) {
+        markBootPinVerified(currentBootCount)
+    }
+
     fun clearChildBinding() {
         prefs.edit()
             .remove(KEY_PARENT_ID)
@@ -213,6 +265,11 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
             .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+            .putBoolean(KEY_PENDING_BOOT_PIN, false)
+            .putBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, true)
+            .putBoolean(KEY_BLOCK_POWER_MENU, true)
+            .remove(KEY_LAST_VERIFIED_BOOT_COUNT)
+            .remove(KEY_LAST_TRIGGERED_BOOT_COUNT)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .apply()
         _setupCompleteFlow.value = false
@@ -259,6 +316,8 @@ class AppPreferences(context: Context) {
                 put("doomscrollGuardEnabled", p.doomscrollGuardEnabled)
                 put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
                 put("hideAppIcon", p.hideAppIcon)
+                put("requirePinAfterBoot", p.requirePinAfterBoot)
+                put("blockPowerMenu", p.blockPowerMenu)
                 put("blockedPackagesCsv", p.blockedPackages.sorted().joinToString(","))
                 put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
                 put("blockedDomainsCsv", p.blockedDomains.sorted().joinToString(","))
@@ -333,6 +392,8 @@ class AppPreferences(context: Context) {
                     doomscrollGuardEnabled = obj.optBoolean("doomscrollGuardEnabled", true),
                     mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
                     hideAppIcon = obj.optBoolean("hideAppIcon", false),
+                    requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
+                    blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
                     schedules = ScheduleCodec.decode(obj.optString("schedulesJson"))
                 )
                 val presence = ChildPresence(
@@ -412,6 +473,11 @@ class AppPreferences(context: Context) {
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
         private const val KEY_CONTENT_OVERRIDE_UNTIL = "content_override_until_ms"
+        private const val KEY_REQUIRE_PIN_AFTER_BOOT = "require_pin_after_boot"
+        private const val KEY_BLOCK_POWER_MENU = "block_power_menu"
+        private const val KEY_PENDING_BOOT_PIN = "pending_boot_pin"
+        private const val KEY_LAST_VERIFIED_BOOT_COUNT = "last_verified_boot_count"
+        private const val KEY_LAST_TRIGGERED_BOOT_COUNT = "last_triggered_boot_count"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

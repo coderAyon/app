@@ -36,6 +36,8 @@ data class PolicyEntity(
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
+    val requirePinAfterBoot: Boolean = true,
+    val blockPowerMenu: Boolean = true,
     val schedulesJson: String = "",
     val updatedAt: Long
 ) {
@@ -65,6 +67,8 @@ data class PolicyEntity(
             doomscrollGuardEnabled = doomscrollGuardEnabled,
             mindfulBreakUntilMs = mindfulBreakUntilMs,
             hideAppIcon = hideAppIcon,
+            requirePinAfterBoot = requirePinAfterBoot,
+            blockPowerMenu = blockPowerMenu,
             schedules = ScheduleCodec.decode(schedulesJson),
             updatedAt = updatedAt
         )
@@ -100,6 +104,8 @@ data class PolicyEntity(
                 doomscrollGuardEnabled = policy.doomscrollGuardEnabled,
                 mindfulBreakUntilMs = policy.mindfulBreakUntilMs,
                 hideAppIcon = policy.hideAppIcon,
+                requirePinAfterBoot = policy.requirePinAfterBoot,
+                blockPowerMenu = policy.blockPowerMenu,
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
                 updatedAt = policy.updatedAt
             )

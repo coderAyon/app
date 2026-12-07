@@ -61,8 +61,12 @@ class GuardianForegroundService : Service() {
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT -> {
                     serviceScope.launch {
-                        val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-                        container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
+                        val policy = container.policyDao.getPolicy()?.toDomain()
+                        if (policy != null) {
+                            container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
+                        } else {
+                            container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+                        }
                     }
                 }
             }
@@ -112,6 +116,8 @@ class GuardianForegroundService : Service() {
             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
             if (policy != null) {
                 container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
+            } else {
+                container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
             }
         }
         return START_STICKY

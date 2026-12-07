@@ -128,6 +128,8 @@ fun ParentDashboardScreen(
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
     onToggleHideChildApp: (Boolean) -> Unit,
+    onToggleRequirePinAfterBoot: (Boolean) -> Unit,
+    onToggleBlockPowerMenu: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
     onDismissBanner: () -> Unit,
     onSwitchRole: () -> Unit,
@@ -456,6 +458,8 @@ fun ParentDashboardScreen(
                                     )
                                 },
                                 onToggleDoomscrollGuard = onToggleDoomscrollGuard,
+                                onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
+                                onToggleBlockPowerMenu = onToggleBlockPowerMenu,
                                 onOpenSchedules = onOpenSchedulesSheet
                             )
                             1 -> SocialControlTab(

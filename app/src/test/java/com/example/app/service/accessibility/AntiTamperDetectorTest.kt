@@ -119,4 +119,70 @@ class AntiTamperDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `detects software power and restart menu in systemui while ignoring notification shade`() {
+        assertTrue(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Emergency", "Lockdown", "Power off", "Restart"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+
+        assertTrue(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Reboot to safe mode", "Tap OK to reboot in safe mode", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+
+        assertTrue(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Power off", "Reboot"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+
+        // Notification shade & Quick Settings must never falsely lock
+        assertFalse(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("19:55", "Internet", "Bluetooth", "Flashlight", "No notifications", "Emergency calls only"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+
+        // Disabled by parent toggle or active parent PIN bypass permits power menu
+        assertFalse(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Power off", "Restart"),
+                isSetupComplete = true,
+                isTamperBypassActive = true,
+                blockPowerMenuEnabled = true
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Power off", "Restart"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = false
+            )
+        )
+
+        assertEquals("power off / restart menu", AntiTamperDetector.describeTamperAction(listOf("Power off", "Restart")))
+    }
 }

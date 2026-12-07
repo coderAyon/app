@@ -8,6 +8,8 @@ import com.example.app.data.remote.FirebaseRepository
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.CoroutineScope
@@ -28,12 +30,24 @@ class PolicyEnforcementCoordinator(
     @Volatile
     private var lastLockActiveState: Boolean = false
 
+    @Volatile
+    private var bootAlertSentThisSession: Boolean = false
+
     fun applyPolicy(policy: ChildDevicePolicy, dailyReelsCount: Int) {
         val now = System.currentTimeMillis()
+        preferences.setBootSecuritySettings(
+            requirePinAfterBoot = policy.requirePinAfterBoot,
+            blockPowerMenu = policy.blockPowerMenu
+        )
+
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
         val shouldLockDevice = policy.isAnyDeviceLockActive(
             nowMs = now,
             scheduleLockActive = scheduleState.isBedtimeLocked
+        )
+        val shouldRequireBootPin = evaluateBootPinLockState(
+            requirePinAfterBoot = policy.requirePinAfterBoot,
+            childDeviceId = policy.childDeviceId
         )
 
         if (shouldLockDevice) {
@@ -52,8 +66,17 @@ class PolicyEnforcementCoordinator(
                     handleEmergencyPinUnlock(policy.childDeviceId)
                 }
             }
+        } else if (shouldRequireBootPin) {
+            if (!overlayLockManager.isShowing() ||
+                overlayLockManager.currentMode() != LockOverlayMode.BOOT_PIN_REQUIRED
+            ) {
+                overlayLockManager.showBootPinRequired {
+                    handleBootPinVerified()
+                }
+            }
         } else {
-            if (overlayLockManager.currentMode() == LockOverlayMode.DEVICE_LOCKED) {
+            val active = overlayLockManager.currentMode()
+            if (active == LockOverlayMode.DEVICE_LOCKED || active == LockOverlayMode.BOOT_PIN_REQUIRED) {
                 overlayLockManager.hideOverlay()
             }
         }
@@ -109,13 +132,95 @@ class PolicyEnforcementCoordinator(
             overlayLockManager.showDeviceLocked(subtitleOverride = scheduleMsg) {
                 handleEmergencyPinUnlock(policy.childDeviceId)
             }
+            return
         }
+        if (evaluateBootPinLockState(policy.requirePinAfterBoot, policy.childDeviceId)) {
+            overlayLockManager.showBootPinRequired {
+                handleBootPinVerified()
+            }
+        }
+    }
+
+    fun ensureDeviceLockOverlayIfNeededWithoutPolicy() {
+        val fallbackPolicy = ChildDevicePolicy(
+            childDeviceId = preferences.getOrCreateChildDeviceId(),
+            parentId = preferences.getParentId(),
+            requirePinAfterBoot = preferences.isRequirePinAfterBootEnabled(),
+            blockPowerMenu = preferences.isBlockPowerMenuEnabled()
+        )
+        if (evaluateBootPinLockState(fallbackPolicy.requirePinAfterBoot, fallbackPolicy.childDeviceId)) {
+            overlayLockManager.showBootPinRequired {
+                handleBootPinVerified()
+            }
+        }
+    }
+
+    fun isBootPinLockPending(requirePinAfterBoot: Boolean = preferences.isRequirePinAfterBootEnabled()): Boolean {
+        val currentBootCount = BootPinGuard.readSystemBootCount(appContext)
+        return BootPinGuard.shouldRequireBootPin(
+            role = preferences.getRole(),
+            isChildPaired = preferences.isChildPaired(),
+            isSetupComplete = preferences.isChildSetupComplete(),
+            requirePinAfterBoot = requirePinAfterBoot,
+            pendingBootPin = preferences.isPendingBootPinVerification(),
+            currentBootCount = currentBootCount,
+            lastVerifiedBootCount = preferences.getLastVerifiedBootCount()
+        )
+    }
+
+    private fun evaluateBootPinLockState(
+        requirePinAfterBoot: Boolean,
+        childDeviceId: String
+    ): Boolean {
+        val currentBootCount = BootPinGuard.readSystemBootCount(appContext)
+        if (!requirePinAfterBoot) {
+            if (preferences.isPendingBootPinVerification()) {
+                preferences.clearBootPinLock(currentBootCount)
+            }
+            return false
+        }
+        val active = BootPinGuard.shouldRequireBootPin(
+            role = preferences.getRole(),
+            isChildPaired = preferences.isChildPaired(),
+            isSetupComplete = preferences.isChildSetupComplete(),
+            requirePinAfterBoot = true,
+            pendingBootPin = preferences.isPendingBootPinVerification(),
+            currentBootCount = currentBootCount,
+            lastVerifiedBootCount = preferences.getLastVerifiedBootCount()
+        )
+        if (active) {
+            if (!preferences.isPendingBootPinVerification()) {
+                preferences.markBootPinPending(currentBootCount)
+            }
+            if (!bootAlertSentThisSession && childDeviceId.isNotBlank()) {
+                bootAlertSentThisSession = true
+                scope.launch {
+                    firebaseRepository.pushSecurityAlert(
+                        childDeviceId = childDeviceId,
+                        alert = SecurityAlert(
+                            type = SecurityAlertType.TAMPER_ATTEMPT,
+                            title = "Phone Restarted — Shield PIN Required",
+                            detail = "Paired phone restarted or powered on; 4-digit Parent PIN lock engaged.",
+                            timestamp = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+        return active
+    }
+
+    fun handleBootPinVerified() {
+        BootPinGuard.markBootUnlocked(appContext, preferences)
+        bootAlertSentThisSession = false
     }
 
     fun handleEmergencyPinUnlock(childDeviceId: String) {
         val now = System.currentTimeMillis()
         val unlockedUntil = now + EMERGENCY_UNLOCK_DURATION_MS
         preferences.grantContentOverrideBypass(EMERGENCY_UNLOCK_DURATION_MS)
+        BootPinGuard.markBootUnlocked(appContext, preferences)
+        bootAlertSentThisSession = false
         lastLockActiveState = false
         scope.launch {
             policyDao.updateLockState(

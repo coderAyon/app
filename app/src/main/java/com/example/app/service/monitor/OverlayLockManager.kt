@@ -25,6 +25,7 @@ import com.example.app.domain.model.PinHasher
 
 enum class LockOverlayMode {
     DEVICE_LOCKED,
+    BOOT_PIN_REQUIRED,
     REELS_LIMIT_REACHED,
     APP_BLOCKED,
     MINDFUL_BREAK,
@@ -69,6 +70,21 @@ class OverlayLockManager(
             onReturnHome = {},
             onRequestBonusReels = {},
             onPinUnlocked = onEmergencyUnlocked
+        )
+    }
+
+    fun showBootPinRequired(onPinVerified: () -> Unit) {
+        showInternal(
+            mode = LockOverlayMode.BOOT_PIN_REQUIRED,
+            badgeText = "POST-RESTART SECURITY LOCK",
+            headline = "Device Restarted — Shield PIN Required",
+            subtitle = "ShieldGuard requires the 4-digit Parent PIN after restarting or powering on this paired phone.",
+            showReturnHomeButton = false,
+            showBonusRequestButton = false,
+            expandPinByDefault = true,
+            onReturnHome = {},
+            onRequestBonusReels = {},
+            onPinUnlocked = onPinVerified
         )
     }
 
@@ -574,8 +590,10 @@ class OverlayLockManager(
         pinContainer.addView(keypadGrid)
         card.addView(pinContainer)
 
-        togglePinButton.setOnClickListener {
-            pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        if (showReturnHomeButton || !expandPinByDefault) {
+            togglePinButton.setOnClickListener {
+                pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
         }
 
         val scrollContainer = ScrollView(appContext).apply {

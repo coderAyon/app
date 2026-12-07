@@ -27,6 +27,7 @@ import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
+import com.example.app.service.monitor.BootPinGuard
 import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
@@ -223,6 +224,7 @@ class ChildViewModel(
             _transientState.update { it.copy(isPairingLoading = true, pairingError = null) }
             firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
                 .onSuccess {
+                    BootPinGuard.markBootUnlocked(appContext, preferences)
                     refreshPermissions()
                     _transientState.update {
                         it.copy(
@@ -246,6 +248,7 @@ class ChildViewModel(
 
     fun completeSetupWizard() {
         preferences.clearTamperBypass()
+        BootPinGuard.markBootUnlocked(appContext, preferences)
         preferences.setChildSetupComplete(true)
         _transientState.update { it.copy(inSetupReview = false) }
         runCatching { GuardianForegroundService.start(appContext) }

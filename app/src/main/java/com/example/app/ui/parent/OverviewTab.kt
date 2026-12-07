@@ -32,7 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.PublicOff
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
@@ -98,6 +100,8 @@ fun OverviewTab(
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean) -> Unit,
+    onToggleRequirePinAfterBoot: (Boolean) -> Unit,
+    onToggleBlockPowerMenu: (Boolean) -> Unit,
     onOpenSchedules: () -> Unit
 ) {
     val policy = child.policy
@@ -391,6 +395,34 @@ fun OverviewTab(
             activeColor = EmeraldSafe,
             activeContainer = EmeraldSafe.copy(alpha = 0.13f),
             onCheckedChange = onToggleDoomscrollGuard
+        )
+
+        QuickActionToggleCard(
+            title = "Shield PIN After Restart",
+            description = if (policy.requirePinAfterBoot) {
+                "Demands 4-digit Parent PIN immediately after reboot or force-off"
+            } else {
+                "Require 4-digit Parent PIN after restarting the child phone"
+            },
+            icon = Icons.Rounded.RestartAlt,
+            checked = policy.requirePinAfterBoot,
+            activeColor = IndigoSoft,
+            activeContainer = ElectricIndigo.copy(alpha = 0.16f),
+            onCheckedChange = onToggleRequirePinAfterBoot
+        )
+
+        QuickActionToggleCard(
+            title = "Power Menu PIN Guard",
+            description = if (policy.blockPowerMenu) {
+                "Blocks on-screen Restart & Power Off menu without Parent PIN"
+            } else {
+                "Require Parent PIN when opening on-screen Restart/Power menu"
+            },
+            icon = Icons.Rounded.PowerSettingsNew,
+            checked = policy.blockPowerMenu,
+            activeColor = AmberWarn,
+            activeContainer = AmberWarn.copy(alpha = 0.14f),
+            onCheckedChange = onToggleBlockPowerMenu
         )
 
         // Compact Bedtime & Study Schedules launcher card

@@ -5,20 +5,35 @@ import android.content.Context
 import android.content.Intent
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.service.monitor.BootPinGuard
 import com.example.app.service.monitor.GuardianForegroundService
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (
-            action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == "android.intent.action.QUICKBOOT_POWERON"
-        ) {
-            val prefs = AppPreferences(context)
-            if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
+        val prefs = AppPreferences(context)
+        val activeChild = prefs.getRole() == AppRole.CHILD &&
+            prefs.isChildPaired() &&
+            prefs.isChildSetupComplete()
+        if (!activeChild) return
+
+        when (action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            ACTION_QUICKBOOT_POWERON,
+            ACTION_HTC_QUICKBOOT_POWERON -> {
+                BootPinGuard.syncOnBootCompleted(context, prefs)
+                runCatching { GuardianForegroundService.start(context) }
+            }
+
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                BootPinGuard.syncBaselineForCurrentBoot(context, prefs)
                 runCatching { GuardianForegroundService.start(context) }
             }
         }
+    }
+
+    companion object {
+        private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+        private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
     }
 }

@@ -2,6 +2,7 @@ package com.example.app.service.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
@@ -63,6 +64,12 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastReelsLimitAlertDate: String = ""
 
+    @Volatile
+    private var lastPowerMenuScanElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastBootGuardCheckElapsedMs: Long = 0L
+
     private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
 
     private val container by lazy { (application as GuardianApplication).container }
@@ -75,6 +82,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
+        val prefs = container.preferences
+        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
+            if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
+                container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -83,9 +96,21 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) return
 
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
-        if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
-
         val nowElapsed = SystemClock.elapsedRealtime()
+
+        if (prefs.isChildSetupComplete() && container.policyEnforcementCoordinator.isBootPinLockPending()) {
+            if (nowElapsed - lastBootGuardCheckElapsedMs >= 400L) {
+                lastBootGuardCheckElapsedMs = nowElapsed
+                container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+            }
+        }
+
+        if (AntiTamperDetector.isPowerMenuPackage(eventPkg)) {
+            handlePowerMenuGuardEvent(event, eventPkg, nowElapsed)
+            return
+        }
+
+        if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -462,6 +487,84 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun handlePowerMenuGuardEvent(
+        event: AccessibilityEvent,
+        pkg: String,
+        nowElapsed: Long
+    ) {
+        val prefs = container.preferences
+        if (!prefs.isChildSetupComplete() ||
+            !prefs.isBlockPowerMenuEnabled() ||
+            prefs.isTamperBypassActive()
+        ) {
+            return
+        }
+
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> Unit
+
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (nowElapsed - lastPowerMenuScanElapsedMs < POWER_MENU_SCAN_THROTTLE_MS) return
+            }
+
+            else -> return
+        }
+        lastPowerMenuScanElapsedMs = nowElapsed
+
+        val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+        val isPowerTamper = AntiTamperDetector.isPowerMenuTamperAttempt(
+            packageName = pkg,
+            screenTexts = uiContext.textsAndDescriptions,
+            viewIds = uiContext.viewIds,
+            classNames = uiContext.classNames,
+            isSetupComplete = prefs.isChildSetupComplete(),
+            isTamperBypassActive = prefs.isTamperBypassActive(),
+            blockPowerMenuEnabled = prefs.isBlockPowerMenuEnabled()
+        )
+        if (!isPowerTamper) return
+        if (nowElapsed - lastTamperActionElapsedMs < 1_200L) return
+        lastTamperActionElapsedMs = nowElapsed
+
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val lockedOnKeyguard = km?.isKeyguardLocked == true
+            if (!lockedOnKeyguard && Settings.canDrawOverlays(applicationContext)) {
+                container.policyEnforcementCoordinator.overlayLockManager.showTamperPinPrompt(
+                    actionLabel = "power off / restart menu",
+                    onReturnHome = {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    },
+                    onPinVerified = {
+                        prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                        Toast.makeText(
+                            applicationContext,
+                            "Parent PIN verified — Power menu unlocked for 3 minutes",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            }
+        }
+
+        if (nowElapsed - lastTamperAlertElapsedMs < TAMPER_ALERT_COOLDOWN_MS) return
+        lastTamperAlertElapsedMs = nowElapsed
+
+        val childId = prefs.getOrCreateChildDeviceId()
+        serviceScope.launch {
+            container.firebaseRepository.pushSecurityAlert(
+                childDeviceId = childId,
+                alert = SecurityAlert(
+                    type = SecurityAlertType.TAMPER_ATTEMPT,
+                    title = "Blocked Power Off / Restart Menu",
+                    detail = "Intercepted on-screen Restart/Power menu and requested Parent PIN ($pkg)",
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     private fun checkReelsLimitReachedAsync(sourcePkg: String = "") {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
@@ -601,19 +704,27 @@ class GuardianAccessibilityService : AccessibilityService() {
         val classes = ArrayList<String>(24)
         val inputs = ArrayList<String>(12)
 
+        event.className?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let {
+            classes.add(it)
+        }
         extractEventTexts(event).forEach {
             texts.add(it)
             inputs.add(it)
         }
 
-        collectTree(rootInActiveWindow, viewIds, texts, classes, inputs)
+        val activeRoot = rootInActiveWindow
+        collectTree(activeRoot, viewIds, texts, classes, inputs)
+        val eventSource = runCatching { event.source }.getOrNull()
+        if (eventSource != null && eventSource != activeRoot) {
+            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 40)
+        }
 
         if (includeAllWindows) {
             runCatching {
                 windows?.forEach { win ->
                     val winRoot = win.root ?: return@forEach
-                    if (winRoot != rootInActiveWindow) {
-                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = 50)
+                    if (winRoot != activeRoot) {
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = 60)
                     }
                 }
             }
@@ -713,6 +824,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val MAX_INSPECTED_DEPTH = 12
         private const val CONTENT_SCAN_THROTTLE_MS = 320L
         private const val BROWSER_SCAN_THROTTLE_MS = 180L
+        private const val POWER_MENU_SCAN_THROTTLE_MS = 150L
         private const val FOREGROUND_BLOCK_CHECK_MS = 500L
         private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L
         private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
