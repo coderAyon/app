@@ -128,9 +128,11 @@ class ParentViewModel(
                             }
                         }
                     }
+                }.onStart {
+                    emit(preferences.getCachedPairedDevices(pid))
                 }
             }
-        }
+        }.onStart { emit(emptyList()) }
 
     private val activeSelectedChildIdFlow: Flow<String> = combine(
         _localState.map { it.selectedChildId },
@@ -143,15 +145,15 @@ class ParentViewModel(
 
     private val alertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSecurityAlerts(cid)
-    }
+    }.onStart { emit(emptyList()) }
 
     private val bonusRequestsFlow: Flow<List<BonusRequest>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeBonusRequests(cid)
-    }
+    }.onStart { emit(emptyList()) }
 
     private val sevenDayLogsFlow: Flow<List<DailyLogPoint>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSevenDayLogs(cid)
-    }
+    }.onStart { emit(emptyList()) }
 
     val uiState: StateFlow<ParentUiState> = combine(
         _localState,
@@ -406,7 +408,7 @@ class ParentViewModel(
     }
 
     fun verifyParentPin(pin: String) {
-        val pid = _localState.value.parentId
+        val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
         val expected = preferences.getParentPinHash()
         if (PinHasher.verifyPin(pin, pid, expected)) {
             _localState.update {
@@ -415,8 +417,30 @@ class ParentViewModel(
                     pinError = null
                 )
             }
-        } else {
-            _localState.update { it.copy(pinError = "Incorrect 4-digit Parent PIN") }
+            return
+        }
+
+        // Fall back cleanly to Firestore parentPinHash in case local PIN hash was stale/cleared
+        viewModelScope.launch {
+            val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
+            if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
+                preferences.setParentPinHash(remoteHash)
+                _localState.update {
+                    it.copy(
+                        authStage = ParentAuthStage.AUTHENTICATED,
+                        pinError = null
+                    )
+                }
+            } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
+                _localState.update {
+                    it.copy(
+                        authStage = ParentAuthStage.CREATE_PIN,
+                        pinError = null
+                    )
+                }
+            } else {
+                _localState.update { it.copy(pinError = "Incorrect 4-digit Parent PIN") }
+            }
         }
     }
 

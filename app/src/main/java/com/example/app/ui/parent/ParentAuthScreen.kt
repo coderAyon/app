@@ -384,7 +384,9 @@ fun ParentAuthScreen(
                         subtitle = "Verify your 4-digit PIN to open Parent Controls",
                         errorMessage = uiState.pinError,
                         onDismiss = onBackToRoles,
-                        onPinComplete = onVerifyPin
+                        onPinComplete = onVerifyPin,
+                        secondaryActionText = "Sign out & switch account",
+                        onSecondaryAction = onSignOut
                     )
                 }
 

@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.security.SecureRandom
 
@@ -136,21 +137,39 @@ class FirebaseRepository(
 
     suspend fun saveParentPin(parentId: String, pin: String): Result<String> = runCatching {
         require(PinHasher.isValidPinFormat(pin)) { "Parent PIN must be 4 digits" }
-        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        require(parentId.isNotBlank()) { "Parent account required" }
         val pinHash = PinHasher.hashPin(pin, parentId)
-        db.collection(COLLECTION_USERS).document(parentId)
-            .set(mapOf("parentPinHash" to pinHash, "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
-            .await()
-
-        val pairedDevices = db.collection(COLLECTION_DEVICES)
-            .whereEqualTo("parentId", parentId)
-            .get()
-            .await()
-        for (doc in pairedDevices.documents) {
-            doc.reference.update("parentPinHash", pinHash)
-        }
         preferences.setParentPinHash(pinHash)
+
+        val db = firestore()
+        if (db != null) {
+            withTimeoutOrNull(5_000L) {
+                db.collection(COLLECTION_USERS).document(parentId)
+                    .set(mapOf("parentPinHash" to pinHash, "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
+                    .await()
+
+                val pairedDevices = db.collection(COLLECTION_DEVICES)
+                    .whereEqualTo("parentId", parentId)
+                    .get()
+                    .await()
+                for (doc in pairedDevices.documents) {
+                    runCatching { doc.reference.update("parentPinHash", pinHash).await() }
+                }
+            }
+        }
         pinHash
+    }
+
+    suspend fun fetchParentPinHash(parentId: String): String? {
+        if (parentId.isBlank()) return null
+        val db = firestore() ?: return null
+        return withTimeoutOrNull(5_000L) {
+            runCatching {
+                db.collection(COLLECTION_USERS).document(parentId).get().await()
+                    .getString("parentPinHash")
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
     }
 
     fun signOutParent() {
@@ -309,11 +328,8 @@ class FirebaseRepository(
     fun observePairedDevices(parentId: String): Flow<List<ChildDeviceDashboardState>> = callbackFlow {
         val db = firestore()
         val cached = preferences.getCachedPairedDevices(parentId)
-        if (cached.isNotEmpty()) {
-            trySend(cached)
-        }
+        trySend(cached)
         if (db == null || parentId.isBlank()) {
-            if (cached.isEmpty()) trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
@@ -509,9 +525,9 @@ class FirebaseRepository(
     }
 
     fun observeSecurityAlerts(childDeviceId: String): Flow<List<SecurityAlert>> = callbackFlow {
+        trySend(emptyList())
         val db = firestore()
         if (db == null || childDeviceId.isBlank()) {
-            trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
@@ -540,9 +556,9 @@ class FirebaseRepository(
     }
 
     fun observeBonusRequests(childDeviceId: String): Flow<List<BonusRequest>> = callbackFlow {
+        trySend(emptyList())
         val db = firestore()
         if (db == null || childDeviceId.isBlank()) {
-            trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
@@ -627,9 +643,9 @@ class FirebaseRepository(
     }
 
     fun observeSevenDayLogs(childDeviceId: String): Flow<List<DailyLogPoint>> = callbackFlow {
+        trySend(emptyList())
         val db = firestore()
         if (db == null || childDeviceId.isBlank()) {
-            trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
