@@ -132,21 +132,27 @@ object DeviceHardwareCatalog {
         model: String = "",
         explicitProductName: String = "",
         explicitFinish: String = "",
-        androidVersion: String = ""
+        androidVersion: String = "",
+        brand: String = ""
     ): ResolvedPhoneProfile {
         val cleanTitle = deviceName.trim().ifBlank { "Child Phone" }
-        val cleanModel = model.trim()
+        val cleanModel = formatDisplayModelName(model, manufacturer)
         val resolvedProduct = explicitProductName.trim().ifBlank {
-            resolveProductName(manufacturer = manufacturer, model = cleanModel, deviceName = cleanTitle)
+            resolveProductName(
+                manufacturer = manufacturer,
+                model = model,
+                deviceName = cleanTitle,
+                brand = brand
+            )
         }
         val effectiveModel = cleanModel.ifBlank {
             inferFallbackModelCode(productName = resolvedProduct, deviceName = cleanTitle)
         }
 
-        val signature = "$manufacturer $cleanModel $resolvedProduct $cleanTitle".lowercase()
+        val signature = "$manufacturer $brand $cleanModel $resolvedProduct $cleanTitle".lowercase()
         val cameraStyle = inferCameraStyle(signature)
         val finishPalette = PhoneFinishPalette.fromIdOrNull(explicitFinish)
-            ?: inferDefaultPalette(signature)
+            ?: inferDefaultPalette(signature, childDeviceId, cleanModel)
 
         return ResolvedPhoneProfile(
             displayTitle = cleanTitle,
@@ -159,13 +165,28 @@ object DeviceHardwareCatalog {
         )
     }
 
+    private fun formatDisplayModelName(model: String, manufacturer: String): String {
+        val raw = model.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("sdk_gphone", ignoreCase = true) ||
+            raw.contains("Android SDK", ignoreCase = true)
+        ) {
+            return "Android Emulator"
+        }
+        return raw
+    }
+
     fun resolveProductName(
         manufacturer: String,
         model: String,
-        deviceName: String = ""
+        deviceName: String = "",
+        brand: String = ""
     ): String {
         val upperModel = model.trim().uppercase()
         if (upperModel.isNotEmpty()) {
+            if (upperModel.startsWith("SDK_GPHONE") || upperModel.contains("ANDROID SDK")) {
+                return "Android Virtual Device"
+            }
             for ((prefix, marketing) in SAMSUNG_MODEL_MAP) {
                 if (upperModel.startsWith(prefix)) return marketing
             }
@@ -181,23 +202,34 @@ object DeviceHardwareCatalog {
                 model.contains("POCO", ignoreCase = true) ||
                 model.contains("Galaxy", ignoreCase = true) ||
                 model.contains("OnePlus", ignoreCase = true) ||
+                model.contains("Nothing", ignoreCase = true) ||
+                model.contains("Moto", ignoreCase = true) ||
+                model.contains("Nokia", ignoreCase = true) ||
+                model.contains("Infinix", ignoreCase = true) ||
+                model.contains("TECNO", ignoreCase = true) ||
+                model.contains("realme", ignoreCase = true) ||
                 model.contains("Mi ", ignoreCase = true)
             ) {
                 return model.trim()
             }
         }
 
-        // Fall back cleanly from custom label hints such as "Ayon's A36" or "Supti's Mi A2"
         val inferredFromLabel = inferProductFromNickname(deviceName)
         if (inferredFromLabel != null) return inferredFromLabel
 
+        val cleanBrand = brand.trim().replaceFirstChar { it.uppercase() }
         val cleanMaker = manufacturer.trim().replaceFirstChar { it.uppercase() }
+        val displayMaker = if (cleanBrand.isNotBlank() && !cleanBrand.equals("Android", ignoreCase = true)) {
+            cleanBrand
+        } else {
+            cleanMaker
+        }
         val cleanModel = model.trim()
         return when {
-            cleanModel.isNotBlank() && cleanMaker.isNotBlank() &&
-                !cleanModel.startsWith(cleanMaker, ignoreCase = true) -> "$cleanMaker $cleanModel"
+            cleanModel.isNotBlank() && displayMaker.isNotBlank() &&
+                !cleanModel.startsWith(displayMaker, ignoreCase = true) -> "$displayMaker $cleanModel"
             cleanModel.isNotBlank() -> cleanModel
-            cleanMaker.isNotBlank() -> "$cleanMaker Smartphone"
+            displayMaker.isNotBlank() -> "$displayMaker Smartphone"
             else -> "Android Smartphone"
         }
     }
@@ -258,24 +290,32 @@ object DeviceHardwareCatalog {
             signature.contains("samsung") || signature.contains("galaxy") || signature.contains("sm-") ||
                 Regex("""\b[asmf]\d{2}\b""").containsMatchIn(signature) -> PhoneCameraStyle.SAMSUNG_PILL
             signature.contains("mi a1") || signature.contains("mi a2") || signature.contains("mi a3") -> PhoneCameraStyle.XIAOMI_DUAL
-            signature.contains("xiaomi") || signature.contains("redmi") || signature.contains("poco") -> PhoneCameraStyle.REDMI_SQUARE
+            signature.contains("xiaomi") || signature.contains("redmi") || signature.contains("poco") ||
+                signature.contains("infinix") || signature.contains("tecno") -> PhoneCameraStyle.REDMI_SQUARE
             signature.contains("pixel") || signature.contains("google") -> PhoneCameraStyle.PIXEL_VISOR
             signature.contains("oneplus") || signature.contains("realme") ||
-                signature.contains("oppo") || signature.contains("vivo") -> PhoneCameraStyle.CIRCLE_HALO
+                signature.contains("oppo") || signature.contains("vivo") ||
+                signature.contains("iqoo") || signature.contains("rmx") ||
+                signature.contains("cph") -> PhoneCameraStyle.CIRCLE_HALO
             else -> PhoneCameraStyle.MODERN_DUAL
         }
     }
 
-    private fun inferDefaultPalette(signature: String): PhoneFinishPalette {
-        return when {
-            signature.contains("samsung") || signature.contains("galaxy") || signature.contains("sm-") ||
-                Regex("""\ba\d{2}\b""").containsMatchIn(signature) -> PhoneFinishPalette.LAVENDER_MINT
-            signature.contains("mi a") || signature.contains("xiaomi") ||
-                signature.contains("redmi") || signature.contains("poco") -> PhoneFinishPalette.GLACIER_BLUE
-            signature.contains("pixel") || signature.contains("google") -> PhoneFinishPalette.SAGE_GREEN
-            signature.contains("oneplus") || signature.contains("realme") -> PhoneFinishPalette.MIDNIGHT
-            else -> PhoneFinishPalette.LAVENDER_MINT
-        }
+    private fun inferDefaultPalette(
+        signature: String,
+        childDeviceId: String,
+        cleanModel: String
+    ): PhoneFinishPalette {
+        if (signature.contains("a36")) return PhoneFinishPalette.LAVENDER_MINT
+        if (signature.contains("mi a2")) return PhoneFinishPalette.GLACIER_BLUE
+        if (signature.contains("pixel") || signature.contains("google")) return PhoneFinishPalette.SAGE_GREEN
+        if (signature.contains("oneplus") || signature.contains("realme")) return PhoneFinishPalette.MIDNIGHT
+
+        // Deterministic per-device finish across all newly added phones
+        val seed = (childDeviceId.ifBlank { cleanModel.ifBlank { signature } }).hashCode()
+        val paletteCount = PhoneFinishPalette.entries.size
+        val index = ((seed % paletteCount) + paletteCount) % paletteCount
+        return PhoneFinishPalette.entries[index]
     }
 
     fun formatShortShieldId(childDeviceId: String): String {

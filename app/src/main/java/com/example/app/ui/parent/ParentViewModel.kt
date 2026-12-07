@@ -87,6 +87,31 @@ class ParentViewModel(
     private val _localState = MutableStateFlow(initialState())
     private val parentIdFlow = MutableStateFlow(_localState.value.parentId)
 
+    @Volatile
+    private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
+
+    init {
+        viewModelScope.launch {
+            remoteDevicesWithPresence.collect { devices ->
+                if (!_localState.value.showPairSheet) return@collect
+                val newlyPaired = devices.firstOrNull {
+                    it.policy.childDeviceId !in deviceIdsSnapshotBeforePair
+                } ?: return@collect
+
+                deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
+                preferences.setSelectedChildId(newlyPaired.policy.childDeviceId)
+                _localState.update {
+                    it.copy(
+                        selectedChildId = newlyPaired.policy.childDeviceId,
+                        showPairSheet = false,
+                        pairingSession = null,
+                        statusBanner = "${newlyPaired.policy.deviceName} paired!"
+                    )
+                }
+            }
+        }
+    }
+
     private val remoteDevicesWithPresence: Flow<List<ChildDeviceDashboardState>> =
         parentIdFlow.flatMapLatest { pid ->
             if (pid.isBlank()) {
@@ -396,6 +421,7 @@ class ParentViewModel(
     }
 
     fun openPairSheet() {
+        deviceIdsSnapshotBeforePair = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
         _localState.update { it.copy(showPairSheet = true) }
         if (_localState.value.pairingSession == null ||
             _localState.value.pairingSession!!.expiresAt <= System.currentTimeMillis()

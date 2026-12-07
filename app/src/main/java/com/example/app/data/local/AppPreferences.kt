@@ -91,16 +91,26 @@ class AppPreferences(context: Context) {
     )
 
     fun readDeviceHardwareSnapshot(): DeviceHardwareSnapshot {
-        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
-            .replaceFirstChar { it.uppercase() }
+        val rawMaker = Build.MANUFACTURER.orEmpty().trim().replaceFirstChar { it.uppercase() }
+        val rawBrand = Build.BRAND.orEmpty().trim().replaceFirstChar { it.uppercase() }
+        val effectiveMaker = if (rawBrand.isNotBlank() &&
+            !rawBrand.equals(rawMaker, ignoreCase = true) &&
+            !rawBrand.equals("Android", ignoreCase = true) &&
+            !rawBrand.equals("google", ignoreCase = true)
+        ) {
+            rawBrand
+        } else {
+            rawMaker
+        }
         val model = Build.MODEL.orEmpty().trim()
         val release = Build.VERSION.RELEASE.orEmpty().trim()
         val product = DeviceHardwareCatalog.resolveProductName(
-            manufacturer = manufacturer,
-            model = model
+            manufacturer = rawMaker,
+            model = model,
+            brand = rawBrand
         )
         return DeviceHardwareSnapshot(
-            manufacturer = manufacturer,
+            manufacturer = effectiveMaker,
             model = model,
             productName = product,
             androidVersion = release

@@ -76,4 +76,54 @@ class DeviceHardwareCatalogTest {
         assertEquals(PhoneCameraStyle.PIXEL_VISOR, overridden.cameraStyle)
         assertEquals(PhoneFinishPalette.SUNSET_ROSE, overridden.finishPalette)
     }
+
+    @Test
+    fun `dynamically builds valid preview profiles for any new brand or unknown phone`() {
+        val realme = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_realme_01",
+            deviceName = "Rafi's Phone",
+            manufacturer = "realme",
+            brand = "realme",
+            model = "RMX3890",
+            androidVersion = "14"
+        )
+        assertEquals("Rafi's Phone", realme.displayTitle)
+        assertEquals("Realme RMX3890", realme.productName)
+        assertEquals("RMX3890", realme.modelName)
+        assertEquals(PhoneCameraStyle.CIRCLE_HALO, realme.cameraStyle)
+
+        val redmi = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_redmi_02",
+            deviceName = "Nadia's Redmi",
+            manufacturer = "Xiaomi",
+            brand = "Redmi",
+            model = "23129RAA4G",
+            androidVersion = "14"
+        )
+        assertEquals("Redmi Note 13", redmi.productName)
+        assertEquals(PhoneCameraStyle.REDMI_SQUARE, redmi.cameraStyle)
+
+        val unknownBrand = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_walton_03",
+            deviceName = "Study Phone",
+            manufacturer = "Walton",
+            brand = "Walton",
+            model = "Primo S8",
+            androidVersion = "13"
+        )
+        assertEquals("Study Phone", unknownBrand.displayTitle)
+        assertEquals("Walton Primo S8", unknownBrand.productName)
+        assertEquals("Primo S8", unknownBrand.modelName)
+        assertEquals(PhoneCameraStyle.MODERN_DUAL, unknownBrand.cameraStyle)
+
+        val emulator = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_emu_04",
+            deviceName = "Test Phone",
+            manufacturer = "Google",
+            model = "sdk_gphone64_x86_64",
+            androidVersion = "15"
+        )
+        assertEquals("Android Virtual Device", emulator.productName)
+        assertEquals("Android Emulator", emulator.modelName)
+    }
 }
