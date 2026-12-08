@@ -404,6 +404,7 @@ class FirebaseRepository(
             "mindfulBreakUntilMs" to 0L,
             "hideAppIcon" to false,
             "hideAppMode" to HideAppMode.VISIBLE.name,
+            "protectionEnabled" to true,
             "requirePinAfterBoot" to true,
             "blockPowerMenu" to true,
             "lockUpdatedAt" to 0L,
@@ -736,6 +737,20 @@ class FirebaseRepository(
                 "updatedAt" to System.currentTimeMillis()
             )
         )
+    }
+
+    suspend fun setProtectionEnabled(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        val now = System.currentTimeMillis()
+        val fields = mutableMapOf<String, Any>(
+            "protectionEnabled" to enabled,
+            "updatedAt" to now
+        )
+        if (!enabled) {
+            fields["isDeviceLocked"] = false
+            fields["mindfulBreakUntilMs"] = 0L
+            fields["lockUpdatedAt"] = now
+        }
+        return updateDeviceFields(childDeviceId, fields)
     }
 
     suspend fun setRequirePinAfterBoot(childDeviceId: String, enabled: Boolean): Result<Unit> {
@@ -1409,6 +1424,7 @@ class FirebaseRepository(
                 raw = doc.getString("hideAppMode"),
                 fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
             ),
+            protectionEnabled = doc.getBoolean("protectionEnabled") ?: true,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,

@@ -64,6 +64,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +94,7 @@ import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.OnlineStatusBadge
 import com.example.app.ui.components.PhoneMiniatureThumbnail
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldSafe
@@ -135,6 +138,7 @@ fun ParentDashboardScreen(
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
     onToggleHideChildApp: (Boolean, HideAppMode) -> Unit,
+    onToggleProtection: (Boolean) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
@@ -385,6 +389,7 @@ fun ParentDashboardScreen(
                             devices = uiState.pairedDevices,
                             selectedChildId = uiState.selectedChildId,
                             onSelectChild = onSelectChild,
+                            onToggleProtection = onToggleProtection,
                             onOpenAllDevices = onOpenAllDevicesSheet
                         )
                     }
@@ -476,6 +481,7 @@ fun ParentDashboardScreen(
                                     )
                                 },
                                 onToggleDoomscrollGuard = onToggleDoomscrollGuard,
+                                onToggleProtection = onToggleProtection,
                                 onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                 onToggleBlockPowerMenu = onToggleBlockPowerMenu,
                                 onOpenSchedules = onOpenSchedulesSheet
@@ -704,6 +710,7 @@ private fun TopDeviceSelectorBar(
     devices: List<ChildDeviceDashboardState>,
     selectedChildId: String,
     onSelectChild: (String) -> Unit,
+    onToggleProtection: (Boolean) -> Unit,
     onOpenAllDevices: () -> Unit
 ) {
     Row(
@@ -783,6 +790,23 @@ private fun TopDeviceSelectorBar(
                                 overflow = TextOverflow.Ellipsis
                             )
                             OnlineStatusBadge(isOnline = presence.online)
+                            if (selected) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (device.policy.protectionEnabled) {
+                                        EmeraldSafe.copy(alpha = 0.14f)
+                                    } else {
+                                        AmberWarn.copy(alpha = 0.16f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (device.policy.protectionEnabled) "ON" else "OFF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (device.policy.protectionEnabled) EmeraldSafe else AmberWarn,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -790,13 +814,15 @@ private fun TopDeviceSelectorBar(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (presence.online) {
+                                text = if (!device.policy.protectionEnabled) {
+                                    "Linked • Protection Paused"
+                                } else if (presence.online) {
                                     "Active: ${presence.activeAppName.ifBlank { "Idle" }}"
                                 } else {
                                     "Seen: ${Formatters.formatLastSeen(presence.lastSeen)}"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
+                                color = if (!device.policy.protectionEnabled) AmberWarn else TextSecondary
                             )
 
                             if (presence.batteryLevel >= 0) {
@@ -820,6 +846,21 @@ private fun TopDeviceSelectorBar(
                                 }
                             }
                         }
+                    }
+
+                    if (selected) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Switch(
+                            checked = device.policy.protectionEnabled,
+                            onCheckedChange = onToggleProtection,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = EmeraldSafe,
+                                uncheckedThumbColor = AmberWarn,
+                                uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
+                                uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f)
+                            )
+                        )
                     }
                 }
             }

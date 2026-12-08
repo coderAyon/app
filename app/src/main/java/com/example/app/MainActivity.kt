@@ -176,6 +176,7 @@ private fun ShieldGuardAppRoot(
                             onAddBlockedDomain = parentVm::addBlockedDomain,
                             onRemoveBlockedDomain = parentVm::removeBlockedDomain,
                             onToggleHideChildApp = parentVm::setHideAppIcon,
+                            onToggleProtection = parentVm::setProtectionEnabled,
                             onToggleRequirePinAfterBoot = parentVm::setRequirePinAfterBoot,
                             onToggleBlockPowerMenu = parentVm::setBlockPowerMenu,
                             onUnlinkChild = parentVm::unlinkSelectedChild,

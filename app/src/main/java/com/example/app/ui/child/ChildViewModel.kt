@@ -150,6 +150,10 @@ class ChildViewModel(
                             val updatedLocal = policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val effectiveHideMode = updatedLocal.effectiveHideAppMode()
                             preferences.setChildHideAppMode(effectiveHideMode)
+                            preferences.setProtectionEnabled(updatedLocal.protectionEnabled)
+                            if (!updatedLocal.protectionEnabled) {
+                                SmartControlVpnService.stop(appContext)
+                            }
                             withContext(Dispatchers.IO) {
                                 AppIconManager.syncLauncherVisibility(
                                     context = appContext,

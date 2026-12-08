@@ -570,6 +570,23 @@ class ParentViewModel(
         }
     }
 
+    fun setProtectionEnabled(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setProtectionEnabled(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) {
+                            "Protection turned ON for ${child.policy.deviceName}"
+                        } else {
+                            "Protection turned OFF for ${child.policy.deviceName} (device stays linked)"
+                        }
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update protection state") }
+        }
+    }
+
     fun setHideAppIcon(
         hidden: Boolean,
         mode: HideAppMode = if (hidden) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE

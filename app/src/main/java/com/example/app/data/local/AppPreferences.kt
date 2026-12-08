@@ -278,6 +278,13 @@ class AppPreferences(context: Context) {
         _childHideAppModeFlow.value = mode
     }
 
+    fun isProtectionEnabled(): Boolean =
+        prefs.getBoolean(KEY_PROTECTION_ENABLED, true)
+
+    fun setProtectionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PROTECTION_ENABLED, enabled).apply()
+    }
+
     fun getLastVerifiedBootCount(): Int =
         prefs.getInt(KEY_LAST_VERIFIED_BOOT_COUNT, -1)
 
@@ -345,6 +352,7 @@ class AppPreferences(context: Context) {
             .remove(KEY_LAST_TRIGGERED_BOOT_COUNT)
             .remove(KEY_LAST_VERIFIED_ELAPSED_MS)
             .putString(KEY_CHILD_HIDE_APP_MODE, HideAppMode.VISIBLE.name)
+            .putBoolean(KEY_PROTECTION_ENABLED, true)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .commit()
         _childHideAppModeFlow.value = HideAppMode.VISIBLE
@@ -397,6 +405,7 @@ class AppPreferences(context: Context) {
                 put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
                 put("hideAppIcon", p.hideAppIcon)
                 put("hideAppMode", p.effectiveHideAppMode().name)
+                put("protectionEnabled", p.protectionEnabled)
                 put("requirePinAfterBoot", p.requirePinAfterBoot)
                 put("blockPowerMenu", p.blockPowerMenu)
                 put("lockUpdatedAt", p.lockUpdatedAt)
@@ -477,6 +486,7 @@ class AppPreferences(context: Context) {
                     mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
                     hideAppIcon = cachedHideIcon,
                     hideAppMode = cachedHideMode,
+                    protectionEnabled = obj.optBoolean("protectionEnabled", true),
                     requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
                     blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
                     lockUpdatedAt = obj.optLong("lockUpdatedAt", 0L),
@@ -572,6 +582,7 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_TRIGGERED_BOOT_COUNT = "last_triggered_boot_count"
         private const val KEY_LAST_VERIFIED_ELAPSED_MS = "last_verified_elapsed_ms"
         private const val KEY_CHILD_HIDE_APP_MODE = "child_hide_app_mode"
+        private const val KEY_PROTECTION_ENABLED = "protection_enabled"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

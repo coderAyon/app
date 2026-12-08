@@ -32,14 +32,18 @@ class BootReceiver : BroadcastReceiver() {
 
         when (action) {
             Intent.ACTION_BOOT_COMPLETED -> {
-                BootPinGuard.syncOnBootCompleted(context, prefs)
+                if (prefs.isProtectionEnabled()) {
+                    BootPinGuard.syncOnBootCompleted(context, prefs)
+                }
                 runCatching { GuardianForegroundService.start(context) }
             }
 
             ACTION_QUICKBOOT_POWERON,
             ACTION_HTC_QUICKBOOT_POWERON -> {
                 val bootCount = BootPinGuard.readSystemBootCount(context)
-                if (bootCount <= 0 || bootCount != prefs.getLastVerifiedBootCount()) {
+                if (prefs.isProtectionEnabled() &&
+                    (bootCount <= 0 || bootCount != prefs.getLastVerifiedBootCount())
+                ) {
                     BootPinGuard.syncOnBootCompleted(context, prefs)
                 }
                 runCatching { GuardianForegroundService.start(context) }

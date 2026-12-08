@@ -178,4 +178,33 @@ class BootPinGuardTest {
             )
         )
     }
+
+    @Test
+    fun `never triggers boot PIN when protection is paused while remaining linked`() {
+        assertTrue(ChildDevicePolicy(childDeviceId = "c1", parentId = "p1").protectionEnabled)
+        assertFalse(
+            BootPinGuard.shouldRequireBootPin(
+                role = AppRole.CHILD,
+                isChildPaired = true,
+                isSetupComplete = true,
+                requirePinAfterBoot = true,
+                pendingBootPin = true,
+                currentBootCount = 20,
+                lastVerifiedBootCount = 12,
+                protectionEnabled = false
+            )
+        )
+        assertFalse(
+            BootPinGuard.evaluateBootCompletedTrigger(
+                role = AppRole.CHILD,
+                isChildPaired = true,
+                isSetupComplete = true,
+                requirePinAfterBoot = true,
+                currentBootCount = 20,
+                lastVerifiedBootCount = 12,
+                lastTriggeredBootCount = 12,
+                protectionEnabled = false
+            )
+        )
+    }
 }

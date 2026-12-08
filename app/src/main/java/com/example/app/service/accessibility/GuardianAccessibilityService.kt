@@ -122,6 +122,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
 
+        if (!prefs.isProtectionEnabled()) {
+            if (eventPkg != "android" && !isSystemOverlayOrInputPackage(eventPkg)) {
+                currentForegroundPackage = eventPkg
+            }
+            if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) {
+                container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+            }
+            return
+        }
+
         if (prefs.isChildSetupComplete() && prefs.isPendingBootPinVerification()) {
             if (nowElapsed - lastBootGuardCheckElapsedMs >= 400L) {
                 lastBootGuardCheckElapsedMs = nowElapsed
@@ -287,6 +297,10 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            if (!policy.protectionEnabled) {
+                container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+                return@launch
+            }
             val now = System.currentTimeMillis()
             val todayKey = AppPreferences.todayDateKey(now)
             val todayUsage = container.dailyUsageDao.getByDate(todayKey)
@@ -348,6 +362,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName) return
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            if (!policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
             if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
@@ -383,6 +398,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     private fun checkBrowserGuardAsync(pkg: String, uiContext: ScreenUiContext) {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            if (!policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
@@ -617,6 +633,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     private fun checkReelsLimitReachedAsync(sourcePkg: String = "") {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            if (!policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
             if (sourcePkg.isNotBlank() && currentForegroundPackage.isNotBlank() && currentForegroundPackage != sourcePkg) {
@@ -641,8 +658,9 @@ class GuardianAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             val dateKey = AppPreferences.todayDateKey(now)
             if (!container.preferences.isChildPaired()) return@launch
-            var updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
             val policy = container.policyDao.getPolicy()?.toDomain()
+            if (policy != null && !policy.protectionEnabled) return@launch
+            var updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
             val childId = container.preferences.getOrCreateChildDeviceId()
             var forceRemoteSync = false
 

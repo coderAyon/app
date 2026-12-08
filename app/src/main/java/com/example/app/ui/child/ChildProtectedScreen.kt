@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryDialog
+import com.example.app.ui.theme.AmberBg
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldBg
@@ -88,13 +91,18 @@ fun ChildProtectedScreen(
 
     val policy = uiState.policy
     val reelsLimit = policy?.reelsLimit ?: 100
+    val protectionActive = policy?.protectionEnabled != false
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    listOf(EmeraldSafe.copy(alpha = 0.14f), MidnightSlate, MidnightDeep)
+                    listOf(
+                        (if (protectionActive) EmeraldSafe else AmberWarn).copy(alpha = 0.14f),
+                        MidnightSlate,
+                        MidnightDeep
+                    )
                 )
             )
             .safeDrawingPadding(),
@@ -137,37 +145,44 @@ fun ChildProtectedScreen(
                     .size(88.dp)
                     .scale(shieldScale)
                     .clip(CircleShape)
-                    .background(EmeraldBg.copy(alpha = 0.72f)),
+                    .background((if (protectionActive) EmeraldBg else AmberBg).copy(alpha = 0.72f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.VerifiedUser,
+                    imageVector = if (protectionActive) Icons.Rounded.VerifiedUser else Icons.Rounded.PauseCircle,
                     contentDescription = null,
-                    tint = EmeraldSafe,
+                    tint = if (protectionActive) EmeraldSafe else AmberWarn,
                     modifier = Modifier.size(44.dp)
                 )
             }
 
             Surface(
                 shape = RoundedCornerShape(50),
-                color = EmeraldBg.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.5f))
+                color = (if (protectionActive) EmeraldBg else AmberBg).copy(alpha = 0.6f),
+                border = BorderStroke(
+                    1.dp,
+                    (if (protectionActive) EmeraldSafe else AmberWarn).copy(alpha = 0.5f)
+                )
             ) {
                 Text(
-                    text = "ACTIVE PROTECTION",
+                    text = if (protectionActive) "ACTIVE PROTECTION" else "LINKED • PROTECTION PAUSED",
                     style = MaterialTheme.typography.labelSmall,
-                    color = EmeraldSafe,
+                    color = if (protectionActive) EmeraldSafe else AmberWarn,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
 
             Text(
-                text = "Device Protected by Parent",
+                text = if (protectionActive) "Device Protected by Parent" else "Protection Paused by Parent",
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "This device is linked and monitored under ShieldGuard parental rules.",
+                text = if (protectionActive) {
+                    "This device is linked and monitored under ShieldGuard parental rules."
+                } else {
+                    "Device stays linked without unpairing. Locks, Reels limits & filters are off until Parent switches Protection ON."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center
             )

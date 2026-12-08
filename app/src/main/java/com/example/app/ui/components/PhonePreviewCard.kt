@@ -21,9 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -46,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.domain.model.PhoneCameraStyle
 import com.example.app.domain.model.ResolvedPhoneProfile
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoSoft
@@ -63,11 +67,14 @@ fun DevicePreviewCard(
     isSelected: Boolean,
     showSelectionHighlight: Boolean,
     modifier: Modifier = Modifier,
+    protectionEnabled: Boolean = true,
+    onToggleProtection: ((Boolean) -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onEditClick: (() -> Unit)? = null
 ) {
     val cardColor = Color(0xFF151822)
     val borderStroke = when {
+        !protectionEnabled -> BorderStroke(1.4.dp, AmberWarn.copy(alpha = 0.65f))
         showSelectionHighlight && isSelected -> BorderStroke(1.6.dp, IndigoSoft)
         else -> BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f))
     }
@@ -80,109 +87,169 @@ fun DevicePreviewCard(
         color = cardColor,
         border = borderStroke
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            PhoneMiniatureThumbnail(
-                profile = profile,
-                photoBase64 = devicePhotoBase64,
-                isOnline = isOnline,
-                showOnlineDot = true,
-                width = 76.dp,
-                height = 88.dp
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                PhoneMiniatureThumbnail(
+                    profile = profile,
+                    photoBase64 = devicePhotoBase64,
+                    isOnline = isOnline,
+                    showOnlineDot = true,
+                    width = 76.dp,
+                    height = 88.dp
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .then(
-                                if (onEditClick != null) {
-                                    Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(onClick = onEditClick)
-                                        .padding(vertical = 1.dp)
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = profile.displayTitle,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (onEditClick != null) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Rename device",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    if (batteryLevel >= 0 || isOnline) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isOnline) EmeraldSafe.copy(alpha = 0.14f) else Color(0xFF232938)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isOnline) EmeraldSafe else TextMuted)
-                                )
-                                Text(
-                                    text = when {
-                                        batteryLevel >= 0 -> "$batteryLevel%"
-                                        isOnline -> "Live"
-                                        else -> "Offline"
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = when {
-                                        batteryLevel in 0..15 -> CrimsonAlert
-                                        isOnline -> EmeraldSafe
-                                        else -> TextSecondary
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .then(
+                                    if (onEditClick != null) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onEditClick)
+                                            .padding(vertical = 1.dp)
+                                    } else {
+                                        Modifier
                                     }
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = profile.displayTitle,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (onEditClick != null) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Rename device",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
+
+                        if (batteryLevel >= 0 || isOnline) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isOnline) EmeraldSafe.copy(alpha = 0.14f) else Color(0xFF232938)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isOnline) EmeraldSafe else TextMuted)
+                                    )
+                                    Text(
+                                        text = when {
+                                            batteryLevel >= 0 -> "$batteryLevel%"
+                                            isOnline -> "Live"
+                                            else -> "Offline"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            batteryLevel in 0..15 -> CrimsonAlert
+                                            isOnline -> EmeraldSafe
+                                            else -> TextSecondary
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    SpecInfoRow(label = "Product name", value = profile.productName)
+                    SpecInfoRow(label = "Model name", value = profile.modelName)
+                    SpecInfoRow(
+                        label = "Device ID",
+                        value = "${profile.shortShieldId} • ${profile.androidVersionLabel}"
+                    )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(2.dp))
-
-                SpecInfoRow(label = "Product name", value = profile.productName)
-                SpecInfoRow(label = "Model name", value = profile.modelName)
-                SpecInfoRow(
-                    label = "Device ID",
-                    value = "${profile.shortShieldId} • ${profile.androidVersionLabel}"
+            if (onToggleProtection != null) {
+                HorizontalDivider(
+                    color = SlateBorder.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleProtection(!protectionEnabled) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (protectionEnabled) EmeraldSafe else AmberWarn)
+                        )
+                        Column {
+                            Text(
+                                text = if (protectionEnabled) "Protection ON" else "Protection OFF (Paused)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (protectionEnabled) EmeraldSafe else AmberWarn
+                            )
+                            Text(
+                                text = if (protectionEnabled) {
+                                    "All locks, limits & filters active"
+                                } else {
+                                    "Device stays linked • guards temporarily off"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = protectionEnabled,
+                        onCheckedChange = onToggleProtection,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = EmeraldSafe,
+                            uncheckedThumbColor = AmberWarn,
+                            uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
+                            uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f)
+                        )
+                    )
+                }
             }
         }
     }

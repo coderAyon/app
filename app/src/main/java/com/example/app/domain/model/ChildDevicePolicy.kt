@@ -120,6 +120,7 @@ data class ChildDevicePolicy(
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
     val hideAppMode: HideAppMode = if (hideAppIcon) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE,
+    val protectionEnabled: Boolean = true,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,

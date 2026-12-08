@@ -59,6 +59,23 @@ class PolicyEnforcementCoordinator(
             overlayLockManager.hideOverlay()
             return
         }
+        val effectiveHideMode = policy.effectiveHideAppMode()
+        preferences.setChildHideAppMode(effectiveHideMode)
+        AppIconManager.syncLauncherVisibility(
+            context = appContext,
+            hideAppMode = effectiveHideMode,
+            hideAppIcon = policy.hideAppIcon,
+            role = preferences.getRole(),
+            isChildPaired = preferences.isChildPaired()
+        )
+        preferences.setProtectionEnabled(policy.protectionEnabled)
+        if (!policy.protectionEnabled) {
+            SmartControlVpnService.stop(appContext)
+            overlayLockManager.hideOverlay()
+            lastLockActiveState = false
+            bootAlertSentThisSession = false
+            return
+        }
         val now = System.currentTimeMillis()
         preferences.setBootSecuritySettings(
             requirePinAfterBoot = policy.requirePinAfterBoot,
@@ -139,19 +156,13 @@ class PolicyEnforcementCoordinator(
         } else {
             SmartControlVpnService.stop(appContext)
         }
-
-        val effectiveHideMode = policy.effectiveHideAppMode()
-        preferences.setChildHideAppMode(effectiveHideMode)
-        AppIconManager.syncLauncherVisibility(
-            context = appContext,
-            hideAppMode = effectiveHideMode,
-            hideAppIcon = policy.hideAppIcon,
-            role = preferences.getRole(),
-            isChildPaired = preferences.isChildPaired()
-        )
     }
 
     fun ensureDeviceLockOverlayIfNeeded(policy: ChildDevicePolicy) {
+        if (!policy.protectionEnabled) {
+            overlayLockManager.hideOverlay()
+            return
+        }
         val now = System.currentTimeMillis()
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
         if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
@@ -173,6 +184,10 @@ class PolicyEnforcementCoordinator(
     }
 
     fun ensureDeviceLockOverlayIfNeededWithoutPolicy() {
+        if (!preferences.isProtectionEnabled()) {
+            overlayLockManager.hideOverlay()
+            return
+        }
         val fallbackPolicy = ChildDevicePolicy(
             childDeviceId = preferences.getOrCreateChildDeviceId(),
             parentId = preferences.getParentId(),
@@ -197,7 +212,8 @@ class PolicyEnforcementCoordinator(
             currentBootCount = currentBootCount,
             lastVerifiedBootCount = preferences.getLastVerifiedBootCount(),
             currentElapsedMs = android.os.SystemClock.elapsedRealtime(),
-            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs()
+            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs(),
+            protectionEnabled = preferences.isProtectionEnabled()
         )
     }
 
@@ -205,6 +221,7 @@ class PolicyEnforcementCoordinator(
         requirePinAfterBoot: Boolean,
         childDeviceId: String
     ): Boolean {
+        if (!preferences.isProtectionEnabled()) return false
         val currentBootCount = BootPinGuard.readSystemBootCount(appContext)
         if (!requirePinAfterBoot) {
             if (preferences.isPendingBootPinVerification()) {
@@ -221,7 +238,8 @@ class PolicyEnforcementCoordinator(
             currentBootCount = currentBootCount,
             lastVerifiedBootCount = preferences.getLastVerifiedBootCount(),
             currentElapsedMs = android.os.SystemClock.elapsedRealtime(),
-            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs()
+            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs(),
+            protectionEnabled = preferences.isProtectionEnabled()
         )
         if (active) {
             if (!preferences.isPendingBootPinVerification()) {

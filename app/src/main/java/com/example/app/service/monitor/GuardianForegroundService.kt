@@ -58,7 +58,7 @@ class GuardianForegroundService : Service() {
     private var lastPrunedDateKey: String = ""
 
     @Volatile
-    private var lastNotifiedHidden: Boolean? = null
+    private var lastNotifiedKey: String? = null
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -205,7 +205,8 @@ class GuardianForegroundService : Service() {
                             val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
                             refreshStealthNotificationIfNeeded(
-                                updatedLocal.effectiveHideAppMode() != HideAppMode.VISIBLE
+                                isHidden = updatedLocal.effectiveHideAppMode() != HideAppMode.VISIBLE,
+                                isProtectionPaused = !updatedLocal.protectionEnabled
                             )
                             container.policyEnforcementCoordinator.applyPolicy(
                                 updatedLocal,
@@ -303,17 +304,26 @@ class GuardianForegroundService : Service() {
         }
 
         val (batteryLevel, isCharging) = readBatteryStatus()
+        val policy = container.policyDao.getPolicy()?.toDomain()
+        val effectiveAppName = if (policy?.protectionEnabled == false) {
+            "Protection Paused"
+        } else {
+            screenSnapshot.currentForegroundName
+        }
         if (!container.preferences.isChildPaired()) return@withLock
         container.presenceManager.updateChildLiveTelemetry(
             childDeviceId = childId,
             batteryLevel = batteryLevel,
             isCharging = isCharging,
             activeAppPackage = screenSnapshot.currentForegroundPackage,
-            activeAppName = screenSnapshot.currentForegroundName
+            activeAppName = effectiveAppName
         )
 
-        val policy = container.policyDao.getPolicy()?.toDomain()
         if (policy != null && container.preferences.isChildPaired()) {
+            refreshStealthNotificationIfNeeded(
+                isHidden = policy.effectiveHideAppMode() != HideAppMode.VISIBLE,
+                isProtectionPaused = !policy.protectionEnabled
+            )
             container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
         }
 
@@ -327,7 +337,7 @@ class GuardianForegroundService : Service() {
             batteryLevel = batteryLevel,
             isCharging = isCharging,
             activeAppPackage = screenSnapshot.currentForegroundPackage,
-            activeAppName = screenSnapshot.currentForegroundName,
+            activeAppName = effectiveAppName,
             extraAppUsageMs = screenSnapshot.packageUsageMs
         )
     }
@@ -399,17 +409,22 @@ class GuardianForegroundService : Service() {
         }
     }
 
-    private fun refreshStealthNotificationIfNeeded(isHidden: Boolean) {
-        if (lastNotifiedHidden == isHidden) return
-        lastNotifiedHidden = isHidden
+    private fun refreshStealthNotificationIfNeeded(
+        isHidden: Boolean,
+        isProtectionPaused: Boolean
+    ) {
+        val key = "${isHidden}_$isProtectionPaused"
+        if (lastNotifiedKey == key) return
+        lastNotifiedKey = key
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.notify(NOTIFICATION_ID, buildNotification(isHidden)) }
+        runCatching { manager.notify(NOTIFICATION_ID, buildNotification(isHidden, isProtectionPaused)) }
     }
 
     private fun buildNotification(
-        isHidden: Boolean = container.preferences.getChildHideAppMode() != HideAppMode.VISIBLE
+        isHidden: Boolean = container.preferences.getChildHideAppMode() != HideAppMode.VISIBLE,
+        isProtectionPaused: Boolean = !container.preferences.isProtectionEnabled()
     ): Notification {
-        lastNotifiedHidden = isHidden
+        lastNotifiedKey = "${isHidden}_$isProtectionPaused"
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -417,11 +432,15 @@ class GuardianForegroundService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (isHidden) "Android System Service" else "ShieldGuard Protection Active"
-        val content = if (isHidden) {
-            "Background safety service active"
-        } else {
-            "Digital wellbeing limits and remote rules are protected."
+        val title = when {
+            isHidden -> "Android System Service"
+            isProtectionPaused -> "ShieldGuard • Linked (Paused)"
+            else -> "ShieldGuard Protection Active"
+        }
+        val content = when {
+            isHidden -> "Background safety service active"
+            isProtectionPaused -> "Device remains paired. Protection is temporarily off by Parent."
+            else -> "Digital wellbeing limits and remote rules are protected."
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_shield)
