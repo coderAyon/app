@@ -79,8 +79,13 @@ fun NetworkMonitorTab(
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
-    val statsList = if (child.appNetworkStats.isNotEmpty()) {
-        child.appNetworkStats
+    val rawStats = if (child.appNetworkStats.isNotEmpty()) {
+        child.appNetworkStats.filter { stat ->
+            val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
+            SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
+                canonical in expandedInternetBlocked ||
+                stat.totalBytes >= 51_200L
+        }
     } else {
         SocialAppCatalog.entriesList.map {
             AppNetworkStats(
@@ -92,6 +97,13 @@ fun NetworkMonitorTab(
             )
         }
     }
+    val statsList = rawStats.sortedWith(
+        compareByDescending<AppNetworkStats> { it.packageName in expandedInternetBlocked }
+            .thenByDescending { it.totalBytes > 0L }
+            .thenByDescending { SocialAppCatalog.isSocialPackage(it.packageName) }
+            .thenByDescending { it.totalBytes }
+            .thenBy { it.appName.lowercase() }
+    )
 
     val totalWifi = statsList.sumOf { it.wifiBytes }
     val totalMobile = statsList.sumOf { it.mobileBytes }
@@ -400,21 +412,20 @@ fun NetworkMonitorTab(
                         )
                     }
 
-                    if (app.isSocialApp || socialApp != null) {
-                        val forcedByCutAll = socialApp != null && policy.cutAllSocialInternet
-                        Switch(
-                            checked = isEffectiveBlocked,
-                            enabled = !forcedByCutAll,
-                            onCheckedChange = { cut ->
-                                onToggleInternetKillSwitch(app.packageName, cut)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = CrimsonAlert,
-                                uncheckedBorderColor = SlateBorder
-                            )
+                    val isMonitoredSocial = socialApp != null || SocialAppCatalog.isSocialPackage(app.packageName)
+                    val forcedByCutAll = isMonitoredSocial && policy.cutAllSocialInternet
+                    Switch(
+                        checked = isEffectiveBlocked,
+                        enabled = !forcedByCutAll,
+                        onCheckedChange = { cut ->
+                            onToggleInternetKillSwitch(app.packageName, cut)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CrimsonAlert,
+                            uncheckedBorderColor = SlateBorder
                         )
-                    }
+                    )
                 }
             }
             }

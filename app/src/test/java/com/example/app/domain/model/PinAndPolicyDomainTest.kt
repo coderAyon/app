@@ -254,4 +254,19 @@ class PinAndPolicyDomainTest {
         )
         assertEquals(100, score)
     }
+
+    @Test
+    fun `monitored app classifier keeps social, dating, adult, and browsers while filtering unrelated utilities`() {
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("com.instagram.android", "Instagram"))
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("com.tinder", "Tinder"))
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("com.brave.browser", "Brave"))
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("sg.bigo.live", "Bigo Live"))
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("org.torproject.android", "Orbot"))
+
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.sec.android.app.popupcalculator", "Calculator"))
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.bdjobs.app", "Bdjobs"))
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.alljobs.bd", "All Jobs"))
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.maleo.bussimulatorid", "Bus Simulator Indonesia"))
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.google.android.apps.bard", "Gemini"))
+    }
 }

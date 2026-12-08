@@ -52,16 +52,18 @@ class NetworkUsageCollector(
             if (usageStatsCollector.isInfrastructurePackage(chosenPkg)) continue
 
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(chosenPkg)
+            val label = usageStatsCollector.resolveAppLabel(canonicalPkg)
+            val isMonitored = SocialAppCatalog.isRelevantMonitoredApp(canonicalPkg, label)
             val wifi = wifiBytesByUid[uid] ?: 0L
             val mobile = mobileBytesByUid[uid] ?: 0L
-            if (wifi == 0L && mobile == 0L && !SocialAppCatalog.isSocialPackage(canonicalPkg)) continue
+            if (!isMonitored && (wifi + mobile) < 51_200L) continue
+            if (wifi == 0L && mobile == 0L && !isMonitored) continue
 
             val entry = mergedByPackage.getOrPut(canonicalPkg) {
                 MutableUsage(
                     packageName = canonicalPkg,
-                    appName = usageStatsCollector.resolveAppLabel(canonicalPkg),
-                    isSocial = SocialAppCatalog.isSocialPackage(canonicalPkg) ||
-                        SocialAppCatalog.isShortFormCapablePackage(canonicalPkg)
+                    appName = label,
+                    isSocial = isMonitored
                 )
             }
             entry.wifiBytes += wifi
@@ -86,8 +88,7 @@ class NetworkUsageCollector(
                 MutableUsage(
                     packageName = installedPkg,
                     appName = installedLabel,
-                    isSocial = SocialAppCatalog.isSocialPackage(installedPkg) ||
-                        SocialAppCatalog.isShortFormCapablePackage(installedPkg)
+                    isSocial = SocialAppCatalog.isRelevantMonitoredApp(installedPkg, installedLabel)
                 )
             )
         }
@@ -175,8 +176,7 @@ class NetworkUsageCollector(
                     appName = label,
                     wifiBytes = 0L,
                     mobileBytes = 0L,
-                    isSocialApp = SocialAppCatalog.isSocialPackage(pkg) ||
-                        SocialAppCatalog.isShortFormCapablePackage(pkg)
+                    isSocialApp = SocialAppCatalog.isRelevantMonitoredApp(pkg, label)
                 )
             )
         }

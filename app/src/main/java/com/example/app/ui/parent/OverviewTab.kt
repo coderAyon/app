@@ -54,13 +54,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.HorizontalDivider
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.ChildDeviceDashboardState
@@ -146,8 +149,8 @@ fun OverviewTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         PairedDevicesPreviewSection(
             devices = allDevices.ifEmpty { listOf(child) },
@@ -319,44 +322,56 @@ fun OverviewTab(
             }
         }
 
-        // Live active app card
-        GuardianCard {
+        // Live active app slim strip
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = SlateCard,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ElectricIndigo.copy(alpha = 0.2f)),
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElectricIndigo.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
-                        tint = IndigoSoft
+                        tint = IndigoSoft,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "CURRENTLY ACTIVE APP",
+                        text = "ACTIVE APP",
                         style = MaterialTheme.typography.labelSmall,
                         color = IndigoSoft
                     )
                     Text(
                         text = child.presence.activeAppName.ifBlank { "Idle" },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (child.presence.batteryLevel >= 0) {
                     Text(
                         text = "${child.presence.batteryLevel}%",
-                        style = MaterialTheme.typography.titleMedium.copy(
+                        style = MaterialTheme.typography.titleSmall.copy(
                             fontFeatureSettings = "tnum"
                         ),
+                        fontWeight = FontWeight.Bold,
                         color = if (child.presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe
                     )
                 }
@@ -371,165 +386,152 @@ fun OverviewTab(
             todayDateKey = AppPreferences.todayDateKey()
         )
 
-        Text(
-            text = "Controls & Smart Guards",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        QuickActionToggleCard(
-            title = "Instant Phone Lock",
-            description = if (policy.isDeviceLocked) {
-                "Screen locked via Device Admin + PIN overlay active"
-            } else {
-                "Immediately lock child phone and require Parent PIN"
-            },
-            icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-            checked = policy.isDeviceLocked,
-            activeColor = CrimsonAlert,
-            activeContainer = CrimsonBg.copy(alpha = 0.4f),
-            onCheckedChange = onToggleDeviceLock
-        )
-
-        QuickActionToggleCard(
-            title = "Study Mode (Block All Social)",
-            description = if (policy.studyModeEnabled) {
-                "Facebook, Instagram, YouTube & TikTok are blocked"
-            } else {
-                "Pause all social media apps for focus time"
-            },
-            icon = Icons.AutoMirrored.Rounded.MenuBook,
-            checked = policy.studyModeEnabled,
-            activeColor = ElectricIndigo,
-            activeContainer = ElectricIndigo.copy(alpha = 0.16f),
-            onCheckedChange = onToggleStudyMode
-        )
-
-        QuickActionToggleCard(
-            title = "Cut All Social Internet",
-            description = if (policy.cutAllSocialInternet) {
-                "VPN firewall dropping traffic for all social apps"
-            } else {
-                "Disable Wi-Fi & mobile data strictly for social apps"
-            },
-            icon = Icons.Rounded.PublicOff,
-            checked = policy.cutAllSocialInternet,
-            activeColor = AmberWarn,
-            activeContainer = AmberWarn.copy(alpha = 0.14f),
-            onCheckedChange = onToggleCutAllSocialInternet
-        )
-
         val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
-        QuickActionToggleCard(
-            title = "Safe Browsing & Incognito Guard",
-            description = if (safeBrowsingOn) {
-                "Blocking adult searches, sites & incognito bypasses across browsers"
-            } else {
-                "Block adult content searches & sites in Chrome and incognito mode"
-            },
-            icon = Icons.Rounded.Search,
-            checked = safeBrowsingOn,
-            activeColor = EmeraldSafe,
-            activeContainer = EmeraldSafe.copy(alpha = 0.14f),
-            onCheckedChange = onToggleSafeBrowsing
+        Text(
+            text = "Quick Guards",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextSecondary,
+            modifier = Modifier.padding(top = 2.dp, start = 2.dp)
         )
 
-        QuickActionToggleCard(
-            title = "Smart Doomscroll Cool-Down",
-            description = "5-min mindful break if 20+ Reels scrolled in 10 min",
-            icon = Icons.Rounded.Speed,
-            checked = policy.doomscrollGuardEnabled,
-            activeColor = EmeraldSafe,
-            activeContainer = EmeraldSafe.copy(alpha = 0.13f),
-            onCheckedChange = onToggleDoomscrollGuard
-        )
-
-        QuickActionToggleCard(
-            title = "Shield PIN After Restart",
-            description = if (policy.requirePinAfterBoot) {
-                "Demands 4-digit Parent PIN immediately after reboot or force-off"
-            } else {
-                "Require 4-digit Parent PIN after restarting the child phone"
-            },
-            icon = Icons.Rounded.RestartAlt,
-            checked = policy.requirePinAfterBoot,
-            activeColor = IndigoSoft,
-            activeContainer = ElectricIndigo.copy(alpha = 0.16f),
-            onCheckedChange = onToggleRequirePinAfterBoot
-        )
-
-        QuickActionToggleCard(
-            title = "Power Menu PIN Guard",
-            description = if (policy.blockPowerMenu) {
-                "Blocks on-screen Restart & Power Off menu without Parent PIN"
-            } else {
-                "Require Parent PIN when opening on-screen Restart/Power menu"
-            },
-            icon = Icons.Rounded.PowerSettingsNew,
-            checked = policy.blockPowerMenu,
-            activeColor = AmberWarn,
-            activeContainer = AmberWarn.copy(alpha = 0.14f),
-            onCheckedChange = onToggleBlockPowerMenu
-        )
-
-        // Compact Bedtime & Study Schedules launcher card
-        val enabledSchedules = policy.schedules.count { it.enabled }
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpenSchedules),
             shape = RoundedCornerShape(16.dp),
             color = SlateCard,
-            border = BorderStroke(
-                1.dp,
-                if (enabledSchedules > 0) ElectricIndigo.copy(alpha = 0.55f) else SlateBorder
-            )
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ElectricIndigo.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = IndigoSoft
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Bedtime & Study Schedules",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = if (enabledSchedules > 0) {
-                            "$enabledSchedules offline routine(s) active"
-                        } else {
-                            "Set automatic sleep lock & focus hours"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = TextMuted
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CompactControlRow(
+                    title = "Instant Phone Lock",
+                    subtitle = if (policy.isDeviceLocked) "PIN lock screen active" else "Lock device remotely",
+                    icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    checked = policy.isDeviceLocked,
+                    activeColor = CrimsonAlert,
+                    onCheckedChange = onToggleDeviceLock
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                CompactControlRow(
+                    title = "Study Mode",
+                    subtitle = if (policy.studyModeEnabled) "All social apps paused" else "Block all social apps",
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    checked = policy.studyModeEnabled,
+                    activeColor = ElectricIndigo,
+                    onCheckedChange = onToggleStudyMode
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                CompactControlRow(
+                    title = "Cut Social Internet",
+                    subtitle = if (policy.cutAllSocialInternet) "VPN dropping social data" else "Drop Wi-Fi/data for social",
+                    icon = Icons.Rounded.PublicOff,
+                    checked = policy.cutAllSocialInternet,
+                    activeColor = AmberWarn,
+                    onCheckedChange = onToggleCutAllSocialInternet
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                CompactControlRow(
+                    title = "Safe Browsing & Incognito",
+                    subtitle = if (safeBrowsingOn) "Blocking adult search & sites" else "Filter adult searches & web",
+                    icon = Icons.Rounded.Search,
+                    checked = safeBrowsingOn,
+                    activeColor = EmeraldSafe,
+                    onCheckedChange = onToggleSafeBrowsing
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Smart Defense & Routines",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextSecondary,
+            modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+        )
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = SlateCard,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CompactControlRow(
+                    title = "Doomscroll Cool-Down",
+                    subtitle = "5m break after 20 rapid Reels",
+                    icon = Icons.Rounded.Speed,
+                    checked = policy.doomscrollGuardEnabled,
+                    activeColor = EmeraldSafe,
+                    onCheckedChange = onToggleDoomscrollGuard
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                CompactControlRow(
+                    title = "Shield PIN After Restart",
+                    subtitle = if (policy.requirePinAfterBoot) "PIN locked on boot" else "Require PIN after reboot",
+                    icon = Icons.Rounded.RestartAlt,
+                    checked = policy.requirePinAfterBoot,
+                    activeColor = IndigoSoft,
+                    onCheckedChange = onToggleRequirePinAfterBoot
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                CompactControlRow(
+                    title = "Power Menu PIN Guard",
+                    subtitle = if (policy.blockPowerMenu) "Power/Restart PIN protected" else "Block unapproved power off",
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    checked = policy.blockPowerMenu,
+                    activeColor = AmberWarn,
+                    onCheckedChange = onToggleBlockPowerMenu
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+
+                val enabledSchedules = policy.schedules.count { it.enabled }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSchedules)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ElectricIndigo.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = IndigoSoft,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Bedtime & Study Schedules",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (enabledSchedules > 0) "$enabledSchedules routine(s) active" else "Sleep lock & focus hours",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
@@ -537,6 +539,74 @@ fun OverviewTab(
 private fun windowWidthDp(): Dp {
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
     return with(LocalDensity.current) { containerWidthPx.toDp() }
+}
+
+@Composable
+private fun CompactControlRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    checked: Boolean,
+    activeColor: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val tint by animateColorAsState(
+        targetValue = if (checked) activeColor else TextSecondary,
+        animationSpec = tween(220),
+        label = "compactRowTint"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background((if (checked) activeColor else TextSecondary).copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.86f),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = activeColor,
+                uncheckedBorderColor = SlateBorder
+            )
+        )
+    }
 }
 
 @Composable

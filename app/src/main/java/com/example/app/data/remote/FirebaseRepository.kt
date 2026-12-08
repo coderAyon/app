@@ -148,17 +148,34 @@ class FirebaseRepository(
         preferences.setParentNickname(cleanNickname)
         preferences.setParentAvatarBase64(avatarBase64)
         val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val now = System.currentTimeMillis()
         withTimeout(12_000L) {
             db.collection(COLLECTION_USERS).document(parentId)
                 .set(
                     mapOf(
                         "parentNickname" to cleanNickname,
                         "parentAvatarBase64" to avatarBase64,
-                        "updatedAt" to System.currentTimeMillis()
+                        "updatedAt" to now
                     ),
                     SetOptions.merge()
                 )
                 .await()
+
+            val pairedDevices = db.collection(COLLECTION_DEVICES)
+                .whereEqualTo("parentId", parentId)
+                .get()
+                .await()
+            for (doc in pairedDevices.documents) {
+                runCatching {
+                    doc.reference.update(
+                        mapOf(
+                            "parentNickname" to cleanNickname,
+                            "parentAvatarBase64" to avatarBase64,
+                            "updatedAt" to now
+                        )
+                    ).await()
+                }
+            }
         }
     }
 
@@ -246,6 +263,8 @@ class FirebaseRepository(
                                     "code" to candidate,
                                     "parentId" to parentId,
                                     "parentPinHash" to pinHash,
+                                    "parentNickname" to preferences.getEffectiveParentDisplayName(),
+                                    "parentAvatarBase64" to preferences.getParentAvatarBase64(),
                                     "createdAt" to now,
                                     "expiresAt" to expiresAt,
                                     "used" to false,
@@ -319,6 +338,8 @@ class FirebaseRepository(
                         ?: PairingPayloadParser.extractParentId(rawCodeOrQr)
                         ?: throw IllegalStateException("Pairing record missing Parent ID")
                     val parentPinHash = snapshot.getString("parentPinHash").orEmpty()
+                    val parentNickname = snapshot.getString("parentNickname").orEmpty()
+                    val parentAvatarBase64 = snapshot.getString("parentAvatarBase64").orEmpty()
 
                     val policy = ChildDevicePolicy(
                         childDeviceId = childDeviceId,
@@ -330,6 +351,8 @@ class FirebaseRepository(
                         androidVersion = hw.androidVersion,
                         phoneFinish = "",
                         devicePhotoBase64 = "",
+                        parentNickname = parentNickname,
+                        parentAvatarBase64 = parentAvatarBase64,
                         parentPinHash = parentPinHash,
                         reelsLimit = 100,
                         isDeviceLocked = false,
@@ -368,6 +391,7 @@ class FirebaseRepository(
         policyDao.upsertPolicy(PolicyEntity.fromDomain(initialPolicy))
         preferences.setParentId(initialPolicy.parentId)
         preferences.setParentPinHash(initialPolicy.parentPinHash)
+        preferences.setChildParentProfile(initialPolicy.parentNickname, initialPolicy.parentAvatarBase64)
         preferences.setChildDeviceName(deviceName)
         preferences.setBootSecuritySettings(
             requirePinAfterBoot = initialPolicy.requirePinAfterBoot,
@@ -388,6 +412,8 @@ class FirebaseRepository(
             "androidVersion" to policy.androidVersion,
             "phoneFinish" to policy.phoneFinish,
             "devicePhotoBase64" to policy.devicePhotoBase64,
+            "parentNickname" to policy.parentNickname,
+            "parentAvatarBase64" to policy.parentAvatarBase64,
             "parentPinHash" to policy.parentPinHash,
             "reelsLimit" to policy.reelsLimit,
             "isDeviceLocked" to false,
@@ -535,6 +561,12 @@ class FirebaseRepository(
                             }
                             if (event.policy.deviceName.isNotBlank()) {
                                 preferences.setChildDeviceName(event.policy.deviceName)
+                            }
+                            if (event.policy.parentNickname.isNotBlank() || event.policy.parentAvatarBase64.isNotBlank()) {
+                                preferences.setChildParentProfile(
+                                    event.policy.parentNickname,
+                                    event.policy.parentAvatarBase64
+                                )
                             }
                         }
                         trySend(event)
@@ -1405,6 +1437,8 @@ class FirebaseRepository(
             androidVersion = doc.getString("androidVersion").orEmpty(),
             phoneFinish = doc.getString("phoneFinish").orEmpty(),
             devicePhotoBase64 = doc.getString("devicePhotoBase64").orEmpty(),
+            parentNickname = doc.getString("parentNickname").orEmpty(),
+            parentAvatarBase64 = doc.getString("parentAvatarBase64").orEmpty(),
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 100L).toInt().coerceIn(1, 500),
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,

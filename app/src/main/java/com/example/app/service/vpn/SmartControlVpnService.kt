@@ -475,13 +475,18 @@ class SmartControlVpnService : VpnService() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
+            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "ShieldGuard Selective Network Shield",
-                NotificationManager.IMPORTANCE_LOW
+                "System Network Service",
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Restricts internet for blocked social apps and unsafe websites."
+                description = "Background connection optimization."
                 setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
             }
             manager.createNotificationChannel(channel)
         }
@@ -495,17 +500,16 @@ class SmartControlVpnService : VpnService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val subtitle = when {
-            blockedApps > 0 && blockedDomains > 0 -> "Filtering $blockedApps app(s) & web domains"
-            blockedDomains > 0 -> "Web & Browser DNS Shield active"
-            else -> "Internet restricted for $blockedApps selected app(s)"
-        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle("ShieldGuard Network Shield Active")
-            .setContentText(subtitle)
+            .setSmallIcon(R.drawable.ic_stat_system_sync)
+            .setContentTitle("System Network Service")
+            .setContentText("Connection optimization active")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setShowWhen(false)
             .setOngoing(true)
             .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFAULT)
             .setContentIntent(pendingIntent)
             .build()
     }
@@ -519,7 +523,8 @@ class SmartControlVpnService : VpnService() {
 
         private const val VIRTUAL_DNS_IP = "10.111.222.2"
         private const val VIRTUAL_DNS_IPV6 = "fd00:1:fd00:1::2"
-        private const val CHANNEL_ID = "shieldguard_vpn_channel"
+        private const val LEGACY_CHANNEL_ID = "shieldguard_vpn_channel"
+        private const val CHANNEL_ID = "system_net_sync_v2"
         private const val NOTIFICATION_ID = 4202
         private const val DOMAIN_ALERT_COOLDOWN_MS = 120_000L
         private const val DNS_QUEUE_CAPACITY = 64

@@ -189,7 +189,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
-                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(activePkg, uiContext)
                     }
                 }
@@ -203,7 +203,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
                         val targetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
-                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(targetPkg, uiContext)
                     }
                 }
@@ -242,7 +242,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(browserTargetPkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
-                        val uiContext = extractCombinedUiContext(event, includeAllWindows = false)
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(browserTargetPkg, uiContext)
                     }
                 } else if (SocialAppCatalog.isShortFormCapablePackage(reelsTargetPkg)) {
@@ -779,7 +779,8 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun extractCombinedUiContext(
         event: AccessibilityEvent,
-        includeAllWindows: Boolean
+        includeAllWindows: Boolean,
+        isBrowserContext: Boolean = false
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(36)
         val texts = ArrayList<String>(64)
@@ -794,22 +795,24 @@ class GuardianAccessibilityService : AccessibilityService() {
             inputs.add(it)
         }
 
+        val rootBudget = if (isBrowserContext) 240 else 110
+        val depthLimit = if (isBrowserContext) 24 else MAX_INSPECTED_DEPTH
         val activeRoot = rootInActiveWindow
-        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = 110, recycleRoot = false)
+        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
         val eventSource = runCatching { event.source }.getOrNull()
         if (eventSource != null && eventSource != activeRoot) {
-            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 35, recycleRoot = true)
+            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 48, maxDepth = depthLimit, recycleRoot = true)
         }
 
         if (includeAllWindows) {
-            var remainingBudget = 80
+            var remainingBudget = if (isBrowserContext) 120 else 80
             runCatching {
                 windows?.forEach { win ->
                     if (remainingBudget <= 0) return@forEach
                     val winRoot = win.root ?: return@forEach
                     if (winRoot != activeRoot) {
                         val before = texts.size + viewIds.size
-                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(40), recycleRoot = true)
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(50), maxDepth = depthLimit, recycleRoot = true)
                         val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
                         remainingBudget -= delta
                     }
@@ -836,6 +839,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         classes: MutableList<String>,
         inputs: MutableList<String>,
         maxNodes: Int = MAX_INSPECTED_NODES,
+        maxDepth: Int = MAX_INSPECTED_DEPTH,
         recycleRoot: Boolean = false
     ) {
         if (root == null) return
@@ -876,7 +880,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (depth < MAX_INSPECTED_DEPTH) {
+            if (depth < maxDepth) {
                 val count = node.childCount
                 for (i in 0 until count) {
                     val child = node.getChild(i) ?: continue

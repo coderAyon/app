@@ -77,11 +77,11 @@ import com.example.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 private enum class AppFilterTab(val label: String) {
-    ALL("All Apps"),
+    ALL("All Monitored"),
     REELS_VIDEO("Reels & Video"),
     SOCIAL("Social"),
     MESSAGING("Messaging"),
-    INSTALLED("Other Installed")
+    BROWSERS_RISKY("Browsers & Risk")
 }
 
 private data class ManagedAppRowModel(
@@ -133,7 +133,7 @@ fun SocialControlTab(
                 AppFilterTab.REELS_VIDEO -> app.supportsReels || app.categoryLabel == "Reels & Video"
                 AppFilterTab.SOCIAL -> app.categoryLabel == SocialAppCategory.SOCIAL_NETWORK.label
                 AppFilterTab.MESSAGING -> app.categoryLabel == SocialAppCategory.MESSAGING.label || app.categoryLabel == "Messaging"
-                AppFilterTab.INSTALLED -> !app.isCatalogSocial || app.totalNetworkBytes > 0L || app.usageMs > 0L
+                AppFilterTab.BROWSERS_RISKY -> !app.isCatalogSocial || app.categoryLabel == "Browsers" || app.categoryLabel == "Dating & Adult" || app.categoryLabel == "VPN & Proxy"
             }
             val matchesSearch = q.isBlank() ||
                 app.displayName.lowercase().contains(q) ||
@@ -525,12 +525,17 @@ private fun buildManagedAppsList(child: ChildDeviceDashboardState): List<Managed
     }
 
     val extraPackages = (child.socialAppUsageMs.keys + netByCanonical.keys + child.policy.blockedPackages).distinct()
+    val expandedBlocked = SocialAppCatalog.expandWithAliases(child.policy.blockedPackages)
     for (rawPkg in extraPackages) {
         val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
         if (byPackage.containsKey(canonical)) continue
         val resolvedName = netByCanonical[canonical]?.first
             ?.takeIf { it.isNotBlank() }
             ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        val isBlockedByParent = canonical in expandedBlocked || rawPkg in expandedBlocked
+        if (!isBlockedByParent && !SocialAppCatalog.isRelevantMonitoredApp(canonical, resolvedName)) {
+            continue
+        }
         val category = SocialAppCatalog.guessCategoryLabel(canonical, resolvedName)
         byPackage[canonical] = ManagedAppRowModel(
             packageName = canonical,

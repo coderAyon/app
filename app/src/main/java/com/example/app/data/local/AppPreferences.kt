@@ -278,6 +278,19 @@ class AppPreferences(context: Context) {
         _childHideAppModeFlow.value = mode
     }
 
+    fun getChildDisplayParentNickname(): String =
+        prefs.getString(KEY_CHILD_PARENT_NICKNAME, "") ?: ""
+
+    fun getChildDisplayParentAvatar(): String =
+        prefs.getString(KEY_CHILD_PARENT_AVATAR, "") ?: ""
+
+    fun setChildParentProfile(nickname: String, avatarBase64: String) {
+        prefs.edit()
+            .putString(KEY_CHILD_PARENT_NICKNAME, nickname.trim())
+            .putString(KEY_CHILD_PARENT_AVATAR, avatarBase64)
+            .apply()
+    }
+
     fun isProtectionEnabled(): Boolean =
         prefs.getBoolean(KEY_PROTECTION_ENABLED, true)
 
@@ -353,6 +366,8 @@ class AppPreferences(context: Context) {
             .remove(KEY_LAST_VERIFIED_ELAPSED_MS)
             .putString(KEY_CHILD_HIDE_APP_MODE, HideAppMode.VISIBLE.name)
             .putBoolean(KEY_PROTECTION_ENABLED, true)
+            .remove(KEY_CHILD_PARENT_NICKNAME)
+            .remove(KEY_CHILD_PARENT_AVATAR)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .commit()
         _childHideAppModeFlow.value = HideAppMode.VISIBLE
@@ -583,6 +598,8 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_VERIFIED_ELAPSED_MS = "last_verified_elapsed_ms"
         private const val KEY_CHILD_HIDE_APP_MODE = "child_hide_app_mode"
         private const val KEY_PROTECTION_ENABLED = "protection_enabled"
+        private const val KEY_CHILD_PARENT_NICKNAME = "child_parent_nickname"
+        private const val KEY_CHILD_PARENT_AVATAR = "child_parent_avatar"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

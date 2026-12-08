@@ -183,6 +183,111 @@ object SocialAppCatalog {
         "rumble"
     )
 
+    private val EXTRA_MONITORED_PACKAGES = setOf(
+        // Popular messaging / chat
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "com.viber.voip",
+        "com.imo.android.imoim",
+        "jp.naver.line.android",
+        "org.thoughtcrime.securesms",
+        "com.tencent.mm",
+        "kik.android",
+        // Dating, anonymous chat & live-streaming apps
+        "com.tinder",
+        "com.bumble.app",
+        "com.badoo.mobile",
+        "com.grindrapp.android",
+        "co.hinge.app",
+        "com.okcupid.okcupid",
+        "com.tantan.android",
+        "com.ftw_and_co.happn",
+        "com.sgiggle.production",
+        "sg.bigo.live",
+        "com.mico.world",
+        "com.azarlive.android",
+        "com.ome.tv",
+        "cool.monkey.android",
+        "tv.liveme.app",
+        "com.clubhouse.app",
+        "com.tumblr",
+        "com.quora.android",
+        "com.kick.mobile",
+        "com.rumble.battles",
+        "com.bitchute.app",
+        "com.ninegag.android.app",
+        "com.imgur.mobile",
+        "wp.wattpad",
+        "com.naver.linewebtoon",
+        // Browsers & private/incognito tools
+        "com.android.chrome",
+        "com.chrome.beta",
+        "com.chrome.dev",
+        "com.chrome.canary",
+        "com.brave.browser",
+        "org.mozilla.firefox",
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
+        "org.mozilla.focus",
+        "org.mozilla.klar",
+        "com.opera.browser",
+        "com.opera.mini.native",
+        "com.opera.gx",
+        "com.microsoft.emmx",
+        "com.sec.android.app.sbrowser",
+        "com.duckduckgo.mobile.android",
+        "com.UCMobile.intl",
+        "com.uc.browser.en",
+        "com.kiwibrowser.browser",
+        "com.vivaldi.browser",
+        "mark.via.gp",
+        "org.cromite.cromite",
+        "org.bromite.bromite",
+        "com.ecosia.android",
+        "org.torproject.torbrowser",
+        "org.torproject.android",
+        // VPN / Proxy bypass apps
+        "com.cloudflare.onedotonedotonedotone",
+        "ch.protonvpn.android",
+        "com.nordvpn.android",
+        "com.psiphon3",
+        "free.vpn.unblock.proxy.turbovpn",
+        "com.fast.free.unblock.thunder.vpn"
+    )
+
+    private val MONITORED_KEYWORDS = listOf(
+        "social", "reels", "short", "tiktok", "kwai", "likee", "chingari", "josh",
+        "dating", "tinder", "bumble", "badoo", "grindr", "hinge", "flirt", "crush",
+        "match", "hookup", "omegle", "ometv", "azar", "bigo", "livechat", "camgirl",
+        "adult", "porn", "xxx", "nsfw", "hentai", "ecchi", "18+", "onlyfans", "fansly",
+        "browser", "incognito", "duckduck", "torbrowser", "orbot", "proxy", "vpn",
+        "whatsapp", "telegram", "discord", "snapchat", "instagram", "facebook",
+        "threads", "reddit", "pinterest", "twitch", "tumblr", "wattpad", "webtoon"
+    )
+
+    private val IRRELEVANT_UTILITY_KEYWORDS = listOf(
+        "calculator", "calendar", "clock", "alarm", "contacts", "dialer",
+        "camera", "gallery", "files", "myfiles", "notes", "recorder",
+        "flashlight", "weather", "compass", "scanner", "bdjobs", "alljobs",
+        "all jobs", "job", "bus simulator", "simulator", "gemini", "maps",
+        "translate", "drive", "sheets", "docs", "gmail", "outlook", "bkash",
+        "nagad", "rocket", "upay", "settings", "device care", "launcher",
+        "keyboard", "gboard", "wallpaper", "theme"
+    )
+
+    fun isRelevantMonitoredApp(packageName: String?, displayName: String = ""): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        val canonical = canonicalPackageFor(packageName.trim())
+        if (isSocialPackage(canonical) || isShortFormCapablePackage(canonical)) return true
+        val lowerPkg = canonical.lowercase(java.util.Locale.ROOT)
+        if (lowerPkg in EXTRA_MONITORED_PACKAGES || packageName.trim().lowercase(java.util.Locale.ROOT) in EXTRA_MONITORED_PACKAGES) {
+            return true
+        }
+        val combined = "$lowerPkg ${displayName.lowercase(java.util.Locale.ROOT)}"
+        if (IRRELEVANT_UTILITY_KEYWORDS.any { combined.contains(it) }) return false
+        return MONITORED_KEYWORDS.any { combined.contains(it) }
+    }
+
     fun findByPackage(packageName: String?): SocialApp? {
         if (packageName.isNullOrBlank()) return null
         val trimmed = packageName.trim()
@@ -215,13 +320,23 @@ object SocialAppCatalog {
             lower.contains("browser") || lower.contains("chrome") ||
                 lower.contains("firefox") || lower.contains("opera") ||
                 lower.contains("duckduckgo") || lower.contains("emmx") ||
-                lower.contains("brave") -> "Browsers"
+                lower.contains("brave") || lower.contains("torbrowser") -> "Browsers"
+            lower.contains("tinder") || lower.contains("bumble") ||
+                lower.contains("badoo") || lower.contains("grindr") ||
+                lower.contains("hinge") || lower.contains("okcupid") ||
+                lower.contains("dating") || lower.contains("onlyfans") ||
+                lower.contains("fansly") || lower.contains("adult") ||
+                lower.contains("porn") || lower.contains("18+") -> "Dating & Adult"
+            lower.contains("vpn") || lower.contains("proxy") ||
+                lower.contains("psiphon") || lower.contains("orbot") ||
+                lower.contains("onedot") -> "VPN & Proxy"
             lower.contains("whatsapp") || lower.contains("viber") ||
                 lower.contains("imo") || lower.contains("signal") ||
                 lower.contains("line") || lower.contains("chat") -> "Messaging"
             lower.contains("netflix") || lower.contains("video") ||
                 lower.contains("stream") || lower.contains("reels") ||
                 lower.contains("shorts") || lower.contains("tube") ||
+                lower.contains("bigo") || lower.contains("azar") ||
                 lower.contains("spotify") -> "Reels & Video"
             lower.contains("game") || lower.contains("pubg") ||
                 lower.contains("freefire") || lower.contains("roblox") ||

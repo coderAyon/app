@@ -59,6 +59,8 @@ data class ChildUiState(
     val stage: ChildScreenStage = ChildScreenStage.PAIRING,
     val deviceName: String = "",
     val childDeviceId: String = "",
+    val parentNickname: String = "",
+    val parentAvatarBase64: String = "",
     val hardwareManufacturer: String = "",
     val hardwareModel: String = "",
     val hardwareAndroidVersion: String = "",
@@ -199,6 +201,10 @@ class ChildViewModel(
 
         val policy = policyEntity?.toDomain()
         val effectiveDeviceName = policy?.deviceName?.takeIf { it.isNotBlank() } ?: transient.deviceName
+        val effectiveParentName = policy?.parentNickname?.takeIf { it.isNotBlank() }
+            ?: preferences.getChildDisplayParentNickname().ifBlank { "Parent" }
+        val effectiveParentAvatar = policy?.parentAvatarBase64?.takeIf { it.isNotBlank() }
+            ?: preferences.getChildDisplayParentAvatar()
         val reelsCount = dailyEntity?.dailyReelsCount ?: 0
         val screenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L
         val bursts = dailyEntity?.doomscrollBursts ?: 0
@@ -213,6 +219,8 @@ class ChildViewModel(
             stage = stage,
             deviceName = effectiveDeviceName,
             childDeviceId = transient.childDeviceId,
+            parentNickname = effectiveParentName,
+            parentAvatarBase64 = effectiveParentAvatar,
             hardwareManufacturer = hardwareSnapshot.manufacturer,
             hardwareModel = hardwareSnapshot.model,
             hardwareAndroidVersion = hardwareSnapshot.androidVersion,
@@ -448,22 +456,6 @@ class ChildViewModel(
             )
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val notifGranted = ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            list.add(
-                PermissionCheckItem(
-                    type = ChildPermissionType.NOTIFICATIONS,
-                    stepNumber = 7,
-                    title = "Background Protection Notification",
-                    subtitle = "Required on Android 13+ so Foreground Protection runs reliably.",
-                    isGranted = notifGranted,
-                    isMandatory = false
-                )
-            )
-        }
         return list
     }
 

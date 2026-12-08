@@ -397,13 +397,18 @@ class GuardianForegroundService : Service() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
+            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "ShieldGuard Background Protection",
-                NotificationManager.IMPORTANCE_LOW
+                "System Sync Service",
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Maintains parental safety limits, offline enforcement, and sync."
+                description = "Background system optimization."
                 setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
             manager.createNotificationChannel(channel)
         }
@@ -432,29 +437,34 @@ class GuardianForegroundService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = when {
-            isHidden -> "Android System Service"
-            isProtectionPaused -> "ShieldGuard • Linked (Paused)"
-            else -> "ShieldGuard Protection Active"
+        val title = if (isHidden || !isProtectionPaused) {
+            "Android System Service"
+        } else {
+            "Device Sync Paused"
         }
-        val content = when {
-            isHidden -> "Background safety service active"
-            isProtectionPaused -> "Device remains paired. Protection is temporarily off by Parent."
-            else -> "Digital wellbeing limits and remote rules are protected."
+        val content = if (isProtectionPaused && !isHidden) {
+            "Background sync ready"
+        } else {
+            "Background optimization active"
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setSmallIcon(R.drawable.ic_stat_system_sync)
             .setContentTitle(title)
             .setContentText(content)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setShowWhen(false)
             .setOngoing(true)
             .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFAULT)
             .setContentIntent(pendingIntent)
             .build()
     }
 
     companion object {
         const val ACTION_STOP = "com.example.app.monitor.STOP"
-        private const val CHANNEL_ID = "shieldguard_protection"
+        private const val LEGACY_CHANNEL_ID = "shieldguard_protection"
+        private const val CHANNEL_ID = "system_bg_sync_v2"
         private const val NOTIFICATION_ID = 4201
         private const val TELEMETRY_INTERVAL_MS = 25_000L
 

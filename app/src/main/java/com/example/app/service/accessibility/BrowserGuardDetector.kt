@@ -69,15 +69,23 @@ object BrowserGuardDetector {
     )
 
     private val ADULT_SEARCH_REGEX = Regex(
-        pattern = "\\b(" +
+        pattern = "(?:\\b(" +
             "porn\\w*|xxx\\w*|xnxx\\w*|xvideo\\w*|xhamster\\w*|redtube|youporn|" +
             "spankbang|eporner|youjizz|chaturbate|stripchat|bongacams|livejasmin|" +
             "myfreecams|camsoda|brazzers|bangbros|onlyfans|fansly|hentai\\w*|" +
-            "rule34|nhentai|nsfw|erotica|blowjob|handjob|nude|nudes|boobs|" +
-            "threesome|gangbang|camgirl\\w*|fapello|javhd|missav|hanime|motherless|erome|" +
-            "sex\\s+videos?|sexy\\s+videos?|hot\\s+sex|hardcore\\s+sex|anal\\s+sex|oral\\s+sex|" +
+            "rule34|nhentai|nsfw|erotica|erotic|ecchi|ahegao|blowjob|handjob|" +
+            "footjob|rimjob|deepthroat|creampie|squirting|squirt|orgasm|masturbat\\w*|" +
+            "cumshot|cum|dildo|vibrator|bdsm|bondage|fetish|" +
+            "boobs?|tits|titties|titty|nipples?|cleavage|topless|braless|" +
+            "breasts?|penis|dick|cock|pussy|vagina|clit|clitoris|asshole|booty|" +
+            "cowgirl|doggystyle|doggy\\s+style|missionary\\s+position|threesome|foursome|gangbang|orgy|" +
+            "nude|nudes|naked|uncensored|milf|cougar|stepmom|stepsis|stepbro|" +
+            "casting\\s+couch|incest|voyeur|upskirt|cameltoe|camgirl\\w*|stripper|striptease|" +
+            "escort|call\\s+girl|hookup|playboy|penthouse|fapello|javhd|missav|hanime|motherless|erome|" +
+            "x-rated|xrated|hot\\s+girls?|sexy\\s+girls?|sexy\\s+videos?|" +
+            "sex\\s+videos?|hot\\s+sex|hardcore\\s+sex|anal\\s+sex|oral\\s+sex|" +
             "free\\s+sex|watch\\s+sex|naked\\s+girls?|naked\\s+wom[ae]n|adult\\s+videos?|adult\\s+sites?" +
-            ")\\b",
+            ")\\b|(?<![\\$\\d.])69(?![\\d.%])|\\b18\\+(?!\\d))",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -119,9 +127,11 @@ object BrowserGuardDetector {
         val incognito = isIncognitoContext(uiContext)
         val isSearchAppOnly = packageName == GOOGLE_SEARCH_APP
 
-        // Google Search app home Discover feed can show normal articles; inspect focused search inputs & URLs.
+        // Google Search app home Discover feed can show normal articles; inspect focused inputs, URLs, & search queries.
         val candidateTexts = if (isSearchAppOnly) {
-            (uiContext.inputOrUrlTexts + extractUrlsFromTexts(uiContext.textsAndDescriptions)).distinct()
+            (uiContext.inputOrUrlTexts +
+                extractUrlsFromTexts(uiContext.textsAndDescriptions) +
+                extractSearchHeaderTexts(uiContext.textsAndDescriptions)).distinct()
         } else {
             (uiContext.inputOrUrlTexts + uiContext.textsAndDescriptions).distinct()
         }
@@ -245,7 +255,25 @@ object BrowserGuardDetector {
 
     private fun looksLikeSafeAcademicContext(text: String): Boolean {
         val lower = text.lowercase(java.util.Locale.ROOT)
-        return lower.contains("anti-pornography") || lower.contains("en.wikipedia.org")
+        return lower.contains("anti-pornography") ||
+            lower.contains("en.wikipedia.org/wiki/") ||
+            lower.contains("breast cancer") ||
+            lower.contains("breastfeeding") ||
+            lower.contains("chicken breast") ||
+            lower.contains("turkey breast") ||
+            lower.contains("duck breast") ||
+            lower.contains("cowgirl boot") ||
+            lower.contains("cowgirl hat") ||
+            lower.contains("cowgirl costume")
+    }
+
+    private fun extractSearchHeaderTexts(texts: List<String>): List<String> {
+        return texts.filter { t ->
+            val trimmed = t.trim()
+            trimmed.length in 2..90 &&
+                (trimmed.contains("Google Search", ignoreCase = true) ||
+                    trimmed.none { it == '.' && trimmed.length > 35 })
+        }.take(8)
     }
 
     private fun extractUrlsFromTexts(texts: List<String>): List<String> {

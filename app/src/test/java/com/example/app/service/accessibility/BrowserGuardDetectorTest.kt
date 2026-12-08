@@ -147,4 +147,42 @@ class BrowserGuardDetectorTest {
         assertTrue(decision.blocked)
         assertTrue(decision.isAdultContent)
     }
+
+    @Test
+    fun `blocks explicit anatomical and NSFW terms while preserving safe medical or benign phrases`() {
+        val explicitQueries = listOf("boobs", "penis", "breast", "cowgirl", "69")
+        for (term in explicitQueries) {
+            val ctx = ScreenUiContext(
+                viewIds = listOf("com.brave.browser:id/url_bar"),
+                textsAndDescriptions = listOf("$term - Google Search"),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf("https://www.google.com/search?q=$term")
+            )
+            val decision = BrowserGuardDetector.evaluate(
+                packageName = "com.brave.browser",
+                uiContext = ctx,
+                policy = defaultPolicy,
+                dailyReelsCount = 0
+            )
+            assertTrue("Expected query '$term' to be blocked", decision.blocked)
+            assertTrue("Expected query '$term' to be marked adult", decision.isAdultContent)
+        }
+
+        val safePhrases = listOf("breast cancer symptoms", "chicken breast recipe", "moon landing 1969")
+        for (safe in safePhrases) {
+            val ctx = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf(safe),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf(safe)
+            )
+            val decision = BrowserGuardDetector.evaluate(
+                packageName = "com.android.chrome",
+                uiContext = ctx,
+                policy = defaultPolicy,
+                dailyReelsCount = 0
+            )
+            assertFalse("Expected safe phrase '$safe' to be allowed", decision.blocked)
+        }
+    }
 }

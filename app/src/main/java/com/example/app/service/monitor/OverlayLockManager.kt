@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,10 +18,11 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.app.R
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.PinHasher
 
@@ -300,6 +302,7 @@ class OverlayLockManager(
             }
 
             val view = buildOverlayView(
+                mode = mode,
                 badgeText = badgeText,
                 headline = headline,
                 subtitle = subtitle,
@@ -363,6 +366,7 @@ class OverlayLockManager(
     }
 
     private fun buildOverlayView(
+        mode: LockOverlayMode,
         badgeText: String,
         headline: String,
         subtitle: String,
@@ -374,6 +378,17 @@ class OverlayLockManager(
         onRequestBonusReels: () -> Unit,
         onPinUnlocked: () -> Unit
     ): View {
+        val accentHex = when (mode) {
+            LockOverlayMode.DEVICE_LOCKED,
+            LockOverlayMode.TAMPER_PIN_PROMPT,
+            LockOverlayMode.BROWSER_BLOCKED -> "#EF4444"
+            LockOverlayMode.BOOT_PIN_REQUIRED -> "#6366F1"
+            LockOverlayMode.REELS_LIMIT_REACHED -> "#F59E0B"
+            LockOverlayMode.MINDFUL_BREAK,
+            LockOverlayMode.APP_BLOCKED -> "#818CF8"
+        }
+        val accentColor = Color.parseColor(accentHex)
+
         val root = object : FrameLayout(appContext) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 return when (event.keyCode) {
@@ -384,58 +399,85 @@ class OverlayLockManager(
                 }
             }
         }.apply {
-            setBackgroundColor(Color.parseColor("#F50F172A"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#FA060B16"),
+                    Color.parseColor("#F50F172A"),
+                    Color.parseColor("#FA090E1C")
+                )
+            )
             isFocusable = true
             isFocusableInTouchMode = true
             requestFocus()
-            setPadding(dp(20), dp(32), dp(20), dp(32))
+            setPadding(dp(18), dp(28), dp(18), dp(28))
         }
 
         val card = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = roundedDrawable(
-                fillColor = Color.parseColor("#1E293B"),
-                strokeColor = Color.parseColor("#334155"),
+                fillColor = Color.parseColor("#131C30"),
+                strokeColor = Color.parseColor("#3B4D70"),
                 strokeWidthPx = dp(1),
-                cornerRadiusPx = dp(24).toFloat()
+                cornerRadiusPx = dp(28).toFloat()
             )
-            setPadding(dp(24), dp(28), dp(24), dp(24))
+            setPadding(dp(22), dp(24), dp(22), dp(22))
         }
+
+        val shieldEmblemWrap = FrameLayout(appContext).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(dp(2), accentColor)
+            }
+        }
+        val emblemIcon = ImageView(appContext).apply {
+            setImageResource(R.drawable.ic_stat_shield)
+            setColorFilter(accentColor)
+        }
+        val emblemIconLp = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+        shieldEmblemWrap.addView(emblemIcon, emblemIconLp)
+        card.addView(
+            shieldEmblemWrap,
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                bottomMargin = dp(12)
+            }
+        )
 
         val badge = TextView(appContext).apply {
             text = badgeText
-            setTextColor(Color.parseColor("#FCA5A5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(accentColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            letterSpacing = 0.08f
+            letterSpacing = 0.09f
             background = roundedDrawable(
-                fillColor = Color.parseColor("#3B1722"),
-                strokeColor = Color.parseColor("#EF4444"),
+                fillColor = Color.parseColor("#1B243B"),
+                strokeColor = accentColor,
                 strokeWidthPx = dp(1),
                 cornerRadiusPx = dp(50).toFloat()
             )
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
         }
         card.addView(badge)
 
         val titleView = TextView(appContext).apply {
             text = headline
             setTextColor(Color.parseColor("#F8FAFC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(8))
+            setPadding(0, dp(14), 0, dp(6))
         }
         card.addView(titleView)
 
         val subtitleView = TextView(appContext).apply {
             text = subtitle
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1.0f)
-            setPadding(0, 0, 0, dp(20))
+            setPadding(0, 0, 0, dp(18))
         }
         card.addView(subtitleView)
 
@@ -446,12 +488,15 @@ class OverlayLockManager(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                background = roundedDrawable(
-                    fillColor = Color.parseColor("#4F46E5"),
-                    strokeColor = Color.TRANSPARENT,
-                    strokeWidthPx = 0,
-                    cornerRadiusPx = dp(14).toFloat()
-                )
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(
+                        Color.parseColor("#4F46E5"),
+                        Color.parseColor("#0EA5E9")
+                    )
+                ).apply {
+                    cornerRadius = dp(16).toFloat()
+                }
                 setPadding(dp(20), dp(14), dp(20), dp(14))
                 setOnClickListener { onReturnHome() }
             }
@@ -467,16 +512,16 @@ class OverlayLockManager(
         if (showBonusRequestButton) {
             var alreadySent = false
             val requestBtn = TextView(appContext).apply {
-                text = "Ask Parent for +15 Bonus Reels"
-                setTextColor(Color.parseColor("#10B981"))
+                text = "Request +15 Extra Reels"
+                setTextColor(Color.parseColor("#34D399"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#064E3B"),
+                    fillColor = Color.parseColor("#0B2E26"),
                     strokeColor = Color.parseColor("#10B981"),
                     strokeWidthPx = dp(1),
-                    cornerRadiusPx = dp(14).toFloat()
+                    cornerRadiusPx = dp(16).toFloat()
                 )
                 setPadding(dp(18), dp(12), dp(18), dp(12))
                 setOnClickListener {
@@ -500,54 +545,55 @@ class OverlayLockManager(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = if (expandPinByDefault) View.VISIBLE else View.GONE
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         }
 
-        val togglePinButton = TextView(appContext).apply {
-            text = when {
-                expandPinByDefault -> "Parent PIN Verification"
-                showReturnHomeButton -> "Parent Override (PIN)"
-                else -> "Emergency Parent PIN Unlock"
+        val togglePinButton = if (!expandPinByDefault) {
+            TextView(appContext).apply {
+                text = if (showReturnHomeButton) "Unlock with Parent PIN" else "Emergency Parent PIN Unlock"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = roundedDrawable(
+                    fillColor = Color.parseColor("#0B1221"),
+                    strokeColor = Color.parseColor("#334155"),
+                    strokeWidthPx = dp(1),
+                    cornerRadiusPx = dp(14).toFloat()
+                )
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+            }.also { btn ->
+                card.addView(
+                    btn,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
             }
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = roundedDrawable(
-                fillColor = Color.parseColor("#0F172A"),
-                strokeColor = Color.parseColor("#475569"),
-                strokeWidthPx = dp(1),
-                cornerRadiusPx = dp(14).toFloat()
-            )
-            setPadding(dp(18), dp(13), dp(18), dp(13))
+        } else {
+            null
         }
-        card.addView(
-            togglePinButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
 
         var enteredPin = ""
         val dotViews = ArrayList<View>(4)
         val dotsRow = LinearLayout(appContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(10), 0, dp(8))
         }
         repeat(4) {
             val dot = View(appContext).apply {
                 background = roundedDrawable(
                     fillColor = Color.parseColor("#0F172A"),
-                    strokeColor = Color.parseColor("#64748B"),
+                    strokeColor = Color.parseColor("#475569"),
                     strokeWidthPx = dp(2),
                     cornerRadiusPx = dp(12).toFloat()
                 )
             }
-            val dotLp = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                marginStart = dp(8)
-                marginEnd = dp(8)
+            val dotLp = LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                marginStart = dp(9)
+                marginEnd = dp(9)
             }
             dotViews.add(dot)
             dotsRow.addView(dot, dotLp)
@@ -559,7 +605,7 @@ class OverlayLockManager(
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(12))
         }
         pinContainer.addView(errorLabel)
 
@@ -568,13 +614,13 @@ class OverlayLockManager(
                 val filled = index < enteredPin.length
                 val fill = when {
                     isError -> Color.parseColor("#EF4444")
-                    filled -> Color.parseColor("#4F46E5")
+                    filled -> Color.parseColor("#6366F1")
                     else -> Color.parseColor("#0F172A")
                 }
                 val stroke = when {
                     isError -> Color.parseColor("#EF4444")
-                    filled -> Color.parseColor("#818CF8")
-                    else -> Color.parseColor("#64748B")
+                    filled -> Color.parseColor("#A5B4FC")
+                    else -> Color.parseColor("#475569")
                 }
                 view.background = roundedDrawable(fill, stroke, dp(2), dp(12).toFloat())
             }
@@ -626,59 +672,102 @@ class OverlayLockManager(
             }
         }
 
-        val keypadGrid = GridLayout(appContext).apply {
-            columnCount = 3
-            rowCount = 4
-            alignmentMode = GridLayout.ALIGN_BOUNDS
+        val keypadRowsLayout = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "DEL")
-        for (key in keys) {
-            val keyBtn = TextView(appContext).apply {
-                text = key
-                setTextColor(
-                    if (key == "CLR" || key == "DEL") Color.parseColor("#94A3B8")
-                    else Color.parseColor("#F8FAFC")
-                )
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (key.length > 1) 13f else 18f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val keyRows = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("CLR", "0", "⌫")
+        )
+        for (rowKeys in keyRows) {
+            val rowLayout = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                background = roundedDrawable(
-                    fillColor = Color.parseColor("#0F172A"),
-                    strokeColor = Color.parseColor("#334155"),
-                    strokeWidthPx = dp(1),
-                    cornerRadiusPx = dp(14).toFloat()
-                )
-                setOnClickListener {
-                    when (key) {
-                        "CLR" -> {
-                            enteredPin = ""
-                            refreshDots()
-                        }
-                        "DEL" -> {
-                            if (enteredPin.isNotEmpty()) {
-                                enteredPin = enteredPin.dropLast(1)
+            }
+            for (key in rowKeys) {
+                val isActionKey = key == "CLR" || key == "⌫"
+                val keyBg = StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_pressed),
+                        roundedDrawable(
+                            fillColor = Color.parseColor("#312E81"),
+                            strokeColor = Color.parseColor("#818CF8"),
+                            strokeWidthPx = dp(1),
+                            cornerRadiusPx = dp(18).toFloat()
+                        )
+                    )
+                    addState(
+                        intArrayOf(),
+                        roundedDrawable(
+                            fillColor = Color.parseColor(if (isActionKey) "#0D1526" else "#1A243B"),
+                            strokeColor = Color.parseColor(if (isActionKey) "#27344E" else "#334155"),
+                            strokeWidthPx = dp(1),
+                            cornerRadiusPx = dp(18).toFloat()
+                        )
+                    )
+                }
+                val keyBtn = TextView(appContext).apply {
+                    text = key
+                    setTextColor(
+                        if (isActionKey) Color.parseColor("#94A3B8")
+                        else Color.parseColor("#F8FAFC")
+                    )
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (key == "CLR") 12.5f else 19f)
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = keyBg
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        when (key) {
+                            "CLR" -> {
+                                enteredPin = ""
                                 refreshDots()
                             }
+                            "⌫" -> {
+                                if (enteredPin.isNotEmpty()) {
+                                    enteredPin = enteredPin.dropLast(1)
+                                    refreshDots()
+                                }
+                            }
+                            else -> onDigitPressed(key)
                         }
-                        else -> onDigitPressed(key)
                     }
                 }
+                val kp = LinearLayout.LayoutParams(dp(72), dp(50)).apply {
+                    setMargins(dp(7), dp(5), dp(7), dp(5))
+                }
+                rowLayout.addView(keyBtn, kp)
             }
-            val kp = GridLayout.LayoutParams().apply {
-                width = dp(68)
-                height = dp(48)
-                setMargins(dp(6), dp(5), dp(6), dp(5))
-            }
-            keypadGrid.addView(keyBtn, kp)
+            keypadRowsLayout.addView(
+                rowLayout,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
-        pinContainer.addView(keypadGrid)
-        card.addView(pinContainer)
+        pinContainer.addView(
+            keypadRowsLayout,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        card.addView(
+            pinContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
-        if (showReturnHomeButton || !expandPinByDefault) {
-            togglePinButton.setOnClickListener {
-                pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            }
+        togglePinButton?.setOnClickListener {
+            pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
         val scrollContainer = ScrollView(appContext).apply {

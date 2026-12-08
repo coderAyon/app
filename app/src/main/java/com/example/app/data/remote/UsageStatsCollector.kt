@@ -183,7 +183,10 @@ class UsageStatsCollector(private val context: Context) {
             exposedUsageMap[app.primaryPackage] = canonicalUsage[app.primaryPackage] ?: 0L
         }
         for ((pkg, ms) in sortedExtra) {
-            if (pkg !in exposedUsageMap && !isInfrastructurePackage(pkg)) {
+            if (pkg !in exposedUsageMap &&
+                !isInfrastructurePackage(pkg) &&
+                SocialAppCatalog.isRelevantMonitoredApp(pkg, resolveAppLabel(pkg))
+            ) {
                 exposedUsageMap[pkg] = ms
             }
         }
@@ -226,11 +229,11 @@ class UsageStatsCollector(private val context: Context) {
             if (result.containsKey(canonical)) continue
             val appInfo = info.activityInfo?.applicationInfo
             val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val keep = !isSystem || SocialAppCatalog.isSocialPackage(canonical) ||
-                SocialAppCatalog.isShortFormCapablePackage(canonical) ||
+            val label = resolveAppLabel(canonical)
+            val isMonitored = SocialAppCatalog.isRelevantMonitoredApp(canonical, label) ||
                 BrowserGuardDetector_isBrowser(canonical)
-            if (keep) {
-                result[canonical] = resolveAppLabel(canonical)
+            if (isMonitored && (!isSystem || SocialAppCatalog.isSocialPackage(canonical) || SocialAppCatalog.isShortFormCapablePackage(canonical) || BrowserGuardDetector_isBrowser(canonical))) {
+                result[canonical] = label
             }
         }
         return result.entries.map { it.key to it.value }

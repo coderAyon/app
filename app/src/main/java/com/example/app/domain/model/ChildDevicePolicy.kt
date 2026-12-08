@@ -104,6 +104,8 @@ data class ChildDevicePolicy(
     val androidVersion: String = "",
     val phoneFinish: String = "",
     val devicePhotoBase64: String = "",
+    val parentNickname: String = "",
+    val parentAvatarBase64: String = "",
     val parentPinHash: String = "",
     val reelsLimit: Int = 100,
     val isDeviceLocked: Boolean = false,
