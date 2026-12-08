@@ -169,6 +169,25 @@ fun ParentDashboardScreen(
     var showUnlinkConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showHideAppConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showResetPinDialog by rememberSaveable { mutableStateOf(false) }
+    var overviewReplayTick by remember { mutableIntStateOf(0) }
+    var hadOpenOverlay by remember { mutableStateOf(false) }
+    val anyOverlayOpen = uiState.showPairSheet ||
+        uiState.showProfileSheet ||
+        uiState.showAlertsSheet ||
+        uiState.showSchedulesSheet ||
+        uiState.showAllDevicesSheet ||
+        uiState.editingChildDeviceId != null ||
+        showResetPinDialog
+    LaunchedEffect(anyOverlayOpen, selectedTab) {
+        if (anyOverlayOpen) {
+            hadOpenOverlay = true
+        } else if (hadOpenOverlay && selectedTab == 0) {
+            hadOpenOverlay = false
+            overviewReplayTick++
+        } else if (!anyOverlayOpen) {
+            hadOpenOverlay = false
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val displayName = uiState.parentNickname.ifBlank {
@@ -491,6 +510,7 @@ fun ParentDashboardScreen(
                                 sevenDayLogs = uiState.sevenDayLogs,
                                 pendingBonusRequests = uiState.pendingBonusRequests,
                                 processingBonusRequestIds = uiState.processingBonusRequestIds,
+                                replayKey = overviewReplayTick,
                                 onSelectChild = onSelectChild,
                                 onEditDevice = onOpenEditDevice,
                                 onOpenAllDevices = onOpenAllDevicesSheet,

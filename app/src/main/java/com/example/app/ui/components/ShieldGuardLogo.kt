@@ -12,12 +12,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.app.ui.theme.ElectricIndigo
@@ -36,7 +39,7 @@ fun ShieldGuardLogo(
             .clip(RoundedCornerShape(cornerRadius))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(ElectricIndigo, IndigoBright)
+                    colors = listOf(IndigoBright, ElectricIndigo, Color(0xFF2563EB))
                 )
             )
             .border(
@@ -47,7 +50,11 @@ fun ShieldGuardLogo(
             .padding((size.value * 0.16f).dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        ) {
             val w = this.size.width
             val h = this.size.height
 
@@ -68,7 +75,10 @@ fun ShieldGuardLogo(
             drawPath(
                 path = shieldPath,
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color.White, Color(0xFFE0E7FF))
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.94f),
+                        Color(0xFFE0E7FF).copy(alpha = 0.84f)
+                    )
                 )
             )
 
@@ -79,9 +89,10 @@ fun ShieldGuardLogo(
             }
             drawPath(
                 path = checkPath,
-                color = EmeraldSafe,
+                color = Color.Transparent,
+                blendMode = BlendMode.Clear,
                 style = Stroke(
-                    width = w * 0.115f,
+                    width = w * 0.12f,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )

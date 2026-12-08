@@ -3,6 +3,8 @@ package com.example.app.ui.parent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -52,6 +54,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +100,7 @@ fun OverviewTab(
     sevenDayLogs: List<DailyLogPoint>,
     pendingBonusRequests: List<BonusRequest>,
     processingBonusRequestIds: Set<String> = emptySet(),
+    replayKey: Int = 0,
     onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
@@ -124,7 +129,12 @@ fun OverviewTab(
         else -> IndigoBright
     }
 
-    val screenTimeProgress = (child.totalScreenTimeMs.toFloat() / (4f * 3_600_000f)).coerceIn(0f, 1f)
+    val screenTimeScaleMs = when {
+        child.totalScreenTimeMs <= 3_600_000L -> 1f * 3_600_000f
+        child.totalScreenTimeMs <= 7_200_000L -> 2f * 3_600_000f
+        else -> 4f * 3_600_000f
+    }
+    val screenTimeProgress = (child.totalScreenTimeMs.toFloat() / screenTimeScaleMs).coerceIn(0f, 1f)
     val targetScoreColor = when {
         child.wellbeingScore >= 80 -> EmeraldSafe
         child.wellbeingScore >= 55 -> AmberWarn
@@ -135,16 +145,41 @@ fun OverviewTab(
         animationSpec = tween(400),
         label = "scoreBadgeColor"
     )
-    val animatedScore by animateIntAsState(
+
+    // Gradual count-up entrance animation whenever returning to Overview from another tab, option, or switching child
+    val replayToken = "${policy.childDeviceId}:$replayKey"
+    val entranceFactor = remember(replayToken) { Animatable(0f) }
+    LaunchedEffect(replayToken) {
+        entranceFactor.snapTo(0f)
+        entranceFactor.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val liveScore by animateIntAsState(
         targetValue = child.wellbeingScore,
         animationSpec = tween(550),
         label = "wellbeingScoreAnim"
     )
-    val animatedReels by animateIntAsState(
+    val liveReels by animateIntAsState(
         targetValue = child.dailyReelsCount,
         animationSpec = tween(550),
         label = "reelsCountAnim"
     )
+    val liveScreenTimeMinutes by animateIntAsState(
+        targetValue = (child.totalScreenTimeMs / 60_000L).toInt().coerceAtLeast(0),
+        animationSpec = tween(550),
+        label = "screenTimeMinutesAnim"
+    )
+
+    val animatedScore = (liveScore * entranceFactor.value).roundToInt().coerceIn(0, 100)
+    val animatedReels = (liveReels * entranceFactor.value).roundToInt().coerceAtLeast(0)
+    val animatedScreenTimeMs = if (child.totalScreenTimeMs in 1L..59_999L && entranceFactor.value > 0.05f) {
+        (child.totalScreenTimeMs * entranceFactor.value).toLong()
+    } else {
+        (liveScreenTimeMinutes * entranceFactor.value).roundToInt().toLong() * 60_000L
+    }
 
     Column(
         modifier = Modifier
@@ -268,18 +303,20 @@ fun OverviewTab(
                     accentEnd = reelsAccentEnd,
                     size = gaugeSize,
                     strokeWidth = strokeWidth,
+                    replayTrigger = replayToken,
                     modifier = Modifier.weight(1f)
                 )
 
                 CircularGauge(
                     progress = screenTimeProgress,
-                    primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                    primaryValue = Formatters.formatDurationMs(animatedScreenTimeMs),
                     secondaryValue = "Today Total",
                     title = "Screen Time",
                     accentStart = ElectricIndigo,
                     accentEnd = EmeraldSafe,
                     size = gaugeSize,
                     strokeWidth = strokeWidth,
+                    replayTrigger = replayToken,
                     modifier = Modifier.weight(1f)
                 )
             }
