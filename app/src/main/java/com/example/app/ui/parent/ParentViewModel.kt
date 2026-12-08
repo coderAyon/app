@@ -21,6 +21,7 @@ import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,6 +53,7 @@ data class ParentUiState(
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
     val pinError: String? = null,
+    val isPinUnlockAnimating: Boolean = false,
     val isResettingPin: Boolean = false,
     val pinResetError: String? = null,
     val pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
@@ -605,16 +607,11 @@ class ParentViewModel(
     }
 
     fun verifyParentPin(pin: String) {
-        if (_localState.value.isAuthLoading) return
+        if (_localState.value.isAuthLoading || _localState.value.isPinUnlockAnimating) return
         val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
         val expected = preferences.getParentPinHash()
         if (PinHasher.verifyPin(pin, pid, expected)) {
-            _localState.update {
-                it.copy(
-                    authStage = ParentAuthStage.AUTHENTICATED,
-                    pinError = null
-                )
-            }
+            triggerPinUnlockTransition()
             return
         }
 
@@ -625,13 +622,7 @@ class ParentViewModel(
             val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
             if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
                 preferences.setParentPinHash(remoteHash)
-                _localState.update {
-                    it.copy(
-                        isAuthLoading = false,
-                        authStage = ParentAuthStage.AUTHENTICATED,
-                        pinError = null
-                    )
-                }
+                triggerPinUnlockTransition()
             } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
                 _localState.update {
                     it.copy(
@@ -647,6 +638,26 @@ class ParentViewModel(
                         pinError = "Incorrect 4-digit Parent PIN"
                     )
                 }
+            }
+        }
+    }
+
+    private fun triggerPinUnlockTransition() {
+        _localState.update {
+            it.copy(
+                isAuthLoading = false,
+                isPinUnlockAnimating = true,
+                pinError = null
+            )
+        }
+        viewModelScope.launch {
+            delay(520L)
+            _localState.update {
+                it.copy(
+                    isPinUnlockAnimating = false,
+                    authStage = ParentAuthStage.AUTHENTICATED,
+                    pinError = null
+                )
             }
         }
     }

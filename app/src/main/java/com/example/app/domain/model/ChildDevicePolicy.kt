@@ -175,8 +175,10 @@ data class ChildDevicePolicy(
             domains.addAll(BlockedDomainsCatalog.DOH_BYPASS_DOMAINS)
         }
 
-        if (blockSocialWeb ||
-            studyModeEnabled ||
+        // Only sinkhole all social domains system-wide during active Study Mode, Cut-All Internet,
+        // or Daily Limit exhaustion — browser-only `blockSocialWeb` is enforced by BrowserGuardDetector
+        // so native apps (like YouTube) remain unrestricted at full speed when permitted.
+        if (studyModeEnabled ||
             scheduleStudyActive ||
             cutAllSocialInternet ||
             dailyReelsCount >= reelsLimit

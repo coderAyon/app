@@ -385,6 +385,8 @@ fun ParentAuthScreen(
                         errorMessage = uiState.pinError,
                         enabled = !uiState.isAuthLoading,
                         onDismiss = onSignOut,
+                        requireManualSubmit = true,
+                        submitButtonText = "Save & Continue",
                         onPinComplete = onCreatePin
                     )
                 }
@@ -420,11 +422,14 @@ fun ParentAuthScreen(
 
                     PinEntryPanel(
                         title = "Enter Parent PIN",
-                        subtitle = "Verify your 4-digit PIN to open Parent Controls",
+                        subtitle = "Enter your 4-digit PIN and tap Unlock to open Parent Controls",
                         errorMessage = uiState.pinError,
-                        enabled = !uiState.isAuthLoading,
+                        enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
                         onDismiss = onBackToRoles,
                         onPinComplete = onVerifyPin,
+                        requireManualSubmit = true,
+                        isUnlocked = uiState.isPinUnlockAnimating,
+                        submitButtonText = "Unlock & Continue",
                         secondaryActionText = "Sign out & switch account",
                         onSecondaryAction = onSignOut
                     )

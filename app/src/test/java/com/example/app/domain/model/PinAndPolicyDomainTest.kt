@@ -325,4 +325,24 @@ class PinAndPolicyDomainTest {
             )
         )
     }
+
+    @Test
+    fun `default policy does not sinkhole YouTube DNS globally when social apps are permitted`() {
+        val defaultPolicy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            dnsFilterEnabled = true,
+            blockSocialWeb = true,
+            blockAdultDomains = true
+        )
+        val dnsBlocked = defaultPolicy.effectiveBlockedDomains(dailyReelsCount = 0, scheduleStudyActive = false)
+        assertFalse("youtube.com" in dnsBlocked)
+        assertFalse("googlevideo.com" in dnsBlocked)
+        assertFalse("ytimg.com" in dnsBlocked)
+        assertTrue("pornhub.com" in dnsBlocked)
+
+        val youtubeBlockedPolicy = defaultPolicy.copy(internetBlockedPackages = setOf("com.google.android.youtube"))
+        assertTrue("youtube.com" in youtubeBlockedPolicy.effectiveBlockedDomains())
+        assertTrue("googlevideo.com" in youtubeBlockedPolicy.effectiveBlockedDomains())
+    }
 }

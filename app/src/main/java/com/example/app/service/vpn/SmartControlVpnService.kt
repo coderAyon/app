@@ -6,11 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
@@ -35,8 +37,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -62,7 +66,13 @@ class SmartControlVpnService : VpnService() {
     private var currentBlockAdultHeuristics: Boolean = true
     private val tunWriteLock = Any()
     private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
+    private val dnsResponseCache = ConcurrentHashMap<String, CachedDnsResponse>()
     private val localBinder = LocalBinder()
+
+    private data class CachedDnsResponse(
+        val payload: ByteArray,
+        val expiresAtElapsedMs: Long
+    )
 
     inner class LocalBinder : Binder() {
         fun getService(): SmartControlVpnService = this@SmartControlVpnService
@@ -261,19 +271,14 @@ class SmartControlVpnService : VpnService() {
         requestedDomains: Set<String>,
         blockAdultHeuristics: Boolean
     ) {
+        // Route ONLY virtual IPv4 DNS (10.111.222.2/32) through TUN so all app video/TCP/QUIC traffic
+        // flows directly over Wi-Fi/Mobile at full native speed without IPv6 unrouted tunnel stalls.
         val builder = Builder()
             .setSession("ShieldGuard DNS & Web Shield")
             .setMtu(1500)
             .addAddress("10.111.222.1", 30)
             .addDnsServer(VIRTUAL_DNS_IP)
             .addRoute(VIRTUAL_DNS_IP, 32)
-
-        runCatching {
-            builder
-                .addAddress("fd00:1:fd00:1::1", 64)
-                .addDnsServer(VIRTUAL_DNS_IPV6)
-                .addRoute(VIRTUAL_DNS_IPV6, 128)
-        }
 
         runCatching { builder.addDisallowedApplication(packageName) }
 
@@ -307,7 +312,7 @@ class SmartControlVpnService : VpnService() {
                 launch {
                     for (parsed in channel) {
                         if (!isActive || vpnInterface !== tun) break
-                        val upstreamReply = forwardDnsUpstream(parsed.dnsPayload)
+                        val upstreamReply = resolveDnsFast(parsed)
                         if (upstreamReply != null && vpnInterface === tun) {
                             val wrapped = DnsPacketFilter.wrapDnsResponseInIpUdp(parsed, upstreamReply)
                             writeToTun(tun, output, wrapped)
@@ -358,15 +363,128 @@ class SmartControlVpnService : VpnService() {
         }
     }
 
+    private fun resolveDnsFast(parsed: ParsedDnsPacket): ByteArray? {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val cacheKey = buildDnsCacheKey(parsed)
+        if (cacheKey != null) {
+            val cached = dnsResponseCache[cacheKey]
+            if (cached != null) {
+                if (nowElapsed <= cached.expiresAtElapsedMs && cached.payload.size >= 12) {
+                    val reply = cached.payload.copyOf()
+                    if (parsed.dnsPayload.size >= 2) {
+                        reply[0] = parsed.dnsPayload[0]
+                        reply[1] = parsed.dnsPayload[1]
+                    }
+                    return reply
+                } else {
+                    dnsResponseCache.remove(cacheKey)
+                }
+            }
+        }
+
+        val upstreamReply = forwardDnsUpstream(parsed.dnsPayload) ?: return null
+        if (cacheKey != null && isCacheableSuccessResponse(upstreamReply)) {
+            if (dnsResponseCache.size > MAX_DNS_CACHE_ENTRIES) {
+                pruneDnsCache(nowElapsed)
+            }
+            dnsResponseCache[cacheKey] = CachedDnsResponse(
+                payload = upstreamReply.copyOf(),
+                expiresAtElapsedMs = nowElapsed + DNS_CACHE_TTL_MS
+            )
+        }
+        return upstreamReply
+    }
+
+    private fun buildDnsCacheKey(parsed: ParsedDnsPacket): String? {
+        val payload = parsed.dnsPayload
+        if (payload.size < 16) return null
+        val qType = extractQuestionType(payload)
+        return "${parsed.queriedDomain.lowercase(Locale.ROOT)}:$qType"
+    }
+
+    private fun extractQuestionType(dns: ByteArray): Int {
+        var idx = 12
+        var steps = 0
+        while (idx < dns.size && steps < 64) {
+            steps++
+            val len = dns[idx].toInt() and 0xFF
+            if (len == 0) {
+                idx++
+                break
+            }
+            if ((len and 0xC0) != 0) {
+                idx += 2
+                break
+            }
+            idx += 1 + len
+        }
+        return if (idx + 1 < dns.size) {
+            ((dns[idx].toInt() and 0xFF) shl 8) or (dns[idx + 1].toInt() and 0xFF)
+        } else {
+            0
+        }
+    }
+
+    private fun isCacheableSuccessResponse(resp: ByteArray): Boolean {
+        if (resp.size < 12) return false
+        val flags2 = resp[2].toInt() and 0xFF
+        val flags3 = resp[3].toInt() and 0xFF
+        val truncated = (flags2 and 0x02) != 0
+        val rcode = flags3 and 0x0F
+        return !truncated && rcode == 0
+    }
+
+    private fun pruneDnsCache(nowElapsed: Long) {
+        val it = dnsResponseCache.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (nowElapsed > entry.value.expiresAtElapsedMs || dnsResponseCache.size > MAX_DNS_CACHE_ENTRIES) {
+                it.remove()
+            }
+        }
+    }
+
+    private fun getPreferredUpstreamResolvers(): List<InetAddress> {
+        val resolvers = LinkedHashSet<InetAddress>()
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNet = cm?.activeNetwork
+        val linkDns = activeNet?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
+
+        // Prefer the active carrier/Wi-Fi IPv4 DNS servers first for fastest CDN routing
+        linkDns.filterIsInstance<Inet4Address>()
+            .filterNot { isVirtualOrLoopbackAddress(it) }
+            .forEach { resolvers.add(it) }
+
+        // Public anycast fallbacks
+        runCatching { resolvers.add(InetAddress.getByName("1.1.1.1")) }
+        runCatching { resolvers.add(InetAddress.getByName("8.8.8.8")) }
+        runCatching { resolvers.add(InetAddress.getByName("9.9.9.9")) }
+
+        // Keep carrier IPv6 DNS last only if all IPv4 resolvers fail
+        linkDns.filterNot { it is Inet4Address || isVirtualOrLoopbackAddress(it) }
+            .forEach { resolvers.add(it) }
+
+        return resolvers.toList()
+    }
+
+    private fun isVirtualOrLoopbackAddress(addr: InetAddress): Boolean {
+        val host = addr.hostAddress ?: return true
+        return addr.isLoopbackAddress ||
+            addr.isAnyLocalAddress ||
+            host == VIRTUAL_DNS_IP ||
+            host == VIRTUAL_DNS_IPV6 ||
+            host.startsWith("10.111.222.") ||
+            host.startsWith("fd00:1:fd00:1:")
+    }
+
     private fun forwardDnsUpstream(dnsQuery: ByteArray): ByteArray? {
-        for (upstreamIp in listOf("8.8.8.8", "1.1.1.1")) {
+        for (addr in getPreferredUpstreamResolvers()) {
             var socket: DatagramSocket? = null
             try {
                 socket = DatagramSocket()
                 activeUpstreamSockets.add(socket)
                 protect(socket)
-                socket.soTimeout = 1_500
-                val addr = InetAddress.getByName(upstreamIp)
+                socket.soTimeout = DNS_SOCKET_TIMEOUT_MS
                 val reqPacket = DatagramPacket(dnsQuery, dnsQuery.size, addr, 53)
                 socket.send(reqPacket)
 
@@ -375,7 +493,7 @@ class SmartControlVpnService : VpnService() {
                 socket.receive(respPacket)
                 return respBuf.copyOf(respPacket.length)
             } catch (_: Exception) {
-                // Try secondary upstream resolver
+                // Try next upstream resolver immediately
             } finally {
                 if (socket != null) {
                     activeUpstreamSockets.remove(socket)
@@ -418,6 +536,7 @@ class SmartControlVpnService : VpnService() {
         }
         dnsChannel?.close()
         dnsChannel = null
+        dnsResponseCache.clear()
         synchronized(activeUpstreamSockets) {
             activeUpstreamSockets.forEach { sock -> runCatching { sock.close() } }
             activeUpstreamSockets.clear()
@@ -496,8 +615,11 @@ class SmartControlVpnService : VpnService() {
         )
         private const val NOTIFICATION_ID = 4202
         private const val DOMAIN_ALERT_COOLDOWN_MS = 120_000L
-        private const val DNS_QUEUE_CAPACITY = 64
-        private const val DNS_WORKER_COUNT = 8
+        private const val DNS_QUEUE_CAPACITY = 256
+        private const val DNS_WORKER_COUNT = 24
+        private const val DNS_SOCKET_TIMEOUT_MS = 900
+        private const val DNS_CACHE_TTL_MS = 60_000L
+        private const val MAX_DNS_CACHE_ENTRIES = 512
 
         private val vpnBindLock = Any()
         @Volatile
