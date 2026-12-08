@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
                 Crossfade(
                     targetState = splashComplete,
-                    animationSpec = tween(durationMillis = 420),
+                    animationSpec = tween(durationMillis = 200),
                     label = "splashCrossfade"
                 ) { ready ->
                     if (!ready) {
@@ -111,9 +111,9 @@ private fun ShieldGuardAppRoot(
     AnimatedContent(
         targetState = activeRole,
         transitionSpec = {
-            (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 0.97f, animationSpec = tween(300, easing = FastOutSlowInEasing))) togetherWith
-                (fadeOut(tween(190)) + scaleOut(targetScale = 1.02f, animationSpec = tween(190)))
+            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 0.98f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
+                (fadeOut(tween(130)) + scaleOut(targetScale = 1.01f, animationSpec = tween(130)))
         },
         label = "roleRootTransition"
     ) { role ->
@@ -138,9 +138,9 @@ private fun ShieldGuardAppRoot(
                 AnimatedContent(
                     targetState = uiState.authStage != ParentAuthStage.AUTHENTICATED,
                     transitionSpec = {
-                        (fadeIn(tween(280, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.98f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
-                            fadeOut(tween(180))
+                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.98f, animationSpec = tween(190, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(120))
                     },
                     label = "parentAuthTransition"
                 ) { needsAuth ->

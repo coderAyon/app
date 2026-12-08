@@ -41,7 +41,10 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -568,8 +571,10 @@ class FirebaseRepository(
 
     fun observePairedDevices(parentId: String): Flow<List<ChildDeviceDashboardState>> = callbackFlow {
         val db = firestore()
-        val cached = preferences.getCachedPairedDevices(parentId)
-        trySend(cached)
+        val cachedJob = launch(Dispatchers.IO) {
+            val cached = preferences.getCachedPairedDevices(parentId)
+            trySend(cached)
+        }
         if (db == null || parentId.isBlank()) {
             awaitClose {}
             return@callbackFlow
@@ -601,13 +606,16 @@ class FirebaseRepository(
                         }
                         if (snapshots == null) return@addSnapshotListener
                         retryDelayMs = 4_000L
-                        val list = snapshots.documents.mapNotNull { doc ->
-                            runCatching { parseDashboardState(doc) }.getOrNull()
-                        }
-                            .sortedBy { it.policy.deviceName }
-                        if (list.isNotEmpty() || !snapshots.metadata.isFromCache) {
-                            preferences.saveCachedPairedDevices(parentId, list)
-                            trySend(list)
+                        launch(Dispatchers.IO) {
+                            val list = snapshots.documents.mapNotNull { doc ->
+                                runCatching { parseDashboardState(doc) }.getOrNull()
+                            }
+                                .sortedBy { it.policy.deviceName }
+                            if (list.isNotEmpty() || !snapshots.metadata.isFromCache) {
+                                cachedJob.cancel()
+                                trySend(list)
+                                preferences.saveCachedPairedDevices(parentId, list)
+                            }
                         }
                     }
             }
@@ -1391,30 +1399,37 @@ class FirebaseRepository(
         if (hw.androidVersion.isNotBlank()) summaryUpdate["androidVersion"] = hw.androidVersion
 
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .update(summaryUpdate)
-                .await()
-
-            val logPayload = mutableMapOf<String, Any>(
-                "date" to dateKey,
-                "dailyReelsCount" to dailyUsage.dailyReelsCount,
-                "perAppReelsCount" to perAppReelsMap,
-                "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
-                "doomscrollBursts" to dailyUsage.doomscrollBursts,
-                "wellbeingScore" to wellbeingScore,
-                "updatedAt" to now
-            )
-            if (includeAppUsageMaps) {
-                logPayload["networkStats"] = serializedNetwork
-                logPayload["socialAppUsageMs"] = if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap
+            coroutineScope {
+                val deviceUpdate = async {
+                    db.collection(COLLECTION_DEVICES)
+                        .document(childDeviceId)
+                        .update(summaryUpdate)
+                        .await()
+                }
+                val logPayload = mutableMapOf<String, Any>(
+                    "date" to dateKey,
+                    "dailyReelsCount" to dailyUsage.dailyReelsCount,
+                    "perAppReelsCount" to perAppReelsMap,
+                    "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
+                    "doomscrollBursts" to dailyUsage.doomscrollBursts,
+                    "wellbeingScore" to wellbeingScore,
+                    "updatedAt" to now
+                )
+                if (includeAppUsageMaps) {
+                    logPayload["networkStats"] = serializedNetwork
+                    logPayload["socialAppUsageMs"] = if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap
+                }
+                val logUpdate = async {
+                    db.collection(COLLECTION_DEVICES)
+                        .document(childDeviceId)
+                        .collection(SUBCOLLECTION_DAILY_LOGS)
+                        .document(dateKey)
+                        .set(logPayload, SetOptions.merge())
+                        .await()
+                }
+                deviceUpdate.await()
+                logUpdate.await()
             }
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .collection(SUBCOLLECTION_DAILY_LOGS)
-                .document(dateKey)
-                .set(logPayload, SetOptions.merge())
-                .await()
         }
 
         dailyUsageDao.markSyncedIfUnchanged(

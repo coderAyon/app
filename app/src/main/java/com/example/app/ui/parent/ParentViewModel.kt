@@ -20,6 +20,7 @@ import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
@@ -117,7 +119,7 @@ class ParentViewModel(
                 flowOf(emptyList())
             } else {
                 firebaseRepository.observePairedDevices(pid)
-                    .onStart { emit(preferences.getCachedPairedDevices(pid)) }
+                    .flowOn(Dispatchers.IO)
             }
         }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
@@ -657,7 +659,7 @@ class ParentViewModel(
             )
         }
         pinUnlockJob = viewModelScope.launch {
-            delay(520L)
+            delay(280L)
             _localState.update {
                 it.copy(
                     isPinUnlockAnimating = false,

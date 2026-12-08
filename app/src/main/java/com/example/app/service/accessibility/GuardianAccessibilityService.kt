@@ -86,6 +86,14 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var trailingReelSyncJob: Job? = null
 
+    private var pendingIdlePresenceJob: Job? = null
+
+    @Volatile
+    private var lastLivePresencePackage: String = ""
+
+    @Volatile
+    private var lastLivePresenceName: String = ""
+
     private val reelsAlertLock = Any()
 
     private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
@@ -165,7 +173,16 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         if (event.isPassword) return
 
-        if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
+        if (eventPkg == packageName) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                currentForegroundPackage = ""
+                val idleName = if (protectionPaused) "Protection Paused" else "Protected Idle"
+                updateSharedLiveForeground("", idleName, nowElapsed)
+                scheduleIdlePresencePush(idleName)
+            }
+            return
+        }
+        if (isSystemOverlayOrInputPackage(eventPkg)) return
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -178,6 +195,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         reelsDetector.clearContextIfPackageChanged(eventPkg)
                     }
                     currentForegroundPackage = eventPkg
+                    publishForegroundAppToPresence(eventPkg, protectionPaused, nowElapsed)
                 }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                 val reelsUiContext = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
@@ -1141,6 +1159,79 @@ class GuardianAccessibilityService : AccessibilityService() {
             pkg == "com.google.android.inputmethod.latin"
     }
 
+    private fun updateSharedLiveForeground(pkg: String, name: String, nowElapsed: Long) {
+        liveForegroundPackage = pkg
+        liveForegroundName = name
+        liveForegroundUpdatedElapsedMs = nowElapsed
+    }
+
+    private fun scheduleIdlePresencePush(idleName: String) {
+        pendingIdlePresenceJob?.cancel()
+        pendingIdlePresenceJob = serviceScope.launch {
+            delay(550L)
+            val prefs = container.preferences
+            if (!prefs.isChildPaired()) return@launch
+            val childId = prefs.getOrCreateChildDeviceId()
+            if (lastLivePresencePackage.isNotEmpty() || lastLivePresenceName != idleName) {
+                lastLivePresencePackage = ""
+                lastLivePresenceName = idleName
+                container.presenceManager.updateChildLiveTelemetry(
+                    childDeviceId = childId,
+                    batteryLevel = -1,
+                    isCharging = false,
+                    activeAppPackage = "",
+                    activeAppName = idleName
+                )
+            }
+        }
+    }
+
+    private fun publishForegroundAppToPresence(
+        rawPkg: String,
+        protectionPaused: Boolean,
+        nowElapsed: Long
+    ) {
+        val prefs = container.preferences
+        if (!prefs.isChildPaired()) return
+        val childId = prefs.getOrCreateChildDeviceId()
+        if (childId.isBlank()) return
+
+        val lower = rawPkg.lowercase()
+        val isLauncher = lower.contains("launcher") || lower == "com.miui.home"
+        if (isLauncher) {
+            val idleName = if (protectionPaused) "Protection Paused" else "Idle"
+            updateSharedLiveForeground("", idleName, nowElapsed)
+            scheduleIdlePresencePush(idleName)
+            return
+        }
+        if (container.usageStatsCollector.isInfrastructurePackage(rawPkg)) {
+            return
+        }
+
+        pendingIdlePresenceJob?.cancel()
+        pendingIdlePresenceJob = null
+
+        val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+        val label = if (protectionPaused) {
+            "Protection Paused"
+        } else {
+            container.usageStatsCollector.resolveAppLabel(canonical)
+        }
+        updateSharedLiveForeground(canonical, label, nowElapsed)
+
+        if (lastLivePresencePackage != canonical || lastLivePresenceName != label) {
+            lastLivePresencePackage = canonical
+            lastLivePresenceName = label
+            container.presenceManager.updateChildLiveTelemetry(
+                childDeviceId = childId,
+                batteryLevel = -1,
+                isCharging = false,
+                activeAppPackage = canonical,
+                activeAppName = label
+            )
+        }
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
@@ -1150,6 +1241,29 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_INSPECTED_NODES = 140
+
+        @Volatile
+        private var liveForegroundPackage: String = ""
+
+        @Volatile
+        private var liveForegroundName: String = ""
+
+        @Volatile
+        private var liveForegroundUpdatedElapsedMs: Long = 0L
+
+        fun clearLiveForeground() {
+            liveForegroundPackage = ""
+            liveForegroundName = "Idle"
+            liveForegroundUpdatedElapsedMs = SystemClock.elapsedRealtime()
+        }
+
+        fun getLiveForegroundAppIfRecent(maxAgeMs: Long = 120_000L): Pair<String, String>? {
+            val updatedAt = liveForegroundUpdatedElapsedMs
+            if (updatedAt <= 0L) return null
+            if (SystemClock.elapsedRealtime() - updatedAt > maxAgeMs) return null
+            val name = liveForegroundName.takeIf { it.isNotBlank() } ?: return null
+            return liveForegroundPackage to name
+        }
         private const val MAX_INSPECTED_DEPTH = 12
         private const val CONTENT_SCAN_THROTTLE_MS = 320L
         private const val BROWSER_SCAN_THROTTLE_MS = 180L

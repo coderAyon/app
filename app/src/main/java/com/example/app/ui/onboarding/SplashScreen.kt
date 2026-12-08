@@ -88,28 +88,28 @@ fun SplashScreen(
 
     LaunchedEffect(Unit) {
         launch {
-            badgeAlpha.animateTo(1f, animationSpec = tween(380))
+            badgeAlpha.animateTo(1f, animationSpec = tween(220))
         }
         launch {
             badgeScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessLow
+                    stiffness = Spring.StiffnessMediumLow
                 )
             )
         }
-        delay(220L)
+        delay(80L)
         launch {
-            textAlpha.animateTo(1f, animationSpec = tween(420))
+            textAlpha.animateTo(1f, animationSpec = tween(240))
         }
         launch {
-            textOffsetY.animateTo(0f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+            textOffsetY.animateTo(0f, animationSpec = tween(240, easing = FastOutSlowInEasing))
         }
         launch {
-            barProgress.animateTo(1f, animationSpec = tween(1050, easing = FastOutSlowInEasing))
+            barProgress.animateTo(1f, animationSpec = tween(380, easing = FastOutSlowInEasing))
         }
-        delay(1200L)
+        delay(400L)
         onFinished()
     }
 

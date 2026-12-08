@@ -27,6 +27,8 @@ data class ScreenTimeSnapshot(
 
 class UsageStatsCollector(private val context: Context) {
 
+    private val appLabelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     @Suppress("DEPRECATION")
     fun hasUsageAccessPermission(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
@@ -82,7 +84,13 @@ class UsageStatsCollector(private val context: Context) {
                 perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (endTs - clampedStart)
             }
             if (pkg == latestResumedPackage && endTs >= latestResumedAt) {
-                latestResumedPackage = ""
+                val nextActive = activeStarts.entries
+                    .filter { (otherPkg, _) -> otherPkg != context.packageName && !isInfrastructurePackage(otherPkg) }
+                    .maxByOrNull { it.value }
+                latestResumedPackage = nextActive?.key.orEmpty()
+                if (nextActive != null) {
+                    latestResumedAt = nextActive.value
+                }
             }
         }
 
@@ -292,12 +300,16 @@ class UsageStatsCollector(private val context: Context) {
     }
 
     fun resolveAppLabel(packageName: String): String {
+        if (packageName.isBlank()) return "Idle"
         SocialAppCatalog.findByPackage(packageName)?.let { return it.displayName }
-        return runCatching {
+        appLabelCache[packageName]?.let { return it }
+        val resolved = runCatching {
             val pm = context.packageManager
             val info = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(info).toString()
         }.getOrDefault(packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+        appLabelCache[packageName] = resolved
+        return resolved
     }
 
     companion object {

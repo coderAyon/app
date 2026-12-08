@@ -491,17 +491,17 @@ fun ParentDashboardScreen(
                             val tabDelta = targetState.first - initialState.first
                             if (tabDelta != 0) {
                                 val dir = if (tabDelta > 0) 1 else -1
-                                (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                                    slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { width ->
-                                        dir * (width / 10)
+                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { width ->
+                                        dir * (width / 12)
                                     }) togetherWith
-                                    (fadeOut(tween(180)) +
-                                        slideOutHorizontally(tween(180)) { width ->
-                                            -dir * (width / 12)
+                                    (fadeOut(tween(120)) +
+                                        slideOutHorizontally(tween(120)) { width ->
+                                            -dir * (width / 14)
                                         })
                             } else {
-                                (fadeIn(tween(240)) + scaleIn(initialScale = 0.98f, animationSpec = tween(240))) togetherWith
-                                    fadeOut(tween(160))
+                                (fadeIn(tween(170)) + scaleIn(initialScale = 0.98f, animationSpec = tween(170))) togetherWith
+                                    fadeOut(tween(110))
                             }
                         },
                         label = "parentDashboardTabTransition"

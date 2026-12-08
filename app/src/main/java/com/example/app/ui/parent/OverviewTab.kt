@@ -153,23 +153,23 @@ fun OverviewTab(
         entranceFactor.snapTo(0f)
         entranceFactor.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
         )
     }
 
     val liveScore by animateIntAsState(
         targetValue = child.wellbeingScore,
-        animationSpec = tween(550),
+        animationSpec = tween(320),
         label = "wellbeingScoreAnim"
     )
     val liveReels by animateIntAsState(
         targetValue = child.dailyReelsCount,
-        animationSpec = tween(550),
+        animationSpec = tween(320),
         label = "reelsCountAnim"
     )
     val liveScreenTimeMinutes by animateIntAsState(
         targetValue = (child.totalScreenTimeMs / 60_000L).toInt().coerceAtLeast(0),
-        animationSpec = tween(550),
+        animationSpec = tween(320),
         label = "screenTimeMinutesAnim"
     )
 

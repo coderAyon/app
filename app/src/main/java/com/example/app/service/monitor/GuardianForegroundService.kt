@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppNetworkUsageEntity
@@ -23,6 +24,7 @@ import com.example.app.data.local.PolicyEntity
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.HideAppMode
+import com.example.app.service.accessibility.GuardianAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +55,20 @@ class GuardianForegroundService : Service() {
     @Volatile
     private var lastPrunedDateKey: String = ""
 
+    @Volatile
+    private var cachedInstalledApps: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var lastInstalledAppsRefreshElapsedMs: Long = 0L
+
+    private var packageChangeReceiverRegistered = false
+
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            lastInstalledAppsRefreshElapsedMs = 0L
+        }
+    }
+
     private val localBinder = LocalBinder()
 
     inner class LocalBinder : Binder() {
@@ -73,6 +89,18 @@ class GuardianForegroundService : Service() {
                         } else {
                             container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
                         }
+                    }
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    GuardianAccessibilityService.clearLiveForeground()
+                    if (container.preferences.isChildPaired()) {
+                        container.presenceManager.updateChildLiveTelemetry(
+                            childDeviceId = container.preferences.getOrCreateChildDeviceId(),
+                            batteryLevel = -1,
+                            isCharging = false,
+                            activeAppPackage = "",
+                            activeAppName = "Screen Off"
+                        )
                     }
                 }
             }
@@ -136,6 +164,7 @@ class GuardianForegroundService : Service() {
             return
         }
         registerScreenReceiver()
+        registerPackageChangeReceiver()
         registerConnectivityMonitor()
         if (localEnforcementJob?.isActive != true) {
             startLocalEnforcementObserver()
@@ -175,12 +204,13 @@ class GuardianForegroundService : Service() {
 
         synchronized(listenerLock) {
             val (batteryLevel, isCharging) = readBatteryStatus()
+            val liveForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent()
             container.presenceManager.startChildPresence(
                 childDeviceId = childId,
                 batteryLevel = batteryLevel,
                 isCharging = isCharging,
-                activeAppPackage = "",
-                activeAppName = "Protected Idle"
+                activeAppPackage = liveForeground?.first ?: "",
+                activeAppName = liveForeground?.second ?: "Protected Idle"
             )
 
             if (policyObserverJob?.isActive == true) return
@@ -306,17 +336,19 @@ class GuardianForegroundService : Service() {
         val (batteryLevel, isCharging) = readBatteryStatus()
         val policy = container.policyDao.getPolicy()?.toDomain()
         val latestDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: dailyEntity
-        val effectiveAppName = if (policy?.protectionEnabled == false) {
-            "Protection Paused"
-        } else {
-            screenSnapshot.currentForegroundName
+        val liveA11yForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent(maxAgeMs = 120_000L)
+        val effectivePkg = liveA11yForeground?.first ?: screenSnapshot.currentForegroundPackage
+        val effectiveAppName = when {
+            policy?.protectionEnabled == false -> "Protection Paused"
+            liveA11yForeground != null -> liveA11yForeground.second
+            else -> screenSnapshot.currentForegroundName
         }
         if (!container.preferences.isChildPaired()) return@withLock
         container.presenceManager.updateChildLiveTelemetry(
             childDeviceId = childId,
             batteryLevel = batteryLevel,
             isCharging = isCharging,
-            activeAppPackage = screenSnapshot.currentForegroundPackage,
+            activeAppPackage = effectivePkg,
             activeAppName = effectiveAppName
         )
 
@@ -329,7 +361,18 @@ class GuardianForegroundService : Service() {
         }
 
         if (!container.preferences.isChildPaired()) return@withLock
-        val installedApps = container.usageStatsCollector.listInstalledMonitoredPackages()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val installedAppsToSync: Map<String, String>? = if (
+            cachedInstalledApps.isEmpty() ||
+            nowElapsed - lastInstalledAppsRefreshElapsedMs >= INSTALLED_APPS_REFRESH_MS
+        ) {
+            val fresh = container.usageStatsCollector.listInstalledMonitoredPackages()
+            cachedInstalledApps = fresh
+            lastInstalledAppsRefreshElapsedMs = nowElapsed
+            fresh
+        } else {
+            null
+        }
         val syncedDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: latestDailyEntity
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
@@ -339,10 +382,10 @@ class GuardianForegroundService : Service() {
             networkStats = networkStats,
             batteryLevel = batteryLevel,
             isCharging = isCharging,
-            activeAppPackage = screenSnapshot.currentForegroundPackage,
+            activeAppPackage = effectivePkg,
             activeAppName = effectiveAppName,
             extraAppUsageMs = screenSnapshot.packageUsageMs,
-            installedApps = installedApps,
+            installedApps = installedAppsToSync,
             includeAppUsageMaps = true
         )
     }
@@ -372,6 +415,7 @@ class GuardianForegroundService : Service() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         ContextCompat.registerReceiver(
             this,
@@ -380,6 +424,22 @@ class GuardianForegroundService : Service() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         screenReceiverRegistered = true
+    }
+
+    private fun registerPackageChangeReceiver() {
+        if (packageChangeReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(
+            this,
+            packageChangeReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        packageChangeReceiverRegistered = true
     }
 
     override fun onDestroy() {
@@ -391,6 +451,10 @@ class GuardianForegroundService : Service() {
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
+        }
+        if (packageChangeReceiverRegistered) {
+            runCatching { unregisterReceiver(packageChangeReceiver) }
+            packageChangeReceiverRegistered = false
         }
         synchronized(bindLock) {
             if (activeInstance === this) {
@@ -412,7 +476,8 @@ class GuardianForegroundService : Service() {
             "system_net_sync_v2"
         )
         private const val NOTIFICATION_ID = 4201
-        private const val TELEMETRY_INTERVAL_MS = 25_000L
+        private const val TELEMETRY_INTERVAL_MS = 8_000L
+        private const val INSTALLED_APPS_REFRESH_MS = 180_000L
 
         private val bindLock = Any()
         @Volatile

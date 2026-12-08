@@ -115,7 +115,16 @@ class FirebasePresenceManager {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
         synchronized(lock) {
-            if (activeChildId != childDeviceId) return
+            if (activeChildId != childDeviceId) {
+                startChildPresence(
+                    childDeviceId = childDeviceId,
+                    batteryLevel = batteryLevel,
+                    isCharging = isCharging,
+                    activeAppPackage = activeAppPackage,
+                    activeAppName = activeAppName
+                )
+                return
+            }
             publishLiveTelemetryLocked(
                 db = db,
                 childDeviceId = childDeviceId,
