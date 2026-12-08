@@ -75,7 +75,8 @@ data class ChildUiState(
     val wellbeingScore: Int = 100,
     val isVpnActive: Boolean = false,
     val bonusRequestMessage: String? = null,
-    val pinDialogError: String? = null
+    val pinDialogError: String? = null,
+    val justPairedRevealPending: Boolean = false
 ) {
     val allMandatoryGranted: Boolean
         get() = permissions.filter { it.isMandatory }.all { it.isGranted }
@@ -132,7 +133,8 @@ class ChildViewModel(
                                 inSetupReview = false,
                                 isRequestingBonus = false,
                                 bonusRequestMessage = null,
-                                pinDialogError = null
+                                pinDialogError = null,
+                                justPairedRevealPending = false
                             )
                         }
                         flowOf(null)
@@ -235,7 +237,8 @@ class ChildViewModel(
             wellbeingScore = wellbeing,
             isVpnActive = vpnActive,
             bonusRequestMessage = transient.bonusRequestMessage,
-            pinDialogError = transient.pinDialogError
+            pinDialogError = transient.pinDialogError,
+            justPairedRevealPending = transient.justPairedRevealPending
         )
     }.stateIn(
         scope = viewModelScope,
@@ -284,7 +287,8 @@ class ChildViewModel(
                             pairingAttemptSeq = it.pairingAttemptSeq + 1L,
                             deviceName = deviceName,
                             childDeviceId = childId,
-                            inSetupReview = true
+                            inSetupReview = true,
+                            justPairedRevealPending = true
                         )
                     }
                 }
@@ -300,11 +304,15 @@ class ChildViewModel(
         }
     }
 
+    fun markPairedRevealComplete() {
+        _transientState.update { it.copy(justPairedRevealPending = false) }
+    }
+
     fun completeSetupWizard() {
         preferences.clearTamperBypass()
         BootPinGuard.markBootUnlocked(appContext, preferences)
         preferences.setChildSetupComplete(true)
-        _transientState.update { it.copy(inSetupReview = false) }
+        _transientState.update { it.copy(inSetupReview = false, justPairedRevealPending = false) }
         runCatching { GuardianForegroundService.start(appContext) }
     }
 
@@ -468,7 +476,8 @@ class ChildViewModel(
         val inSetupReview: Boolean = false,
         val isRequestingBonus: Boolean = false,
         val bonusRequestMessage: String? = null,
-        val pinDialogError: String? = null
+        val pinDialogError: String? = null,
+        val justPairedRevealPending: Boolean = false
     )
 
     class Factory(

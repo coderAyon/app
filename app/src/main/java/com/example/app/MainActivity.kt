@@ -228,6 +228,7 @@ private fun ShieldGuardAppRoot(
                                 uiState = uiState,
                                 onRefreshPermissions = childVm::refreshPermissions,
                                 onCompleteSetup = childVm::completeSetupWizard,
+                                onPairedRevealFinished = childVm::markPairedRevealComplete,
                                 showBackToProtection = isReview,
                                 onBackToProtection = {
                                     childVm.closeSetupReviewIfAlreadyComplete()
