@@ -11,9 +11,13 @@ import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -37,6 +41,8 @@ class AppPreferences(context: Context) {
 
     private val _childHideAppModeFlow = MutableStateFlow(getChildHideAppMode())
     val childHideAppModeFlow: StateFlow<HideAppMode> = _childHideAppModeFlow.asStateFlow()
+
+    private val _parentActivityVersionFlow = MutableStateFlow(0L)
 
     fun getRole(): AppRole = _roleFlow.value
 
@@ -428,6 +434,7 @@ class AppPreferences(context: Context) {
                 put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
                 put("blockedDomainsCsv", p.blockedDomains.sorted().joinToString(","))
                 put("schedulesJson", ScheduleCodec.encode(p.schedules))
+                put("pairedAt", p.pairedAt)
                 put("dailyReelsCount", item.dailyReelsCount)
                 put("totalScreenTimeMs", item.totalScreenTimeMs)
                 put("wellbeingScore", item.wellbeingScore)
@@ -505,7 +512,8 @@ class AppPreferences(context: Context) {
                     requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
                     blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
                     lockUpdatedAt = obj.optLong("lockUpdatedAt", 0L),
-                    schedules = ScheduleCodec.decode(obj.optString("schedulesJson"))
+                    schedules = ScheduleCodec.decode(obj.optString("schedulesJson")),
+                    pairedAt = obj.optLong("pairedAt", 0L)
                 )
                 val presence = ChildPresence(
                     online = false,
@@ -566,6 +574,98 @@ class AppPreferences(context: Context) {
         saveCachedPairedDevices(parentId, remaining)
     }
 
+    fun isKnownDevicesInitialized(parentId: String): Boolean {
+        if (parentId.isBlank()) return false
+        return prefs.getBoolean("$KEY_KNOWN_DEVICES_INIT_PREFIX$parentId", false)
+    }
+
+    fun getKnownDeviceNames(parentId: String): Map<String, String> = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return emptyMap()
+        val raw = prefs.getString("$KEY_KNOWN_DEVICE_NAMES_PREFIX$parentId", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                map[id] = obj.optString(id, "Child Phone")
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveKnownDeviceNames(parentId: String, devices: Map<String, String>) = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return
+        val obj = JSONObject()
+        devices.forEach { (id, name) -> obj.put(id, name) }
+        prefs.edit()
+            .putString("$KEY_KNOWN_DEVICE_NAMES_PREFIX$parentId", obj.toString())
+            .putBoolean("$KEY_KNOWN_DEVICES_INIT_PREFIX$parentId", true)
+            .apply()
+    }
+
+    fun observeParentActivityAlerts(parentId: String): Flow<List<SecurityAlert>> {
+        if (parentId.isBlank()) return _parentActivityVersionFlow.map { emptyList() }
+        return _parentActivityVersionFlow.map { getParentActivityAlerts(parentId) }
+    }
+
+    fun getParentActivityAlerts(parentId: String): List<SecurityAlert> = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return emptyList()
+        val raw = prefs.getString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<SecurityAlert>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val type = runCatching {
+                    SecurityAlertType.valueOf(o.optString("type", SecurityAlertType.DEVICE_LINKED.name))
+                }.getOrDefault(SecurityAlertType.DEVICE_LINKED)
+                list.add(
+                    SecurityAlert(
+                        id = o.optString("id"),
+                        type = type,
+                        title = o.optString("title"),
+                        detail = o.optString("detail"),
+                        timestamp = o.optLong("timestamp", 0L)
+                    )
+                )
+            }
+            list.sortedByDescending { it.timestamp }
+        }.getOrDefault(emptyList())
+    }
+
+    fun appendParentActivityAlert(parentId: String, alert: SecurityAlert) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank()) return
+            val existing = getParentActivityAlerts(parentId).toMutableList()
+            val duplicateRecent = existing.any {
+                it.id == alert.id ||
+                    (it.type == alert.type &&
+                        it.title == alert.title &&
+                        kotlin.math.abs(it.timestamp - alert.timestamp) < 15_000L)
+            }
+            if (duplicateRecent) return
+            existing.add(0, alert)
+            val trimmed = existing.sortedByDescending { it.timestamp }.take(30)
+            val arr = JSONArray()
+            trimmed.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("type", item.type.name)
+                        put("title", item.title)
+                        put("detail", item.detail)
+                        put("timestamp", item.timestamp)
+                    }
+                )
+            }
+            prefs.edit()
+                .putString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", arr.toString())
+                .apply()
+        }
+        _parentActivityVersionFlow.value = System.nanoTime()
+    }
+
     private fun decodeCsvSet(csv: String): Set<String> =
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -601,6 +701,9 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_PARENT_NICKNAME = "child_parent_nickname"
         private const val KEY_CHILD_PARENT_AVATAR = "child_parent_avatar"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
+        private const val KEY_KNOWN_DEVICE_NAMES_PREFIX = "known_device_names_"
+        private const val KEY_KNOWN_DEVICES_INIT_PREFIX = "known_devices_init_"
+        private const val KEY_PARENT_ACTIVITY_ALERTS_PREFIX = "parent_activity_alerts_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

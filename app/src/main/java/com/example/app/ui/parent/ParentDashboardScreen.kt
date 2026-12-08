@@ -1,10 +1,16 @@
 package com.example.app.ui.parent
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -183,6 +189,7 @@ fun ParentDashboardScreen(
                     modifier = Modifier
                         .widthIn(max = 720.dp)
                         .fillMaxWidth()
+                        .animateContentSize(animationSpec = tween(220))
                         .padding(top = 12.dp, bottom = 10.dp)
                 ) {
                     Row(
@@ -226,54 +233,29 @@ fun ParentDashboardScreen(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (uiState.selectedChild != null) {
-                                Box(modifier = Modifier.padding(end = 2.dp)) {
-                                    IconButton(onClick = onOpenAlertsSheet) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Notifications,
-                                            contentDescription = "Alerts & Requests",
-                                            tint = TextPrimary
-                                        )
-                                    }
-                                    if (uiState.pendingBonusRequests.isNotEmpty() || uiState.securityAlerts.isNotEmpty()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = 10.dp, end = 10.dp)
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (uiState.pendingBonusRequests.isNotEmpty()) EmeraldSafe
-                                                    else CrimsonAlert
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenPairSheet),
-                                shape = RoundedCornerShape(12.dp),
-                                color = ElectricIndigo.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.55f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                            Box(modifier = Modifier.padding(end = 2.dp)) {
+                                IconButton(onClick = onOpenAlertsSheet) {
                                     Icon(
-                                        imageVector = Icons.Rounded.QrCode2,
-                                        contentDescription = "Pair Child",
-                                        tint = IndigoSoft,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.Rounded.Notifications,
+                                        contentDescription = "Alerts & Requests",
+                                        tint = TextPrimary
                                     )
-                                    Text(
-                                        text = "Pair",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = IndigoSoft
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = uiState.pendingBonusRequests.isNotEmpty() || uiState.securityAlerts.isNotEmpty(),
+                                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.5f, animationSpec = tween(180)),
+                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.5f, animationSpec = tween(140)),
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 10.dp, end = 10.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (uiState.pendingBonusRequests.isNotEmpty()) EmeraldSafe
+                                                else CrimsonAlert
+                                            )
                                     )
                                 }
                             }
@@ -359,6 +341,20 @@ fun ParentDashboardScreen(
                                         )
                                     }
                                     DropdownMenuItem(
+                                        text = { Text("Add More Device") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.QrCode2,
+                                                contentDescription = null,
+                                                tint = IndigoSoft
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onOpenPairSheet()
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Switch Role") },
                                         leadingIcon = {
                                             Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
@@ -381,17 +377,6 @@ fun ParentDashboardScreen(
                                 }
                             }
                         }
-                    }
-
-                    if (uiState.pairedDevices.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        TopDeviceSelectorBar(
-                            devices = uiState.pairedDevices,
-                            selectedChildId = uiState.selectedChildId,
-                            onSelectChild = onSelectChild,
-                            onToggleProtection = onToggleProtection,
-                            onOpenAllDevices = onOpenAllDevicesSheet
-                        )
                     }
                 }
             }
@@ -453,8 +438,21 @@ fun ParentDashboardScreen(
                     AnimatedContent(
                         targetState = selectedTab to activeChild.policy.childDeviceId,
                         transitionSpec = {
-                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 20 }) togetherWith
-                                fadeOut(tween(150))
+                            val tabDelta = targetState.first - initialState.first
+                            if (tabDelta != 0) {
+                                val dir = if (tabDelta > 0) 1 else -1
+                                (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { width ->
+                                        dir * (width / 10)
+                                    }) togetherWith
+                                    (fadeOut(tween(180)) +
+                                        slideOutHorizontally(tween(180)) { width ->
+                                            -dir * (width / 12)
+                                        })
+                            } else {
+                                (fadeIn(tween(240)) + scaleIn(initialScale = 0.98f, animationSpec = tween(240))) togetherWith
+                                    fadeOut(tween(160))
+                            }
                         },
                         label = "parentDashboardTabTransition"
                     ) { (tab, _) ->
@@ -526,9 +524,9 @@ fun ParentDashboardScreen(
         )
     }
 
-    if (uiState.showAlertsSheet && uiState.selectedChild != null) {
+    if (uiState.showAlertsSheet) {
         AlertsAndRequestsSheet(
-            childName = uiState.selectedChild!!.policy.deviceName,
+            childName = uiState.selectedChild?.policy?.deviceName.orEmpty(),
             alerts = uiState.securityAlerts,
             bonusRequests = uiState.bonusRequests,
             processingBonusRequestIds = uiState.processingBonusRequestIds,
@@ -702,169 +700,6 @@ fun ParentDashboardScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun TopDeviceSelectorBar(
-    devices: List<ChildDeviceDashboardState>,
-    selectedChildId: String,
-    onSelectChild: (String) -> Unit,
-    onToggleProtection: (Boolean) -> Unit,
-    onOpenAllDevices: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (devices.size > 1) {
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenAllDevices),
-                shape = RoundedCornerShape(14.dp),
-                color = ElectricIndigo.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search devices",
-                        tint = IndigoSoft,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Find (${devices.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IndigoSoft
-                    )
-                }
-            }
-        }
-        devices.forEach { device ->
-            val selected = device.policy.childDeviceId == selectedChildId
-            val presence = device.presence
-            val profile = device.policy.resolvePhoneProfile()
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelectChild(device.policy.childDeviceId) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (selected) ElectricIndigo.copy(alpha = 0.22f) else SlateCard,
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) IndigoSoft else SlateBorder
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PhoneMiniatureThumbnail(
-                        profile = profile,
-                        photoBase64 = device.policy.devicePhotoBase64,
-                        isOnline = presence.online,
-                        showOnlineDot = true,
-                        width = 24.dp,
-                        height = 28.dp
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = profile.displayTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            OnlineStatusBadge(isOnline = presence.online)
-                            if (selected) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (device.policy.protectionEnabled) {
-                                        EmeraldSafe.copy(alpha = 0.14f)
-                                    } else {
-                                        AmberWarn.copy(alpha = 0.16f)
-                                    }
-                                ) {
-                                    Text(
-                                        text = if (device.policy.protectionEnabled) "ON" else "OFF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (device.policy.protectionEnabled) EmeraldSafe else AmberWarn,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (!device.policy.protectionEnabled) {
-                                    "Linked • Protection Paused"
-                                } else if (presence.online) {
-                                    "Active: ${presence.activeAppName.ifBlank { "Idle" }}"
-                                } else {
-                                    "Seen: ${Formatters.formatLastSeen(presence.lastSeen)}"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (!device.policy.protectionEnabled) AmberWarn else TextSecondary
-                            )
-
-                            if (presence.batteryLevel >= 0) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (presence.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                                        contentDescription = null,
-                                        tint = if (presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "${presence.batteryLevel}%",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = TextPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (selected) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Switch(
-                            checked = device.policy.protectionEnabled,
-                            onCheckedChange = onToggleProtection,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = EmeraldSafe,
-                                uncheckedThumbColor = AmberWarn,
-                                uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
-                                uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f)
-                            )
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

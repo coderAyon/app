@@ -269,4 +269,32 @@ class PinAndPolicyDomainTest {
         assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.maleo.bussimulatorid", "Bus Simulator Indonesia"))
         assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.google.android.apps.bard", "Gemini"))
     }
+
+    @Test
+    fun `network stats stable sort preserves order without jumping when kill-switches change`() {
+        val sample = listOf(
+            AppNetworkStats("com.zhiliaoapp.musically", "TikTok", wifiBytes = 0L, mobileBytes = 0L, isSocialApp = true),
+            AppNetworkStats("com.instagram.android", "Instagram", wifiBytes = 1024L, mobileBytes = 512L, isSocialApp = true),
+            AppNetworkStats("com.android.chrome", "Chrome", wifiBytes = 2048L, mobileBytes = 0L, isSocialApp = false),
+            AppNetworkStats("com.alpha.app", "Alpha App", wifiBytes = 0L, mobileBytes = 0L, isSocialApp = false)
+        )
+        val sortedFirst = AppListSortOrder.sortNetworkStatsStably(sample)
+        val sortedSecond = AppListSortOrder.sortNetworkStatsStably(sample.reversed())
+        assertEquals(sortedFirst.map { it.packageName }, sortedSecond.map { it.packageName })
+        assertEquals(
+            listOf(
+                "com.instagram.android",
+                "com.android.chrome",
+                "com.zhiliaoapp.musically",
+                "com.alpha.app"
+            ),
+            sortedFirst.map { it.packageName }
+        )
+    }
+
+    @Test
+    fun `security alert types support device link and unlink events`() {
+        assertTrue(SecurityAlertType.entries.contains(SecurityAlertType.DEVICE_LINKED))
+        assertTrue(SecurityAlertType.entries.contains(SecurityAlertType.DEVICE_UNLINKED))
+    }
 }

@@ -9,10 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -105,8 +109,9 @@ private fun ShieldGuardAppRoot(
     AnimatedContent(
         targetState = activeRole,
         transitionSpec = {
-            (fadeIn(tween(260)) + scaleIn(initialScale = 0.98f, animationSpec = tween(260))) togetherWith
-                fadeOut(tween(180))
+            (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 0.97f, animationSpec = tween(300, easing = FastOutSlowInEasing))) togetherWith
+                (fadeOut(tween(190)) + scaleOut(targetScale = 1.02f, animationSpec = tween(190)))
         },
         label = "roleRootTransition"
     ) { role ->
@@ -130,7 +135,11 @@ private fun ShieldGuardAppRoot(
 
                 AnimatedContent(
                     targetState = uiState.authStage != ParentAuthStage.AUTHENTICATED,
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    transitionSpec = {
+                        (fadeIn(tween(280, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.98f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(180))
+                    },
                     label = "parentAuthTransition"
                 ) { needsAuth ->
                     if (needsAuth) {
@@ -204,7 +213,12 @@ private fun ShieldGuardAppRoot(
 
                 AnimatedContent(
                     targetState = uiState.stage,
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    transitionSpec = {
+                        (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 8 }) togetherWith
+                            (fadeOut(tween(200)) +
+                                slideOutHorizontally(tween(200)) { -it / 10 })
+                    },
                     label = "childStageTransition"
                 ) { stage ->
                     when (stage) {

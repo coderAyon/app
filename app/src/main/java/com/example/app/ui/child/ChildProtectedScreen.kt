@@ -1,6 +1,8 @@
 package com.example.app.ui.child
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +13,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -128,6 +131,7 @@ fun ChildProtectedScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .animateContentSize(animationSpec = tween(260))
                 .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -168,47 +172,57 @@ fun ChildProtectedScreen(
                     )
                 }
 
-                Text(
-                    text = when {
-                        !protectionActive -> "Protection Paused"
-                        limitReached -> "Limit Reached"
-                        else -> "You are Protected"
-                    },
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF151F33).copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, bgAccent.copy(alpha = 0.42f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 8.dp, end = 18.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                AnimatedContent(
+                    targetState = Triple(protectionActive, limitReached, parentName),
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    label = "protectedHeadline"
+                ) { (active, limited, pName) ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CircularParentAvatar(
-                            nickname = parentName,
-                            avatarBase64 = uiState.parentAvatarBase64,
-                            size = 44.dp
+                        Text(
+                            text = when {
+                                !active -> "Paused by $pName"
+                                limited -> "Limit Reached"
+                                else -> "Protected by $pName"
+                            },
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
                         )
-                        Column {
-                            Text(
-                                text = "by $parentName",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (protectionActive) "Guardian Firewall Active" else "Linked • Temporarily Off",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (protectionActive) EmeraldSafe else AmberWarn
-                            )
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF151F33).copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, bgAccent.copy(alpha = 0.36f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularParentAvatar(
+                                    nickname = pName,
+                                    avatarBase64 = uiState.parentAvatarBase64,
+                                    size = 30.dp
+                                )
+                                Text(
+                                    text = if (!active) {
+                                        "$pName • Paused"
+                                    } else if (limited) {
+                                        "Supervised by $pName"
+                                    } else {
+                                        "Firewall active • $pName"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (active) EmeraldSafe else AmberWarn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

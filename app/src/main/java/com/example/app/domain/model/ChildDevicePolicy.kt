@@ -47,7 +47,9 @@ enum class SecurityAlertType {
     DOOMSCROLL_BURST,
     WEBSITE_BLOCKED,
     SCHEDULE_TRIGGERED,
-    OFFLINE_DISCONNECT
+    OFFLINE_DISCONNECT,
+    DEVICE_LINKED,
+    DEVICE_UNLINKED
 }
 
 data class SecurityAlert(
@@ -127,6 +129,7 @@ data class ChildDevicePolicy(
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
+    val pairedAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
     fun effectiveHideAppMode(): HideAppMode {
@@ -272,5 +275,20 @@ object ChildRemoteSyncEvaluator {
             return if (!isFromCache) ChildPolicySyncEvent.UnlinkedByParent else null
         }
         return parsedPolicy?.let { ChildPolicySyncEvent.Updated(it) }
+    }
+}
+
+object AppListSortOrder {
+    /**
+     * Keeps Network & Data rows stationary when kill-switches are toggled so an app
+     * does not jump to the top of the scroll list immediately on toggle.
+     */
+    fun sortNetworkStatsStably(stats: List<AppNetworkStats>): List<AppNetworkStats> {
+        return stats.sortedWith(
+            compareByDescending<AppNetworkStats> { it.totalBytes > 0L }
+                .thenByDescending { SocialAppCatalog.isSocialPackage(it.packageName) }
+                .thenByDescending { it.totalBytes }
+                .thenBy { it.appName.lowercase() }
+        )
     }
 }

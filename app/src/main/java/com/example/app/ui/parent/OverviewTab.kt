@@ -2,6 +2,7 @@ package com.example.app.ui.parent
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -149,6 +150,7 @@ fun OverviewTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .animateContentSize(animationSpec = tween(250))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -160,45 +162,6 @@ fun OverviewTab(
             onToggleProtection = onToggleProtection,
             onOpenAllDevices = onOpenAllDevices
         )
-
-        AnimatedVisibility(
-            visible = !policy.protectionEnabled,
-            enter = fadeIn(tween(220)) + expandVertically(tween(220)),
-            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
-        ) {
-            GuardianCard(
-                borderColor = AmberWarn.copy(alpha = 0.65f),
-                containerColor = Color(0xFF2B2110).copy(alpha = 0.6f)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Protection Paused (Still Linked)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = AmberWarn
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Locks, Reels limits, VPN & tamper guards are paused on ${policy.deviceName}. Toggle ON anytime without re-pairing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Button(
-                        onClick = { onToggleProtection(true) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe)
-                    ) {
-                        Text("Turn ON", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
 
         AnimatedVisibility(
             visible = pendingBonusRequests.isNotEmpty(),

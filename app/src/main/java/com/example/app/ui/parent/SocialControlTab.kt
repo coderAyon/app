@@ -1,6 +1,7 @@
 package com.example.app.ui.parent
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -147,6 +148,7 @@ fun SocialControlTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .animateContentSize(animationSpec = tween(240))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -551,7 +553,6 @@ private fun buildManagedAppsList(child: ChildDeviceDashboardState): List<Managed
 
     return byPackage.values.sortedWith(
         compareByDescending<ManagedAppRowModel> { it.usageMs > 0L || it.totalNetworkBytes > 0L }
-            .thenByDescending { it.packageName in child.policy.blockedPackages }
             .thenByDescending { it.isCatalogSocial }
             .thenBy { it.displayName.lowercase() }
     )

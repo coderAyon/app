@@ -1,5 +1,7 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Schedule
@@ -79,6 +83,7 @@ fun AlertsAndRequestsSheet(
                 .fillMaxWidth()
                 .heightIn(max = 540.dp)
                 .verticalScroll(rememberScrollState())
+                .animateContentSize(animationSpec = tween(220))
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -88,7 +93,11 @@ fun AlertsAndRequestsSheet(
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "Real-time tamper alerts, blocked sites & requests from $childName",
+                text = if (childName.isNotBlank()) {
+                    "Device link events, tamper alerts & requests from $childName"
+                } else {
+                    "Device link/unlink updates & account notifications"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -190,6 +199,8 @@ fun AlertsAndRequestsSheet(
                         SecurityAlertType.REELS_LIMIT_REACHED -> Icons.Rounded.WarningAmber to CrimsonAlert
                         SecurityAlertType.SCHEDULE_TRIGGERED -> Icons.Rounded.Schedule to ElectricIndigo
                         SecurityAlertType.OFFLINE_DISCONNECT -> Icons.Rounded.WarningAmber to AmberWarn
+                        SecurityAlertType.DEVICE_LINKED -> Icons.Rounded.AddLink to EmeraldSafe
+                        SecurityAlertType.DEVICE_UNLINKED -> Icons.Rounded.LinkOff to CrimsonAlert
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),

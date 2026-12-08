@@ -18,6 +18,7 @@ import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -163,8 +164,22 @@ class ParentViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
-    private val alertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
+    private val deviceAlertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSecurityAlerts(cid)
+    }.onStart { emit(emptyList()) }
+
+    private val parentActivityAlertsFlow: Flow<List<SecurityAlert>> = parentIdFlow.flatMapLatest { pid ->
+        if (pid.isBlank()) flowOf(emptyList()) else preferences.observeParentActivityAlerts(pid)
+    }.onStart { emit(emptyList()) }
+
+    private val alertsFlow: Flow<List<SecurityAlert>> = combine(
+        deviceAlertsFlow,
+        parentActivityAlertsFlow
+    ) { deviceAlerts, activityAlerts ->
+        (activityAlerts + deviceAlerts)
+            .sortedByDescending { it.timestamp }
+            .distinctBy { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" }
+            .take(40)
     }.onStart { emit(emptyList()) }
 
     private val bonusRequestsFlow: Flow<List<BonusRequest>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
@@ -202,7 +217,7 @@ class ParentViewModel(
         state.copy(
             pairedDevices = devices,
             selectedChildId = effectiveSelection,
-            showAlertsSheet = if (hasDevices) state.showAlertsSheet else false,
+            showAlertsSheet = state.showAlertsSheet,
             showSchedulesSheet = if (hasDevices) state.showSchedulesSheet else false,
             showAllDevicesSheet = if (devices.isNotEmpty()) state.showAllDevicesSheet else false,
             editingChildDeviceId = if (hasDevices) state.editingChildDeviceId else null,
@@ -234,6 +249,105 @@ class ParentViewModel(
                         pairingSession = null,
                         statusBanner = "${newlyPaired.policy.deviceName} paired!"
                     )
+                }
+            }
+        }
+
+        // Observe device additions & removals to surface Phone Linked / Phone Unlinked notifications inside Bell sheet
+        viewModelScope.launch {
+            var lastTrackedPid = ""
+            var settledAfterEmpty = false
+            remoteDevicesBaseFlow.collect { devices ->
+                val pid = parentIdFlow.value
+                if (pid.isBlank()) {
+                    lastTrackedPid = ""
+                    settledAfterEmpty = false
+                    return@collect
+                }
+                if (pid != lastTrackedPid) {
+                    lastTrackedPid = pid
+                    settledAfterEmpty = false
+                }
+
+                val now = System.currentTimeMillis()
+                val currentMap = linkedMapOf<String, String>()
+                devices.forEach { currentMap[it.policy.childDeviceId] = it.policy.deviceName }
+
+                val initialized = preferences.isKnownDevicesInitialized(pid)
+                val savedMap = preferences.getKnownDeviceNames(pid)
+
+                if (!initialized) {
+                    if (devices.isEmpty()) {
+                        settledAfterEmpty = true
+                        return@collect
+                    }
+                    // Seed baseline devices; raise Link alert only for freshly paired devices or active Pair sheet flow
+                    devices.filter { dev ->
+                        _localState.value.showPairSheet ||
+                            (dev.policy.pairedAt > 0L && (now - dev.policy.pairedAt) < 180_000L)
+                    }.forEach { recent ->
+                        val profile = recent.policy.resolvePhoneProfile()
+                        val hwInfo = listOf(profile.productName, profile.modelName)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                            .ifBlank { recent.policy.deviceName }
+                        preferences.appendParentActivityAlert(
+                            pid,
+                            SecurityAlert(
+                                id = "link_${recent.policy.childDeviceId}_${now / 15_000L}",
+                                type = SecurityAlertType.DEVICE_LINKED,
+                                title = "Phone Linked: ${recent.policy.deviceName}",
+                                detail = "$hwInfo connected to ShieldGuard protection.",
+                                timestamp = recent.policy.pairedAt.takeIf { it > 0L } ?: now
+                            )
+                        )
+                    }
+                    preferences.saveKnownDeviceNames(pid, currentMap)
+                    settledAfterEmpty = false
+                    return@collect
+                }
+
+                // Detect newly linked phones
+                devices.filter { it.policy.childDeviceId !in savedMap.keys }.forEach { added ->
+                    val isFreshlyPaired = added.policy.pairedAt == 0L ||
+                        (now - added.policy.pairedAt) < 300_000L ||
+                        _localState.value.showPairSheet ||
+                        settledAfterEmpty
+                    if (isFreshlyPaired) {
+                        val profile = added.policy.resolvePhoneProfile()
+                        val hwInfo = listOf(profile.productName, profile.modelName)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                            .ifBlank { added.policy.deviceName }
+                        preferences.appendParentActivityAlert(
+                            pid,
+                            SecurityAlert(
+                                id = "link_${added.policy.childDeviceId}_${now / 15_000L}",
+                                type = SecurityAlertType.DEVICE_LINKED,
+                                title = "Phone Linked: ${added.policy.deviceName}",
+                                detail = "$hwInfo connected to ShieldGuard protection.",
+                                timestamp = now
+                            )
+                        )
+                    }
+                }
+
+                // Detect unlinked phones (including Child PIN unlink)
+                savedMap.filterKeys { it !in currentMap.keys }.forEach { (removedId, removedName) ->
+                    preferences.appendParentActivityAlert(
+                        pid,
+                        SecurityAlert(
+                            id = "unlink_${removedId}_${now / 15_000L}",
+                            type = SecurityAlertType.DEVICE_UNLINKED,
+                            title = "Phone Unlinked: $removedName",
+                            detail = "Protection link removed. Use 3-dot menu -> Add More Device to re-pair.",
+                            timestamp = now
+                        )
+                    )
+                }
+
+                if (currentMap != savedMap) {
+                    preferences.saveKnownDeviceNames(pid, currentMap)
                 }
             }
         }
@@ -682,22 +796,37 @@ class ParentViewModel(
     fun unlinkSelectedChild() {
         val child = uiState.value.selectedChild ?: return
         val parentId = _localState.value.parentId
+        val childId = child.policy.childDeviceId
+        val childName = child.policy.deviceName
         viewModelScope.launch {
-            firebaseRepository.unlinkChildDevice(child.policy.childDeviceId)
+            firebaseRepository.unlinkChildDevice(childId)
                 .onSuccess {
-                    preferences.removeCachedPairedDevice(parentId, child.policy.childDeviceId)
-                    if (preferences.getSelectedChildId() == child.policy.childDeviceId) {
+                    val now = System.currentTimeMillis()
+                    preferences.removeCachedPairedDevice(parentId, childId)
+                    val remainingKnown = preferences.getKnownDeviceNames(parentId).toMutableMap()
+                    remainingKnown.remove(childId)
+                    preferences.saveKnownDeviceNames(parentId, remainingKnown)
+                    preferences.appendParentActivityAlert(
+                        parentId,
+                        SecurityAlert(
+                            id = "unlink_${childId}_${now / 15_000L}",
+                            type = SecurityAlertType.DEVICE_UNLINKED,
+                            title = "Phone Unlinked: $childName",
+                            detail = "Unlinked from Parent console. Use 3-dot menu -> Add More Device to re-pair.",
+                            timestamp = now
+                        )
+                    )
+                    if (preferences.getSelectedChildId() == childId) {
                         preferences.setSelectedChildId("")
                     }
                     _localState.update { state ->
                         state.copy(
-                            selectedChildId = if (state.selectedChildId == child.policy.childDeviceId) "" else state.selectedChildId,
-                            showAlertsSheet = false,
+                            selectedChildId = if (state.selectedChildId == childId) "" else state.selectedChildId,
                             showSchedulesSheet = false,
-                            editingChildDeviceId = if (state.editingChildDeviceId == child.policy.childDeviceId) null else state.editingChildDeviceId
+                            editingChildDeviceId = if (state.editingChildDeviceId == childId) null else state.editingChildDeviceId
                         )
                     }
-                    showBanner("${child.policy.deviceName} unlinked")
+                    showBanner("$childName unlinked")
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to unlink device") }
         }

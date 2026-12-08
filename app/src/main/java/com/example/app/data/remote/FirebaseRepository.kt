@@ -385,6 +385,29 @@ class FirebaseRepository(
             committed ?: throw t
         }
 
+        // Record link event in subcollection too so Parent feed shows it even if Parent app wasn't open
+        runCatching {
+            val linkTs = initialPolicy.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val profile = initialPolicy.resolvePhoneProfile()
+            val hardwareInfo = listOf(profile.productName, profile.modelName)
+                .filter { it.isNotBlank() }
+                .joinToString(" • ")
+                .ifBlank { initialPolicy.deviceName }
+            db.collection(COLLECTION_DEVICES)
+                .document(initialPolicy.childDeviceId)
+                .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                .document("alert_link_${initialPolicy.childDeviceId}_$linkTs")
+                .set(
+                    mapOf(
+                        "type" to SecurityAlertType.DEVICE_LINKED.name,
+                        "title" to "Phone Linked: ${initialPolicy.deviceName}",
+                        "detail" to "$hardwareInfo connected to ShieldGuard protection.",
+                        "timestamp" to linkTs
+                    )
+                )
+                .await()
+        }
+
         dailyUsageDao.clearAll()
         networkUsageDao.clearAll()
         pendingSyncEventDao.clearAll()
@@ -1463,6 +1486,7 @@ class FirebaseRepository(
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,
             schedules = ScheduleCodec.decode(schedulesJson),
+            pairedAt = doc.getLong("pairedAt") ?: 0L,
             updatedAt = doc.getLong("updatedAt") ?: 0L
         )
     }

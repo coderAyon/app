@@ -1,5 +1,13 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.ImeAction
@@ -52,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.AppListSortOrder
 import com.example.app.domain.model.AppNetworkStats
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.SocialAppCatalog
@@ -79,31 +89,28 @@ fun NetworkMonitorTab(
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
-    val rawStats = if (child.appNetworkStats.isNotEmpty()) {
-        child.appNetworkStats.filter { stat ->
-            val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
-            SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
-                canonical in expandedInternetBlocked ||
-                stat.totalBytes >= 51_200L
+    val statsList = remember(child.appNetworkStats, expandedInternetBlocked) {
+        val rawStats = if (child.appNetworkStats.isNotEmpty()) {
+            child.appNetworkStats.filter { stat ->
+                val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
+                SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
+                    canonical in expandedInternetBlocked ||
+                    stat.packageName in expandedInternetBlocked ||
+                    stat.totalBytes >= 51_200L
+            }
+        } else {
+            SocialAppCatalog.entriesList.map {
+                AppNetworkStats(
+                    packageName = it.primaryPackage,
+                    appName = it.displayName,
+                    wifiBytes = 0L,
+                    mobileBytes = 0L,
+                    isSocialApp = true
+                )
+            }
         }
-    } else {
-        SocialAppCatalog.entriesList.map {
-            AppNetworkStats(
-                packageName = it.primaryPackage,
-                appName = it.displayName,
-                wifiBytes = 0L,
-                mobileBytes = 0L,
-                isSocialApp = true
-            )
-        }
+        AppListSortOrder.sortNetworkStatsStably(rawStats)
     }
-    val statsList = rawStats.sortedWith(
-        compareByDescending<AppNetworkStats> { it.packageName in expandedInternetBlocked }
-            .thenByDescending { it.totalBytes > 0L }
-            .thenByDescending { SocialAppCatalog.isSocialPackage(it.packageName) }
-            .thenByDescending { it.totalBytes }
-            .thenBy { it.appName.lowercase() }
-    )
 
     val totalWifi = statsList.sumOf { it.wifiBytes }
     val totalMobile = statsList.sumOf { it.mobileBytes }
@@ -113,6 +120,7 @@ fun NetworkMonitorTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .animateContentSize(animationSpec = tween(240))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -322,13 +330,25 @@ fun NetworkMonitorTab(
 
         statsList.forEach { app ->
             key(app.packageName) {
+                val canonicalPkg = SocialAppCatalog.canonicalPackageFor(app.packageName)
                 val socialApp = SocialAppCatalog.findByPackage(app.packageName)
-                val isExplicitlyBlocked = app.packageName in expandedInternetBlocked
+                val isExplicitlyBlocked = canonicalPkg in expandedInternetBlocked ||
+                    app.packageName in expandedInternetBlocked
                 val isEffectiveBlocked = isExplicitlyBlocked ||
                     (socialApp != null && policy.cutAllSocialInternet)
+                val borderColor by animateColorAsState(
+                    targetValue = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.65f) else SlateBorder,
+                    animationSpec = tween(220),
+                    label = "netRowBorder"
+                )
+                val barColor by animateColorAsState(
+                    targetValue = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo,
+                    animationSpec = tween(220),
+                    label = "netRowBar"
+                )
 
             GuardianCard(
-                borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.65f) else SlateBorder
+                borderColor = borderColor
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -374,7 +394,11 @@ fun NetworkMonitorTab(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (isEffectiveBlocked) {
+                            AnimatedVisibility(
+                                visible = isEffectiveBlocked,
+                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
+                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140))
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
@@ -403,7 +427,7 @@ fun NetworkMonitorTab(
                         val fraction = (app.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f)
                         LinearProgressIndicator(
                             progress = { fraction },
-                            color = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo,
+                            color = barColor,
                             trackColor = SlateBorder.copy(alpha = 0.4f),
                             modifier = Modifier
                                 .fillMaxWidth()
