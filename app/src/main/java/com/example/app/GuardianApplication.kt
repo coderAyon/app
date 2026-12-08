@@ -21,6 +21,7 @@ class GuardianApplication : Application() {
             FirebaseDatabase.getInstance().setPersistenceEnabled(false)
         }
         container = AppContainer(this)
+        GuardianForegroundService.clearAllAppNotifications(this)
 
         val prefs: AppPreferences = container.preferences
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {

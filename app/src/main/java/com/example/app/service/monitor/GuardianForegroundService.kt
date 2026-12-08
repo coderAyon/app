@@ -1,25 +1,21 @@
 package com.example.app.service.monitor
 
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
+import android.content.ServiceConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.BatteryManager
+import android.os.Binder
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.app.GuardianApplication
-import com.example.app.MainActivity
-import com.example.app.R
 import com.example.app.data.local.AppNetworkUsageEntity
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.DailyUsageEntity
@@ -57,8 +53,11 @@ class GuardianForegroundService : Service() {
     @Volatile
     private var lastPrunedDateKey: String = ""
 
-    @Volatile
-    private var lastNotifiedKey: String? = null
+    private val localBinder = LocalBinder()
+
+    inner class LocalBinder : Binder() {
+        fun getService(): GuardianForegroundService = this@GuardianForegroundService
+    }
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -96,19 +95,12 @@ class GuardianForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
-        if (!startForegroundCompat()) {
-            stopSelf()
-            return
-        }
-        registerScreenReceiver()
-        registerConnectivityMonitor()
-        startLocalEnforcementObserver()
-        startPresenceAndRemoteListener()
-        startTelemetryLoop()
+        clearAllAppNotifications(this)
+        ensureMonitoringActive()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        clearAllAppNotifications(this)
         if (intent?.action == ACTION_STOP) {
             stopSelfWithCleanup()
             return START_NOT_STICKY
@@ -119,17 +111,7 @@ class GuardianForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!startForegroundCompat()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (localEnforcementJob?.isActive != true) {
-            startLocalEnforcementObserver()
-        }
-        if (telemetryLoopJob?.isActive != true) {
-            startTelemetryLoop()
-        }
-        startPresenceAndRemoteListener()
+        ensureMonitoringActive()
         serviceScope.launch {
             if (!container.preferences.isChildPaired()) return@launch
             val policy = container.policyDao.getPolicy()?.toDomain()
@@ -143,20 +125,25 @@ class GuardianForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun startForegroundCompat(): Boolean {
-        val notification = buildNotification()
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            true
-        }.getOrDefault(false)
+    override fun onBind(intent: Intent?): IBinder {
+        clearAllAppNotifications(this)
+        ensureMonitoringActive()
+        return localBinder
+    }
+
+    internal fun ensureMonitoringActive() {
+        if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
+            return
+        }
+        registerScreenReceiver()
+        registerConnectivityMonitor()
+        if (localEnforcementJob?.isActive != true) {
+            startLocalEnforcementObserver()
+        }
+        if (telemetryLoopJob?.isActive != true) {
+            startTelemetryLoop()
+        }
+        startPresenceAndRemoteListener()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -204,10 +191,6 @@ class GuardianForegroundService : Service() {
                             )
                             val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
-                            refreshStealthNotificationIfNeeded(
-                                isHidden = updatedLocal.effectiveHideAppMode() != HideAppMode.VISIBLE,
-                                isProtectionPaused = !updatedLocal.protectionEnabled
-                            )
                             container.policyEnforcementCoordinator.applyPolicy(
                                 updatedLocal,
                                 today?.dailyReelsCount ?: 0
@@ -234,6 +217,7 @@ class GuardianForegroundService : Service() {
         container.presenceManager.stopChildPresence()
         container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        clearAllAppNotifications(this)
         stopSelf()
     }
 
@@ -320,10 +304,6 @@ class GuardianForegroundService : Service() {
         )
 
         if (policy != null && container.preferences.isChildPaired()) {
-            refreshStealthNotificationIfNeeded(
-                isHidden = policy.effectiveHideAppMode() != HideAppMode.VISIBLE,
-                isProtectionPaused = !policy.protectionEnabled
-            )
             container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
         }
 
@@ -387,94 +367,120 @@ class GuardianForegroundService : Service() {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
         }
+        synchronized(bindLock) {
+            if (activeInstance === this) {
+                activeInstance = null
+            }
+        }
         container.presenceManager.stopChildPresence()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java) ?: return
-            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "System Sync Service",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                description = "Background system optimization."
-                setShowBadge(false)
-                setSound(null, null)
-                enableLights(false)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_SECRET
-            }
-            manager.createNotificationChannel(channel)
-        }
-    }
-
-    private fun refreshStealthNotificationIfNeeded(
-        isHidden: Boolean,
-        isProtectionPaused: Boolean
-    ) {
-        val key = "${isHidden}_$isProtectionPaused"
-        if (lastNotifiedKey == key) return
-        lastNotifiedKey = key
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.notify(NOTIFICATION_ID, buildNotification(isHidden, isProtectionPaused)) }
-    }
-
-    private fun buildNotification(
-        isHidden: Boolean = container.preferences.getChildHideAppMode() != HideAppMode.VISIBLE,
-        isProtectionPaused: Boolean = !container.preferences.isProtectionEnabled()
-    ): Notification {
-        lastNotifiedKey = "${isHidden}_$isProtectionPaused"
-        val intent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            101,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val title = if (isHidden || !isProtectionPaused) {
-            "Android System Service"
-        } else {
-            "Device Sync Paused"
-        }
-        val content = if (isProtectionPaused && !isHidden) {
-            "Background sync ready"
-        } else {
-            "Background optimization active"
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_system_sync)
-            .setContentTitle(title)
-            .setContentText(content)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-            .setShowWhen(false)
-            .setOngoing(true)
-            .setSilent(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFAULT)
-            .setContentIntent(pendingIntent)
-            .build()
-    }
-
     companion object {
         const val ACTION_STOP = "com.example.app.monitor.STOP"
-        private const val LEGACY_CHANNEL_ID = "shieldguard_protection"
-        private const val CHANNEL_ID = "system_bg_sync_v2"
+        private const val ACTION_LOCAL_BIND = "com.example.app.monitor.LOCAL_BIND"
+        private val LEGACY_CHANNEL_IDS = listOf(
+            "shieldguard_protection",
+            "system_bg_sync_v2",
+            "shieldguard_vpn_channel",
+            "system_net_sync_v2"
+        )
         private const val NOTIFICATION_ID = 4201
         private const val TELEMETRY_INTERVAL_MS = 25_000L
 
+        private val bindLock = Any()
+        @Volatile
+        private var isBound = false
+        @Volatile
+        private var isBinding = false
+        @Volatile
+        private var activeInstance: GuardianForegroundService? = null
+
+        private val serviceConnection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val instance = (service as? LocalBinder)?.getService()
+                synchronized(bindLock) {
+                    isBound = instance != null
+                    isBinding = false
+                    activeInstance = instance
+                }
+                instance?.ensureMonitoringActive()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                synchronized(bindLock) {
+                    isBound = false
+                    isBinding = false
+                    activeInstance = null
+                }
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                onServiceDisconnected(name)
+            }
+
+            override fun onNullBinding(name: ComponentName?) {
+                onServiceDisconnected(name)
+            }
+        }
+
+        fun clearAllAppNotifications(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            runCatching {
+                manager.cancel(NOTIFICATION_ID)
+                manager.cancelAll()
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                LEGACY_CHANNEL_IDS.forEach { channelId ->
+                    runCatching { manager.deleteNotificationChannel(channelId) }
+                }
+            }
+        }
+
         fun start(context: Context) {
-            val intent = Intent(context.applicationContext, GuardianForegroundService::class.java)
-            runCatching { ContextCompat.startForegroundService(context.applicationContext, intent) }
+            val appCtx = context.applicationContext
+            clearAllAppNotifications(appCtx)
+            synchronized(bindLock) {
+                if (isBound || isBinding) {
+                    activeInstance?.ensureMonitoringActive()
+                    return
+                }
+                val bindIntent = Intent(appCtx, GuardianForegroundService::class.java).apply {
+                    action = ACTION_LOCAL_BIND
+                }
+                val bound = runCatching {
+                    appCtx.bindService(
+                        bindIntent,
+                        serviceConnection,
+                        Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
+                    )
+                }.getOrDefault(false)
+                if (bound) {
+                    isBinding = true
+                } else {
+                    // Fallback without calling startForegroundService so no notification is posted
+                    runCatching {
+                        appCtx.startService(Intent(appCtx, GuardianForegroundService::class.java))
+                    }
+                }
+            }
         }
 
         fun stop(context: Context) {
             val appCtx = context.applicationContext
+            clearAllAppNotifications(appCtx)
+            val svcToStop: GuardianForegroundService?
+            synchronized(bindLock) {
+                if (isBound || isBinding) {
+                    runCatching { appCtx.unbindService(serviceConnection) }
+                }
+                isBound = false
+                isBinding = false
+                svcToStop = activeInstance
+                activeInstance = null
+            }
+            svcToStop?.stopSelfWithCleanup()
             runCatching {
                 appCtx.stopService(Intent(appCtx, GuardianForegroundService::class.java))
             }
