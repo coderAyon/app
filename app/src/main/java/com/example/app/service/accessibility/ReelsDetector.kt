@@ -30,6 +30,15 @@ class ReelsDetector(
     @Volatile
     private var lastBurstTriggeredElapsedMs: Long = 0L
 
+    @Volatile
+    private var lastScrollPackage: String = ""
+
+    @Volatile
+    private var lastScrollFromIndex: Int = -1
+
+    @Volatile
+    private var lastScrollToIndex: Int = -1
+
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
     fun updateConfirmedContext(
@@ -55,6 +64,11 @@ class ReelsDetector(
                 if (lastConfirmedPackage == canonical) {
                     lastConfirmedPackage = ""
                     lastConfirmedShortFormElapsedMs = 0L
+                }
+                if (lastScrollPackage == canonical) {
+                    lastScrollPackage = ""
+                    lastScrollFromIndex = -1
+                    lastScrollToIndex = -1
                 }
             }
         }
@@ -101,7 +115,8 @@ class ReelsDetector(
                 it.contains("what's on your mind") ||
                     it.contains("create post") ||
                     it == "marketplace" ||
-                    it == "friend requests"
+                    it == "friend requests" ||
+                    it.contains("write a comment")
             }
             SocialApp.INSTAGRAM -> ids.any {
                 it.contains("reel_tray") ||
@@ -136,6 +151,11 @@ class ReelsDetector(
                 lastConfirmedPackage = ""
                 lastConfirmedShortFormElapsedMs = 0L
             }
+            if (lastScrollPackage.isNotBlank() && lastScrollPackage != canonicalNew) {
+                lastScrollPackage = ""
+                lastScrollFromIndex = -1
+                lastScrollToIndex = -1
+            }
         }
     }
 
@@ -161,15 +181,44 @@ class ReelsDetector(
         if (isCommentDrawerOpen(uiContext)) {
             return false
         }
-        if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY, scrollDeltaX, scrollDeltaY)) {
-            return false
-        }
 
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         return synchronized(stateLock) {
-            val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
             val contextActive = confirmedNow ||
                 (lastConfirmedPackage == canonical && (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS)
-            if (!contextActive) return@synchronized false
+
+            val verticalDisp = if (scrollY != 0) scrollY else scrollDeltaY
+            val horizontalDisp = if (scrollX != 0) scrollX else scrollDeltaX
+            val isStrictlyHorizontal = horizontalDisp != 0 &&
+                kotlin.math.abs(horizontalDisp) > kotlin.math.abs(verticalDisp)
+            if (isStrictlyHorizontal) {
+                return@synchronized false
+            }
+
+            val indexChangedAcrossEvents = canonical == lastScrollPackage && (
+                (fromIndex >= 0 && lastScrollFromIndex >= 0 && fromIndex != lastScrollFromIndex) ||
+                    (toIndex >= 0 && lastScrollToIndex >= 0 && toIndex != lastScrollToIndex)
+                )
+
+            val isValidPager = isVerticalReelPagerEvent(
+                eventClassName = eventClassName,
+                fromIndex = fromIndex,
+                toIndex = toIndex,
+                scrollX = scrollX,
+                scrollY = scrollY,
+                scrollDeltaX = scrollDeltaX,
+                scrollDeltaY = scrollDeltaY,
+                indexChangedAcrossEvents = indexChangedAcrossEvents,
+                allowGenericContainer = contextActive
+            )
+
+            if (fromIndex >= 0 || toIndex >= 0) {
+                lastScrollPackage = canonical
+                lastScrollFromIndex = fromIndex
+                lastScrollToIndex = toIndex
+            }
+
+            if (!isValidPager || !contextActive) return@synchronized false
 
             if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
                 return@synchronized false
@@ -213,6 +262,9 @@ class ReelsDetector(
             lastConfirmedShortFormElapsedMs = 0L
             lastConfirmedPackage = ""
             lastBurstTriggeredElapsedMs = 0L
+            lastScrollPackage = ""
+            lastScrollFromIndex = -1
+            lastScrollToIndex = -1
             recentScrollTimestamps.clear()
         }
     }
@@ -223,7 +275,17 @@ class ReelsDetector(
         val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
 
         val hasVerticalContainer = classes.any {
-            it.contains("viewpager") || it.contains("recyclerview") || it.contains("verticalviewpager")
+            it.contains("viewpager") ||
+                it.contains("recyclerview") ||
+                it.contains("verticalviewpager") ||
+                it.contains("pager") ||
+                it.contains("litho")
+        }
+        val hasVideoSurface = classes.any {
+            it.contains("surfaceview") ||
+                it.contains("textureview") ||
+                it.contains("playerview") ||
+                it.contains("videoview")
         }
 
         return when (socialApp) {
@@ -256,9 +318,11 @@ class ReelsDetector(
                     it.contains("reel_tray") || it.contains("stories_tray") || it.contains("story_viewer")
                 }
                 if (isStoriesTray) return false
-                val textSignals = listOf("reels", "remix", "original audio", "audio", "like", "comment", "share")
+                val textSignals = listOf("reels", "remix", "original audio", "audio", "like", "comment", "share", "mute", "unmute")
                 val textHits = texts.count { text -> textSignals.any { signal -> text.contains(signal) } }
-                clipsIdsPresent || (hasVerticalContainer && textHits >= 2 && texts.any { it.contains("reel") || it.contains("audio") || it.contains("remix") })
+                clipsIdsPresent || (hasVerticalContainer && textHits >= 2 && texts.any {
+                    it.contains("reel") || it.contains("audio") || it.contains("remix") || it.contains("mute")
+                })
             }
 
             SocialApp.YOUTUBE -> {
@@ -291,11 +355,14 @@ class ReelsDetector(
                     it.contains("remix") ||
                         it.contains("shorts_player") ||
                         it.contains("subscribe") ||
-                        it.contains("dislike")
+                        it.contains("dislike") ||
+                        it == "shorts"
                 }
-                val hasEngagement = texts.any { it.contains("remix") } ||
-                    (texts.any { it.contains("like") } && texts.any { it.contains("comment") || it.contains("share") })
-                idMatch || (hasVerticalContainer && hasShortsAction && hasEngagement)
+                val hasEngagement = texts.any { it.contains("remix") || it.contains("dislike") } ||
+                    (texts.any { it.contains("like") } && texts.any {
+                        it.contains("comment") || it.contains("share") || it.contains("subscribe")
+                    })
+                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasShortsAction && hasEngagement)
             }
 
             SocialApp.FACEBOOK -> {
@@ -306,7 +373,10 @@ class ReelsDetector(
                         it.contains("reels_viewer")
                 }
                 val isMainFeedComposer = !idMatch && texts.any {
-                    it.contains("what's on your mind") || it.contains("create post")
+                    it.contains("what's on your mind") ||
+                        it.contains("create post") ||
+                        it.contains("write a comment") ||
+                        it.contains("people you may know")
                 }
                 if (isMainFeedComposer) return false
                 val hasReelsSignal = texts.any {
@@ -314,11 +384,15 @@ class ReelsDetector(
                         it.contains("create reel") ||
                         it.contains("original audio") ||
                         it.contains("reels") ||
-                        it == "follow"
+                        it == "follow" ||
+                        it == "following" ||
+                        it.contains("audio") ||
+                        it.contains("tap to pause") ||
+                        it.contains("save reel")
                 }
                 val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
-                    texts.any { it.contains("comment") || it.contains("share") }
-                idMatch || (hasVerticalContainer && hasReelsSignal && hasEngagement)
+                    texts.any { it.contains("comment") || it.contains("share") || it.contains("send") }
+                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasReelsSignal && hasEngagement)
             }
 
             SocialApp.SNAPCHAT -> {
@@ -367,7 +441,11 @@ class ReelsDetector(
         val classes = uiContext.classNames.map { it.lowercase() }
 
         val hasVerticalContainer = classes.any {
-            it.contains("viewpager") || it.contains("recyclerview") || it.contains("verticalviewpager")
+            it.contains("viewpager") ||
+                it.contains("recyclerview") ||
+                it.contains("verticalviewpager") ||
+                it.contains("pager") ||
+                it.contains("litho")
         }
         val hasVideoSurface = classes.any {
             it.contains("surfaceview") || it.contains("textureview") || it.contains("playerview")
@@ -391,7 +469,9 @@ class ReelsDetector(
         scrollX: Int,
         scrollY: Int,
         scrollDeltaX: Int = 0,
-        scrollDeltaY: Int = 0
+        scrollDeltaY: Int = 0,
+        indexChangedAcrossEvents: Boolean = false,
+        allowGenericContainer: Boolean = false
     ): Boolean {
         val cls = eventClassName?.lowercase().orEmpty()
         val isPagerOrList = cls.contains("viewpager") ||
@@ -400,20 +480,27 @@ class ReelsDetector(
             cls.contains("pager") ||
             cls.contains("reel") ||
             cls.contains("short") ||
-            cls.isEmpty()
+            cls.contains("litho") ||
+            cls.contains("componenthost") ||
+            cls.contains("scroll") ||
+            cls.isEmpty() ||
+            allowGenericContainer
 
         if (!isPagerOrList) return false
 
         // Ignore strictly horizontal carousel swipes even when ViewPager / adapter indices change
         val verticalDisplacement = if (scrollY != 0) scrollY else scrollDeltaY
         val horizontalDisplacement = if (scrollX != 0) scrollX else scrollDeltaX
-        if (horizontalDisplacement != 0 && verticalDisplacement == 0) {
+        if (horizontalDisplacement != 0 && kotlin.math.abs(horizontalDisplacement) >= kotlin.math.abs(verticalDisplacement)) {
             return false
         }
 
         return (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) ||
-            kotlin.math.abs(scrollY) >= 40 ||
-            kotlin.math.abs(scrollDeltaY) >= 40
+            indexChangedAcrossEvents ||
+            kotlin.math.abs(scrollY) >= 10 ||
+            kotlin.math.abs(scrollDeltaY) >= 10 ||
+            cls.contains("viewpager") ||
+            cls.contains("verticalviewpager")
     }
 
     companion object {

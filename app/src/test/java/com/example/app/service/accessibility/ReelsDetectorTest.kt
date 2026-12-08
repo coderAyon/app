@@ -384,4 +384,65 @@ class ReelsDetectorTest {
         assertFalse(detector.updateConfirmedContext("com.google.android.youtube", watchPage, nowElapsedMs = 12_000L))
         assertFalse(detector.isRecentlyInShortFormContext("com.google.android.youtube", nowElapsedMs = 12_500L))
     }
+
+    @Test
+    fun `counts settled RecyclerView transitions where fromIndex equals toIndex and obfuscated Facebook Litho surface`() {
+        val shorts = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Shorts", "Like", "Dislike", "Comment", "Subscribe"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        // First settle at index 0 (scrollDeltaY == 0, fromIndex == toIndex == 0): establishes index baseline + waits for swipe
+        assertTrue(detector.updateConfirmedContext("com.google.android.youtube", shorts, nowElapsedMs = 1_000L))
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = shorts,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 0,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 2_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 18
+            )
+        )
+        // Settled swipe to index 1 (fromIndex == 1 == toIndex, scrollDeltaY == 0 after coalescing) must STILL count!
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = shorts,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 1,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 4_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 0
+            )
+        )
+
+        // Obfuscated Facebook Litho Reels container with SurfaceView & Following creator
+        val obfuscatedFbReels = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Following", "Like", "Comment", "Share"),
+            classNames = listOf("X.0Ab", "android.view.SurfaceView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = obfuscatedFbReels,
+                eventClassName = "X.0Ab",
+                fromIndex = 0,
+                toIndex = 0,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 7_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 120
+            )
+        )
+    }
 }

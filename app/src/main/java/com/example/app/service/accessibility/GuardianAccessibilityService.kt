@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import com.example.app.GuardianApplication
@@ -25,8 +26,10 @@ import com.example.app.domain.model.SocialAppCatalog
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class GuardianAccessibilityService : AccessibilityService() {
@@ -79,6 +82,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastReelRemoteSyncElapsedMs: Long = 0L
+
+    @Volatile
+    private var trailingReelSyncJob: Job? = null
 
     private val reelsAlertLock = Any()
 
@@ -164,7 +170,9 @@ class GuardianAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val isTransientResolver = eventPkg == "com.android.intentresolver" ||
-                    eventPkg == "com.google.android.intentresolver"
+                    eventPkg == "com.google.android.intentresolver" ||
+                    eventPkg == "com.samsung.android.app.cocktailbarservice" ||
+                    eventPkg == "com.samsung.android.app.aodservice"
                 if (eventPkg != "android" && !isTransientResolver) {
                     if (currentForegroundPackage != eventPkg) {
                         reelsDetector.clearContextIfPackageChanged(eventPkg)
@@ -172,8 +180,18 @@ class GuardianAccessibilityService : AccessibilityService() {
                     currentForegroundPackage = eventPkg
                 }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                val reelsUiContext = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
+                    extractReelsUiContext(
+                        targetPkg = eventPkg,
+                        root = rootInActiveWindow,
+                        eventSource = runCatching { event.source }.getOrNull(),
+                        eventClassName = event.className?.toString()
+                    )
+                } else {
+                    uiContext
+                }
                 trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
-                handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed)
+                handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed, reelsUiContext)
             }
 
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
@@ -269,7 +287,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else if (SocialAppCatalog.isShortFormCapablePackage(reelsTargetPkg)) {
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
-                        val uiContext = extractReelsUiContext(rootInActiveWindow)
+                        val eventSource = runCatching { event.source }.getOrNull()
+                        val uiContext = extractReelsUiContext(
+                            targetPkg = reelsTargetPkg,
+                            root = rootInActiveWindow,
+                            eventSource = eventSource,
+                            eventClassName = event.className?.toString()
+                        )
                         if (reelsDetector.updateConfirmedContext(reelsTargetPkg, uiContext, nowElapsed)) {
                             checkReelsLimitReachedAsync(reelsTargetPkg)
                         }
@@ -286,7 +310,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 if (!SocialAppCatalog.isShortFormCapablePackage(activePkg)) return
 
-                val uiContext = extractReelsUiContext(rootInActiveWindow)
+                val eventSource = runCatching { event.source }.getOrNull()
+                val uiContext = extractReelsUiContext(
+                    targetPkg = activePkg,
+                    root = rootInActiveWindow,
+                    eventSource = eventSource,
+                    eventClassName = event.className?.toString()
+                )
                 val scrollDeltaX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
                 val scrollDeltaY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
                 val shouldCount = reelsDetector.shouldCountReelScroll(
@@ -313,7 +343,8 @@ class GuardianAccessibilityService : AccessibilityService() {
     private fun handleWindowOrContentCheck(
         pkg: String,
         uiContext: ScreenUiContext,
-        nowElapsed: Long
+        nowElapsed: Long,
+        reelsUiContext: ScreenUiContext = uiContext
     ) {
         val isSettingsOrPlay = AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
             AntiTamperDetector.isPlayStorePackage(pkg)
@@ -381,13 +412,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
                 }
-                val inShortForm = reelsDetector.updateConfirmedContext(pkg, uiContext, nowElapsed)
+                val inShortForm = reelsDetector.updateConfirmedContext(pkg, reelsUiContext, nowElapsed)
                 if (inShortForm) {
                     val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
                     if (policy.isReelsLimitExceededForApp(pkg, currentReels, perAppMap)) {
                         val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
                         val effectiveCount = policy.currentReelsCountForApp(pkg, currentReels, perAppMap)
-                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
                     }
                 }
             }
@@ -765,23 +796,53 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (container.preferences.isChildPaired() &&
-                (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 4_000L)
-            ) {
-                lastReelRemoteSyncElapsedMs = nowElapsed
-                val activeAppName = container.usageStatsCollector.resolveAppLabel(currentForegroundPackage)
-                container.firebaseRepository.pushChildTelemetry(
-                    childDeviceId = childId,
-                    dateKey = dateKey,
-                    dailyUsage = updated,
-                    reelsLimit = policy?.reelsLimit ?: 100,
-                    batteryLevel = -1,
-                    isCharging = false,
-                    activeAppPackage = currentForegroundPackage,
-                    activeAppName = activeAppName,
-                    includeAppUsageMaps = false
-                )
+            if (container.preferences.isChildPaired()) {
+                if (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 1_000L) {
+                    lastReelRemoteSyncElapsedMs = nowElapsed
+                    trailingReelSyncJob?.cancel()
+                    val activeAppName = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
+                    container.firebaseRepository.pushChildTelemetry(
+                        childDeviceId = childId,
+                        dateKey = dateKey,
+                        dailyUsage = updated,
+                        reelsLimit = policy?.reelsLimit ?: 100,
+                        batteryLevel = -1,
+                        isCharging = false,
+                        activeAppPackage = canonicalPkg,
+                        activeAppName = activeAppName,
+                        includeAppUsageMaps = false
+                    )
+                } else {
+                    scheduleTrailingReelSync(childId, dateKey, canonicalPkg, policy?.reelsLimit ?: 100)
+                }
             }
+        }
+    }
+
+    private fun scheduleTrailingReelSync(
+        childId: String,
+        dateKey: String,
+        activePackage: String,
+        reelsLimit: Int
+    ) {
+        trailingReelSyncJob?.cancel()
+        trailingReelSyncJob = serviceScope.launch {
+            delay(1_500L)
+            if (!container.preferences.isChildPaired()) return@launch
+            val latest = container.dailyUsageDao.getByDate(dateKey) ?: return@launch
+            lastReelRemoteSyncElapsedMs = SystemClock.elapsedRealtime()
+            val appName = container.usageStatsCollector.resolveAppLabel(activePackage)
+            container.firebaseRepository.pushChildTelemetry(
+                childDeviceId = childId,
+                dateKey = dateKey,
+                dailyUsage = latest,
+                reelsLimit = reelsLimit,
+                batteryLevel = -1,
+                isCharging = false,
+                activeAppPackage = activePackage,
+                activeAppName = appName,
+                includeAppUsageMaps = false
+            )
         }
     }
 
@@ -899,14 +960,81 @@ class GuardianAccessibilityService : AccessibilityService() {
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 
-    private fun extractReelsUiContext(root: AccessibilityNodeInfo?): ScreenUiContext {
-        if (root == null) return ScreenUiContext(emptyList(), emptyList(), emptyList())
-        val viewIds = ArrayList<String>(48)
-        val texts = ArrayList<String>(72)
-        val classes = ArrayList<String>(32)
+    private fun extractReelsUiContext(
+        targetPkg: String,
+        root: AccessibilityNodeInfo?,
+        eventSource: AccessibilityNodeInfo? = null,
+        eventClassName: String? = null
+    ): ScreenUiContext {
+        val viewIds = ArrayList<String>(64)
+        val texts = ArrayList<String>(96)
+        val classes = ArrayList<String>(40)
         val inputs = ArrayList<String>(8)
-        collectTree(root, viewIds, texts, classes, inputs, maxNodes = 220, maxDepth = 18, recycleRoot = false)
+
+        eventClassName?.trim()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
+
+        val matchingWindowRoot = findTargetAppWindowRoot(targetPkg, root)
+        if (eventSource != null && eventSource !== matchingWindowRoot && eventSource !== root) {
+            collectTree(
+                root = eventSource,
+                viewIds = viewIds,
+                texts = texts,
+                classes = classes,
+                inputs = inputs,
+                maxNodes = 120,
+                maxDepth = 20,
+                recycleRoot = true,
+                skipInvisible = true
+            )
+        }
+
+        if (matchingWindowRoot != null) {
+            collectTree(
+                root = matchingWindowRoot,
+                viewIds = viewIds,
+                texts = texts,
+                classes = classes,
+                inputs = inputs,
+                maxNodes = 360,
+                maxDepth = 28,
+                recycleRoot = matchingWindowRoot !== root,
+                skipInvisible = true
+            )
+        }
         return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
+
+    private fun findTargetAppWindowRoot(
+        targetPkg: String,
+        activeRoot: AccessibilityNodeInfo?
+    ): AccessibilityNodeInfo? {
+        if (activeRoot != null) {
+            val activePkg = activeRoot.packageName?.toString().orEmpty()
+            if (targetPkg.isBlank() || SocialAppCatalog.canonicalPackageFor(activePkg) == SocialAppCatalog.canonicalPackageFor(targetPkg)) {
+                return activeRoot
+            }
+        }
+        val canonicalTarget = SocialAppCatalog.canonicalPackageFor(targetPkg)
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var matchedRoot: AccessibilityNodeInfo? = null
+        runCatching {
+            windows?.forEach { win ->
+                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@forEach
+                val winRoot = win.root ?: return@forEach
+                val winPkg = winRoot.packageName?.toString().orEmpty()
+                if (SocialAppCatalog.canonicalPackageFor(winPkg) == canonicalTarget) {
+                    if (matchedRoot == null) {
+                        matchedRoot = winRoot
+                        return@forEach
+                    }
+                }
+                if (shouldRecycle && winRoot !== activeRoot) {
+                    @Suppress("DEPRECATION")
+                    runCatching { winRoot.recycle() }
+                }
+            }
+        }
+        return matchedRoot ?: activeRoot
     }
 
     private fun collectTree(
@@ -917,7 +1045,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         inputs: MutableList<String>,
         maxNodes: Int = MAX_INSPECTED_NODES,
         maxDepth: Int = MAX_INSPECTED_DEPTH,
-        recycleRoot: Boolean = false
+        recycleRoot: Boolean = false,
+        skipInvisible: Boolean = false
     ) {
         if (root == null) return
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
@@ -929,6 +1058,17 @@ class GuardianAccessibilityService : AccessibilityService() {
             val (node, depth) = queue.removeFirst()
             visited++
             val isRootNode = node === root
+
+            if (skipInvisible && depth > 0) {
+                val visibleToUser = runCatching { node.isVisibleToUser }.getOrDefault(true)
+                if (!visibleToUser) {
+                    if (shouldRecycle && (!isRootNode || recycleRoot)) {
+                        @Suppress("DEPRECATION")
+                        runCatching { node.recycle() }
+                    }
+                    continue
+                }
+            }
 
             val isSensitiveField = runCatching { node.isPassword }.getOrDefault(false)
             val resId = node.viewIdResourceName?.takeIf { it.isNotBlank() }
@@ -991,6 +1131,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
         return pkg == "com.android.systemui" ||
+            pkg == "com.samsung.android.app.cocktailbarservice" ||
+            pkg == "com.samsung.android.app.aodservice" ||
             pkg in cachedImePackages ||
             pkg.contains("inputmethod") ||
             pkg.contains("gboard") ||
