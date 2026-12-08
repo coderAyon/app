@@ -3,6 +3,8 @@ package com.example.app.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -20,12 +22,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,12 +44,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,13 +59,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,13 +84,16 @@ import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun GuardianCard(
@@ -276,20 +290,20 @@ fun PinEntryPanel(
     )
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = SlateCard,
         border = BorderStroke(1.dp, if (isUnlocked) EmeraldSafe.copy(alpha = 0.65f) else SlateBorder)
     ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = tween(220))
-                    .padding(24.dp),
+                    .animateContentSize(animationSpec = tween(200))
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(44.dp)
                         .scale(lockPopScale),
                     shape = CircleShape,
                     color = lockBadgeContainerColor,
@@ -299,8 +313,8 @@ fun PinEntryPanel(
                         AnimatedContent(
                             targetState = isUnlocked,
                             transitionSpec = {
-                                (fadeIn(tween(200)) + scaleIn(initialScale = 0.7f, animationSpec = tween(220))) togetherWith
-                                    (fadeOut(tween(150)) + scaleOut(targetScale = 0.7f, animationSpec = tween(150)))
+                                (fadeIn(tween(180)) + scaleIn(initialScale = 0.7f, animationSpec = tween(200))) togetherWith
+                                    (fadeOut(tween(130)) + scaleOut(targetScale = 0.7f, animationSpec = tween(130)))
                             },
                             label = "lockOpenIcon"
                         ) { unlocked ->
@@ -308,27 +322,31 @@ fun PinEntryPanel(
                                 imageVector = if (unlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
                                 contentDescription = if (unlocked) "Unlocked" else "Locked",
                                 tint = lockIconTint,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center
-                )
+                if (subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     repeat(4) { index ->
@@ -351,7 +369,7 @@ fun PinEntryPanel(
                         }
                         Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(15.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                                 .border(2.dp, stroke, CircleShape)
@@ -360,7 +378,7 @@ fun PinEntryPanel(
                 }
 
                 if (!errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.labelMedium,
@@ -368,25 +386,33 @@ fun PinEntryPanel(
                         textAlign = TextAlign.Center
                     )
                 } else {
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
 
                 val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("CLR", "0", "DEL")
+                    listOf("1", "2", "3", "4"),
+                    listOf("5", "6", "7", "8"),
+                    listOf("9", "0", "CLR", "DEL")
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 304.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     for (row in rows) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             for (key in row) {
                                 Surface(
                                     modifier = Modifier
-                                        .size(width = 68.dp, height = 50.dp)
+                                        .weight(1f)
+                                        .height(46.dp)
                                         .alpha(if (enabled && !isUnlocked) 1f else 0.45f)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable(enabled = enabled && !isUnlocked) {
                                             when (key) {
                                                 "CLR" -> pin = ""
@@ -403,7 +429,7 @@ fun PinEntryPanel(
                                                 }
                                             }
                                         },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = MidnightSlate,
                                     border = BorderStroke(1.dp, SlateBorder)
                                 ) {
@@ -413,12 +439,12 @@ fun PinEntryPanel(
                                                 imageVector = Icons.AutoMirrored.Rounded.Backspace,
                                                 contentDescription = "Backspace",
                                                 tint = TextSecondary,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         } else {
                                             Text(
                                                 text = key,
-                                                fontSize = if (key == "CLR") 12.sp else 18.sp,
+                                                fontSize = if (key == "CLR") 11.sp else 17.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (key == "CLR") TextSecondary else TextPrimary
                                             )
@@ -431,59 +457,154 @@ fun PinEntryPanel(
                 }
 
                 if (requireManualSubmit) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     val canSubmit = pin.length == 4 && enabled && !isUnlocked
-                    val btnColor by animateColorAsState(
+                    val scope = rememberCoroutineScope()
+                    val haptic = LocalHapticFeedback.current
+                    val holdAnim = remember { Animatable(if (isUnlocked) 1f else 0f) }
+                    var isHolding by remember { mutableStateOf(false) }
+                    var showHoldTip by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(isUnlocked, pin, errorMessage) {
+                        if (isUnlocked) {
+                            holdAnim.animateTo(1f, tween(200))
+                            showHoldTip = false
+                        } else if (pin.length < 4 || !errorMessage.isNullOrBlank()) {
+                            holdAnim.snapTo(0f)
+                            isHolding = false
+                            showHoldTip = false
+                        }
+                    }
+
+                    val fillRatio = holdAnim.value.coerceIn(0f, 1f)
+                    val borderTint by animateColorAsState(
                         targetValue = when {
                             isUnlocked -> EmeraldSafe
-                            canSubmit -> ElectricIndigo
-                            else -> MidnightSlate
+                            isHolding -> EmeraldSafe.copy(alpha = 0.9f)
+                            canSubmit -> IndigoSoft.copy(alpha = 0.85f)
+                            else -> SlateBorder
                         },
-                        animationSpec = tween(220),
-                        label = "pinSubmitBtnColor"
+                        animationSpec = tween(180),
+                        label = "holdUnlockBorder"
                     )
-                    Button(
-                        onClick = {
-                            if (pin.length == 4) {
-                                onPinComplete(pin)
-                            }
-                        },
-                        enabled = canSubmit || isUnlocked,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = btnColor,
-                            disabledContainerColor = MidnightSlate
-                        ),
+
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .widthIn(max = 304.dp)
+                            .height(48.dp)
+                            .scale(if (isHolding) 0.985f else 1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .pointerInput(pin, enabled, isUnlocked) {
+                                if (!canSubmit) return@pointerInput
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    isHolding = true
+                                    showHoldTip = false
+                                    var completed = false
+                                    val chargeJob = scope.launch {
+                                        holdAnim.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 560, easing = LinearEasing)
+                                        )
+                                        if (isHolding && !completed) {
+                                            completed = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            isHolding = false
+                                            onPinComplete(pin)
+                                        }
+                                    }
+                                    val up = waitForUpOrCancellation()
+                                    isHolding = false
+                                    if (!completed && (up != null || holdAnim.value < 0.99f)) {
+                                        chargeJob.cancel()
+                                        showHoldTip = true
+                                        scope.launch {
+                                            holdAnim.animateTo(0f, tween(160))
+                                        }
+                                    }
+                                }
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (canSubmit || isUnlocked) MidnightDeep else MidnightSlate,
+                        border = BorderStroke(1.2.dp, borderTint)
                     ) {
-                        Icon(
-                            imageVector = if (isUnlocked) Icons.Rounded.LockOpen else Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isUnlocked) "Unlocked!" else submitButtonText,
-                            fontWeight = FontWeight.Bold,
-                            color = if (canSubmit || isUnlocked) Color.White else TextMuted
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (canSubmit && !isUnlocked && fillRatio == 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(ElectricIndigo.copy(alpha = 0.24f))
+                                )
+                            }
+                            if (fillRatio > 0.01f) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .fillMaxWidth(fillRatio)
+                                        .fillMaxHeight()
+                                        .background(
+                                            if (isUnlocked) {
+                                                Brush.horizontalGradient(listOf(EmeraldSafe, EmeraldSafe))
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
+                                                )
+                                            }
+                                        )
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isUnlocked -> Icons.Rounded.LockOpen
+                                        canSubmit -> Icons.Rounded.TouchApp
+                                        else -> Icons.Rounded.Lock
+                                    },
+                                    contentDescription = null,
+                                    tint = if (canSubmit || isUnlocked) Color.White else TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isUnlocked -> "Unlocked!"
+                                        isHolding -> "Hold to Unlock (${(fillRatio * 100).toInt()}%)"
+                                        showHoldTip -> "Keep holding to unlock"
+                                        canSubmit -> submitButtonText
+                                        else -> "Enter 4-Digit PIN"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (canSubmit || isUnlocked) Color.White else TextMuted
+                                )
+                            }
+                        }
                     }
                 }
 
-                if (secondaryActionText != null && onSecondaryAction != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(enabled = enabled, onClick = onSecondaryAction) {
-                        Text(secondaryActionText, color = IndigoSoft)
-                    }
-                }
-
-                if (onDismiss != null) {
+                if ((secondaryActionText != null && onSecondaryAction != null) || onDismiss != null) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(enabled = enabled, onClick = onDismiss) {
-                        Text("Cancel", color = TextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onDismiss != null) {
+                            TextButton(enabled = enabled, onClick = onDismiss) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
+                        if (secondaryActionText != null && onSecondaryAction != null) {
+                            TextButton(enabled = enabled, onClick = onSecondaryAction) {
+                                Text(secondaryActionText, color = IndigoSoft)
+                            }
+                        }
                     }
                 }
             }

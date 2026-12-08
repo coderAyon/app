@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,10 +39,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -150,7 +151,7 @@ fun ParentAuthScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -166,42 +167,49 @@ fun ParentAuthScreen(
                         tint = TextPrimary
                     )
                 }
-                Text("Switch Role", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (uiState.authStage == ParentAuthStage.PIN_GATE) "Parent Mode" else "Switch Role",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ElectricIndigo.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
+            if (uiState.authStage != ParentAuthStage.PIN_GATE) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AdminPanelSettings,
-                        contentDescription = null,
-                        tint = IndigoSoft,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(ElectricIndigo.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = IndigoSoft,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Parent Mode",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Secured by Firebase Account + 4-Digit PIN",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
-                Column {
-                    Text(
-                        text = "Parent Mode",
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    Text(
-                        text = "Secured by Firebase Account + 4-Digit PIN",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.height(6.dp))
             }
-
-            Spacer(modifier = Modifier.height(22.dp))
 
             when (uiState.authStage) {
                 ParentAuthStage.LOGIN_OR_REGISTER -> {
@@ -381,12 +389,12 @@ fun ParentAuthScreen(
                 ParentAuthStage.CREATE_PIN -> {
                     PinEntryPanel(
                         title = "Set 4-Digit Parent PIN",
-                        subtitle = "This PIN protects Parent Console access and unlocks child locks offline.",
+                        subtitle = "Hold button below after entering PIN.",
                         errorMessage = uiState.pinError,
                         enabled = !uiState.isAuthLoading,
                         onDismiss = onSignOut,
                         requireManualSubmit = true,
-                        submitButtonText = "Save & Continue",
+                        submitButtonText = "Hold to Save PIN",
                         onPinComplete = onCreatePin
                     )
                 }
@@ -394,66 +402,73 @@ fun ParentAuthScreen(
                 ParentAuthStage.PIN_GATE -> {
                     var showForgotPinDialog by rememberSaveable { mutableStateOf(false) }
 
-                    GuardianCard {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SlateCard,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularParentAvatar(
                                 nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
                                 avatarBase64 = uiState.parentAvatarBase64,
-                                size = 54.dp
+                                size = 40.dp
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
-                                    style = MaterialTheme.typography.titleLarge
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                                 Text(
                                     text = uiState.parentEmail.ifBlank { uiState.parentId },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     PinEntryPanel(
                         title = "Enter Parent PIN",
-                        subtitle = "Enter your 4-digit PIN and tap Unlock to open Parent Controls",
+                        subtitle = "Enter 4 digits, then press & hold to unlock",
                         errorMessage = uiState.pinError,
                         enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
-                        onDismiss = onBackToRoles,
                         onPinComplete = onVerifyPin,
                         requireManualSubmit = true,
                         isUnlocked = uiState.isPinUnlockAnimating,
-                        submitButtonText = "Unlock & Continue",
-                        secondaryActionText = "Sign out & switch account",
+                        submitButtonText = "Hold to Unlock",
+                        secondaryActionText = "Switch account",
                         onSecondaryAction = onSignOut
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedButton(
+                    TextButton(
                         onClick = {
                             onClearPinResetError()
                             showForgotPinDialog = true
                         },
                         enabled = !uiState.isAuthLoading && !uiState.isResettingPin,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.LockReset,
                             contentDescription = null,
                             tint = IndigoSoft,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.size(8.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
                         Text(
-                            text = "Forgot PIN? Reset with Account Password",
+                            text = "Forgot PIN? Reset with Password",
                             color = IndigoSoft,
                             fontWeight = FontWeight.SemiBold
                         )

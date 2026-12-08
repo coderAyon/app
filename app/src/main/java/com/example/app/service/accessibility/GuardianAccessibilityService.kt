@@ -5,11 +5,16 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Rect
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -182,6 +187,12 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
             return
         }
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            !protectionPaused &&
+            eventPkg == "com.android.systemui"
+        ) {
+            handlePipControlInteractionAsync(nowElapsed)
+        }
         if (isSystemOverlayOrInputPackage(eventPkg)) return
 
         when (event.eventType) {
@@ -242,6 +253,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(activePkg, uiContext)
                     }
+                } else if (!protectionPaused && SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
+                    // Catch taps on PiP mini-window Next/Pause/Play controls for blocked or limit-exceeded apps
+                    handlePipControlInteractionAsync(nowElapsed, eventPkg)
                 }
             }
 
@@ -395,13 +409,13 @@ class GuardianAccessibilityService : AccessibilityService() {
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
             if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
+                stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                 mainHandler.post {
                     if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
-                    performGlobalAction(GLOBAL_ACTION_HOME)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
-                        onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                        onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
                         onRequestBonusReels = {
                             container.policyEnforcementCoordinator.requestBonusReels(
                                 childDeviceId = policy.childDeviceId,
@@ -457,13 +471,13 @@ class GuardianAccessibilityService : AccessibilityService() {
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
             if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
+                stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                 mainHandler.post {
                     if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
-                    performGlobalAction(GLOBAL_ACTION_HOME)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
-                        onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                        onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
                         onRequestBonusReels = {
                             container.policyEnforcementCoordinator.requestBonusReels(
                                 childDeviceId = policy.childDeviceId,
@@ -476,7 +490,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         }
                     )
                 }
+                return@launch
             }
+            evictBlockedPipIfOpen(policy, now)
         }
     }
 
@@ -875,13 +891,13 @@ class GuardianAccessibilityService : AccessibilityService() {
         } else {
             ""
         }
+        stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
         mainHandler.post {
-            performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,
                 targetPackage = canonicalPkg,
-                onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                onReturnHome = { stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = false) },
                 onRequestBonusReels = {
                     container.policyEnforcementCoordinator.requestBonusReels(
                         childDeviceId = childDeviceId,
@@ -895,6 +911,318 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             )
         }
+    }
+
+    private fun stopActiveMediaPlayback() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val now = SystemClock.uptimeMillis()
+        runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0))
+        }
+        val listener = AudioManager.OnAudioFocusChangeListener {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(listener)
+                .build()
+            runCatching { am.requestAudioFocus(req) }
+            serviceScope.launch {
+                delay(900L)
+                runCatching { am.abandonAudioFocusRequest(req) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching {
+                am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+            serviceScope.launch {
+                delay(900L)
+                @Suppress("DEPRECATION")
+                runCatching { am.abandonAudioFocus(listener) }
+            }
+        }
+    }
+
+    private fun stopMediaAndExitToHome(targetPackage: String, sendBackFirst: Boolean) {
+        stopActiveMediaPlayback()
+        mainHandler.post {
+            if (sendBackFirst) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            serviceScope.launch {
+                if (sendBackFirst) delay(85L)
+                mainHandler.post {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
+                delay(180L)
+                mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage).filter { it.isNotBlank() }.toSet()) }
+                delay(220L)
+                mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage).filter { it.isNotBlank() }.toSet()) }
+            }
+        }
+    }
+
+    private fun handlePipControlInteractionAsync(nowElapsed: Long, explicitPkg: String = "") {
+        serviceScope.launch {
+            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            if (!policy.protectionEnabled || container.preferences.isContentOverrideActive()) return@launch
+            val now = System.currentTimeMillis()
+            val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+            val totalReels = today?.dailyReelsCount ?: 0
+            val perAppMap = today?.perAppReelsMap().orEmpty()
+            val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+
+            mainHandler.post {
+                val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap, explicitPkg)
+                if (offendingPkg.isNotBlank()) {
+                    stopActiveMediaPlayback()
+                    dismissPipWindowsForPackages(setOf(offendingPkg))
+                    if (offendingPkg in blockedSet) {
+                        val appName = container.usageStatsCollector.resolveAppLabel(offendingPkg)
+                        container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
+                            appName = appName,
+                            studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
+                            onReturnHome = { stopMediaAndExitToHome(offendingPkg, sendBackFirst = false) },
+                            onRequestBonusReels = {},
+                            onParentOverride = { container.policyEnforcementCoordinator.grantShortOverrideBypass() }
+                        )
+                    } else if (nowElapsed > 0L) {
+                        val effLimit = policy.effectiveReelsLimitForPackage(offendingPkg)
+                        val effCount = policy.currentReelsCountForApp(offendingPkg, totalReels, perAppMap)
+                        enforceReelsLimitExceeded(policy.childDeviceId, effLimit, effCount, offendingPkg)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun evictBlockedPipIfOpen(policy: com.example.app.domain.model.ChildDevicePolicy, now: Long) {
+        if (container.preferences.isContentOverrideActive()) return
+        val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+        val totalReels = today?.dailyReelsCount ?: 0
+        val perAppMap = today?.perAppReelsMap().orEmpty()
+        val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+        val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+
+        mainHandler.post {
+            val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap)
+            if (offendingPkg.isNotBlank()) {
+                stopActiveMediaPlayback()
+                dismissPipWindowsForPackages(setOf(offendingPkg))
+            }
+        }
+    }
+
+    private fun isMiniFloatingPipWindow(win: AccessibilityWindowInfo): Boolean {
+        val bounds = Rect()
+        win.getBoundsInScreen(bounds)
+        val metrics = resources.displayMetrics
+        val sw = metrics.widthPixels.coerceAtLeast(1)
+        val sh = metrics.heightPixels.coerceAtLeast(1)
+        val isPipModeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            win.isInPictureInPictureMode
+        } else {
+            false
+        }
+        val isSmallBox = bounds.width() in 100..(sw * 0.80f).toInt() &&
+            bounds.height() in 100..(sh * 0.65f).toInt()
+        // Exclude top status bar & bottom navigation bar
+        val isNotSystemBar = !(bounds.top == 0 && bounds.height() < (sh * 0.12f).toInt()) &&
+            !(bounds.bottom >= (sh * 0.92f).toInt() && bounds.width() >= (sw * 0.80f).toInt())
+        return isPipModeFlag || (isSmallBox && isNotSystemBar)
+    }
+
+    private fun findOffendingPipPackage(
+        blockedSet: Set<String>,
+        policy: com.example.app.domain.model.ChildDevicePolicy,
+        totalReels: Int,
+        perAppMap: Map<String, Int>,
+        fallbackPkg: String = ""
+    ): String {
+        val appWindows = runCatching { windows }.getOrNull().orEmpty()
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var found = ""
+        for (win in appWindows) {
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (!isMiniFloatingPipWindow(win)) continue
+            val root = win.root ?: continue
+            val winPkg = root.packageName?.toString().orEmpty()
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            if (winPkg.isBlank() || winPkg == packageName) continue
+            val canonical = SocialAppCatalog.canonicalPackageFor(winPkg)
+            val isBlocked = winPkg in blockedSet || canonical in blockedSet
+            val isReelsExhausted = SocialAppCatalog.isShortFormCapablePackage(canonical) &&
+                policy.isReelsLimitExceededForApp(canonical, totalReels, perAppMap)
+            if (isBlocked || isReelsExhausted) {
+                found = canonical
+                break
+            }
+        }
+        if (found.isBlank() && fallbackPkg.isNotBlank()) {
+            val canonical = SocialAppCatalog.canonicalPackageFor(fallbackPkg)
+            val isBlocked = fallbackPkg in blockedSet || canonical in blockedSet
+            val isReelsExhausted = SocialAppCatalog.isShortFormCapablePackage(canonical) &&
+                policy.isReelsLimitExceededForApp(canonical, totalReels, perAppMap)
+            if ((isBlocked || isReelsExhausted) && appWindows.any { isMiniFloatingPipWindow(it) }) {
+                found = canonical
+            }
+        }
+        return found
+    }
+
+    private fun dismissPipWindowsForPackages(targetPackages: Set<String>) {
+        val canonicalTargets = targetPackages.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+        val appWindows = runCatching { windows }.getOrNull().orEmpty()
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var clickedClose = false
+        var revealedTargetRoot = false
+
+        // 1. Look for explicit Close / Dismiss buttons in any small floating PiP overlay (app or systemui)
+        for (win in appWindows) {
+            if (!isMiniFloatingPipWindow(win)) continue
+            val root = win.root ?: continue
+            val winPkg = root.packageName?.toString().orEmpty()
+            val canonicalWinPkg = SocialAppCatalog.canonicalPackageFor(winPkg)
+            val isRelevantWin = winPkg == "com.android.systemui" ||
+                canonicalTargets.isEmpty() ||
+                canonicalWinPkg in canonicalTargets
+            if (isRelevantWin && clickPipCloseNodeInTree(root)) {
+                clickedClose = true
+            }
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            if (clickedClose) break
+        }
+
+        // 2. If SystemUI hasn't expanded the PiP controls yet, tap the PiP mini-window root to reveal "Close" (X)
+        if (!clickedClose) {
+            for (win in appWindows) {
+                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || !isMiniFloatingPipWindow(win)) continue
+                val root = win.root ?: continue
+                val winPkg = root.packageName?.toString().orEmpty()
+                val canonicalWinPkg = SocialAppCatalog.canonicalPackageFor(winPkg)
+                if (canonicalTargets.isEmpty() || canonicalWinPkg in canonicalTargets) {
+                    if (clickSafelyWithoutMediaControl(root)) {
+                        revealedTargetRoot = true
+                    }
+                }
+                if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                }
+                if (revealedTargetRoot) break
+            }
+            if (revealedTargetRoot) {
+                serviceScope.launch {
+                    delay(140L)
+                    mainHandler.post {
+                        val retryWindows = runCatching { windows }.getOrNull().orEmpty()
+                        for (w in retryWindows) {
+                            if (!isMiniFloatingPipWindow(w)) continue
+                            val r = w.root ?: continue
+                            val wp = r.packageName?.toString().orEmpty()
+                            if (wp == "com.android.systemui" || SocialAppCatalog.canonicalPackageFor(wp) in canonicalTargets) {
+                                if (clickPipCloseNodeInTree(r)) {
+                                    if (shouldRecycle) {
+                                        @Suppress("DEPRECATION")
+                                        runCatching { r.recycle() }
+                                    }
+                                    break
+                                }
+                            }
+                            if (shouldRecycle) {
+                                @Suppress("DEPRECATION")
+                                runCatching { r.recycle() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clickPipCloseNodeInTree(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var foundClicked = false
+
+        while (queue.isNotEmpty() && visited < 80) {
+            val node = queue.removeFirst()
+            visited++
+            val resId = node.viewIdResourceName?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            val txt = node.text?.toString()?.lowercase().orEmpty()
+            val isCloseControl = resId.contains("dismiss") ||
+                resId.contains("close") ||
+                desc == "close" ||
+                desc.contains("close") ||
+                desc.contains("dismiss") ||
+                txt == "close" ||
+                txt == "dismiss"
+            if (isCloseControl && node.isClickable) {
+                foundClicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            if (!foundClicked) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.add(it) }
+                }
+            }
+            if (shouldRecycle && node !== root) {
+                @Suppress("DEPRECATION")
+                runCatching { node.recycle() }
+            }
+            if (foundClicked) break
+        }
+        if (shouldRecycle) {
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                if (n !== root) {
+                    @Suppress("DEPRECATION")
+                    runCatching { n.recycle() }
+                }
+            }
+        }
+        return foundClicked
+    }
+
+    private fun clickSafelyWithoutMediaControl(root: AccessibilityNodeInfo): Boolean {
+        val desc = root.contentDescription?.toString()?.lowercase().orEmpty()
+        val isPlaybackButton = desc.contains("next") || desc.contains("previous") || desc.contains("play") || desc.contains("pause")
+        if (!isPlaybackButton && root.isClickable) {
+            return root.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var clicked = false
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val cDesc = child.contentDescription?.toString()?.lowercase().orEmpty()
+            val isBtn = cDesc.contains("next") || cDesc.contains("previous") || cDesc.contains("play") || cDesc.contains("pause")
+            if (!clicked && !isBtn && child.isClickable) {
+                clicked = child.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { child.recycle() }
+            }
+            if (clicked) break
+        }
+        return clicked
     }
 
     private fun enforceMindfulBreak(untilMs: Long) {
