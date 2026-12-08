@@ -56,11 +56,15 @@ class ShieldNotificationHiderService : NotificationListenerService() {
         val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
         val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString(" ") { it?.toString().orEmpty() }
+            .orEmpty()
+        val ticker = sbn.notification?.tickerText?.toString().orEmpty()
         return shouldHidePosting(
             postingPackage = sbn.packageName.orEmpty(),
             ownPackage = packageName,
             title = title,
-            body = "$text $subText $bigText"
+            body = "$text $subText $bigText $textLines $ticker"
         )
     }
 
@@ -81,12 +85,16 @@ class ShieldNotificationHiderService : NotificationListenerService() {
             "android system service",
             "displaying over other apps",
             "draw over other apps",
+            "appearing on top",
             "running in background",
+            "running in the background",
+            "using battery",
             "background optimization",
             "connection optimization",
             "network may be monitored",
             "vpn is activated",
-            "vpn activated"
+            "vpn activated",
+            "vpn is connected"
         )
 
         fun isNotificationAccessEnabled(context: Context): Boolean {

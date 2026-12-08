@@ -49,8 +49,74 @@ class ReelsDetector(
                 lastConfirmedPackage = SocialAppCatalog.canonicalPackageFor(packageName)
                 lastConfirmedShortFormElapsedMs = nowElapsedMs
             }
+        } else if (socialApp != null && isExplicitNonReelsScreen(socialApp, uiContext)) {
+            val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+            synchronized(stateLock) {
+                if (lastConfirmedPackage == canonical) {
+                    lastConfirmedPackage = ""
+                    lastConfirmedShortFormElapsedMs = 0L
+                }
+            }
         }
         return confirmed
+    }
+
+    private fun isCommentDrawerOpen(uiContext: ScreenUiContext?): Boolean {
+        if (uiContext == null) return false
+        val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
+        if (ids.any {
+                it.contains("comments_list") ||
+                    it.contains("comment_drawer") ||
+                    it.contains("comment_list")
+            }
+        ) {
+            return true
+        }
+        val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
+        return texts.any {
+            it.contains("add a comment") ||
+                it.contains("write a comment") ||
+                it.contains("top comments") ||
+                it.contains("newest first") ||
+                it.contains("replying to")
+        }
+    }
+
+    private fun isExplicitNonReelsScreen(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
+        val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
+        val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
+        return when (socialApp) {
+            SocialApp.YOUTUBE -> ids.any {
+                it.contains("watch_player") ||
+                    it.contains("watch_panel") ||
+                    it.contains("watch_list") ||
+                    it.contains("search_edit_text")
+            } || texts.any {
+                it == "up next" ||
+                    it.contains("watch later") ||
+                    it.contains("save to playlist") ||
+                    it.contains("search youtube")
+            }
+            SocialApp.FACEBOOK -> texts.any {
+                it.contains("what's on your mind") ||
+                    it.contains("create post") ||
+                    it == "marketplace" ||
+                    it == "friend requests"
+            }
+            SocialApp.INSTAGRAM -> ids.any {
+                it.contains("reel_tray") ||
+                    it.contains("stories_tray") ||
+                    it.contains("direct_inbox")
+            } || texts.any {
+                it == "your story" || it.contains("send message")
+            }
+            SocialApp.TIKTOK -> texts.any {
+                it == "edit profile" ||
+                    it == "settings and privacy" ||
+                    it == "direct messages"
+            }
+            else -> false
+        }
     }
 
     fun isRecentlyInShortFormContext(packageName: String, nowElapsedMs: Long): Boolean {
@@ -91,6 +157,9 @@ class ReelsDetector(
             updateConfirmedContext(packageName, uiContext, nowElapsedMs)
         } else {
             false
+        }
+        if (isCommentDrawerOpen(uiContext)) {
+            return false
         }
         if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY, scrollDeltaX, scrollDeltaY)) {
             return false
@@ -343,10 +412,8 @@ class ReelsDetector(
         }
 
         return (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) ||
-            scrollY > 0 ||
-            scrollDeltaY > 0 ||
-            cls.contains("viewpager") ||
-            cls.contains("pager")
+            kotlin.math.abs(scrollY) >= 40 ||
+            kotlin.math.abs(scrollDeltaY) >= 40
     }
 
     companion object {

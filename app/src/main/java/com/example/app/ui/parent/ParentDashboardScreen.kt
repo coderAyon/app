@@ -178,7 +178,9 @@ fun ParentDashboardScreen(
         uiState.showSchedulesSheet ||
         uiState.showAllDevicesSheet ||
         uiState.editingChildDeviceId != null ||
-        showResetPinDialog
+        showResetPinDialog ||
+        showUnlinkConfirmDialog ||
+        showHideAppConfirmDialog
     LaunchedEffect(anyOverlayOpen, selectedTab) {
         if (anyOverlayOpen) {
             hadOpenOverlay = true

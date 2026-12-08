@@ -396,6 +396,8 @@ class AppPreferences(context: Context) {
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
         if (prevParentId.isNotBlank()) {
             editor.remove("$KEY_CACHED_DEVICES_PREFIX$prevParentId")
+                .remove("$KEY_KNOWN_DEVICES_INIT_PREFIX$prevParentId")
+                .remove("$KEY_KNOWN_DEVICE_NAMES_PREFIX$prevParentId")
         }
         editor.apply()
         _childPairedFlow.value = false
@@ -417,6 +419,8 @@ class AppPreferences(context: Context) {
                 put("androidVersion", p.androidVersion)
                 put("phoneFinish", p.phoneFinish)
                 put("devicePhotoBase64", p.devicePhotoBase64)
+                put("parentNickname", p.parentNickname)
+                put("parentAvatarBase64", p.parentAvatarBase64)
                 put("reelsLimit", p.reelsLimit)
                 put("perAppReelsLimitsJson", IntMapCodec.encode(p.perAppReelsLimits))
                 put("isDeviceLocked", p.isDeviceLocked)
@@ -503,6 +507,8 @@ class AppPreferences(context: Context) {
                     androidVersion = obj.optString("androidVersion"),
                     phoneFinish = obj.optString("phoneFinish"),
                     devicePhotoBase64 = obj.optString("devicePhotoBase64"),
+                    parentNickname = obj.optString("parentNickname"),
+                    parentAvatarBase64 = obj.optString("parentAvatarBase64"),
                     reelsLimit = obj.optInt("reelsLimit", 100).coerceIn(1, 500),
                     perAppReelsLimits = IntMapCodec.decode(obj.optString("perAppReelsLimitsJson")),
                     isDeviceLocked = obj.optBoolean("isDeviceLocked", false),

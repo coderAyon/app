@@ -97,14 +97,15 @@ fun NetworkMonitorTab(
             child.appNetworkStats.filter { stat ->
                 val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
                 val isBlockedRule = canonical in expandedInternetBlocked || stat.packageName in expandedInternetBlocked
-                val isInstalledOrActive = installedCanonical.isEmpty() ||
-                    canonical in installedCanonical ||
-                    stat.totalBytes > 0L ||
-                    isBlockedRule
+                val isInstalledOrAllowed = if (installedCanonical.isNotEmpty()) {
+                    canonical in installedCanonical
+                } else {
+                    stat.totalBytes > 0L || isBlockedRule
+                }
                 val isRelevant = SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
                     isBlockedRule ||
                     stat.totalBytes >= 51_200L
-                isInstalledOrActive && isRelevant
+                isInstalledOrAllowed && isRelevant
             }
         } else if (child.installedApps.isNotEmpty()) {
             child.installedApps.entries.map { (pkg, appName) ->

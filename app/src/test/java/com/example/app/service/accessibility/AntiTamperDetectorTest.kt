@@ -237,4 +237,24 @@ class AntiTamperDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `blocks Private DNS settings screen and Samsung Appear on top without app title gaps`() {
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Private DNS", "Select Private DNS mode", "Private DNS provider hostname", "Automatic"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Appear on top", "ShieldGuard", "Allow permission"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+    }
 }

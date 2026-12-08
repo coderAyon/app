@@ -51,6 +51,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastBrowserScanElapsedMs: Long = 0L
 
     @Volatile
+    private var lastSettingsScanElapsedMs: Long = 0L
+
+    @Volatile
     private var lastReelsScanElapsedMs: Long = 0L
 
     @Volatile
@@ -160,7 +163,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                if (eventPkg != "android") {
+                val isTransientResolver = eventPkg == "com.android.intentresolver" ||
+                    eventPkg == "com.google.android.intentresolver"
+                if (eventPkg != "android" && !isTransientResolver) {
                     if (currentForegroundPackage != eventPkg) {
                         reelsDetector.clearContextIfPackageChanged(eventPkg)
                     }
@@ -226,6 +231,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                     AntiTamperDetector.isPlayStorePackage(activePkg) ||
                     AntiTamperDetector.isPlayStorePackage(eventPkg)
                 ) {
+                    if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) {
+                        return
+                    }
+                    lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (
                         AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
                         AntiTamperDetector.isPlayStorePackage(eventPkg)
@@ -679,7 +688,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (policy.isReelsLimitExceededForApp(checkPkg, totalCount, perAppMap)) {
                 val effectiveLimit = policy.effectiveReelsLimitForPackage(checkPkg)
                 val effectiveCount = policy.currentReelsCountForApp(checkPkg, totalCount, perAppMap)
-                enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
+                enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, checkPkg)
             }
         }
     }
@@ -728,7 +737,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 } else if (exceeded) {
                     forceRemoteSync = true
-                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
+                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, canonicalPkg)
                     val shouldSendLimitAlert = synchronized(reelsAlertLock) {
                         if (lastReelsLimitAlertDate != "$dateKey:$canonicalPkg") {
                             lastReelsLimitAlertDate = "$dateKey:$canonicalPkg"
@@ -760,35 +769,46 @@ class GuardianAccessibilityService : AccessibilityService() {
                 (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 4_000L)
             ) {
                 lastReelRemoteSyncElapsedMs = nowElapsed
-                val networkStats = container.appNetworkUsageDao.getByDate(dateKey).map { it.toDomain() }
                 val activeAppName = container.usageStatsCollector.resolveAppLabel(currentForegroundPackage)
                 container.firebaseRepository.pushChildTelemetry(
                     childDeviceId = childId,
                     dateKey = dateKey,
                     dailyUsage = updated,
                     reelsLimit = policy?.reelsLimit ?: 100,
-                    networkStats = networkStats,
                     batteryLevel = -1,
                     isCharging = false,
                     activeAppPackage = currentForegroundPackage,
-                    activeAppName = activeAppName
+                    activeAppName = activeAppName,
+                    includeAppUsageMaps = false
                 )
             }
         }
     }
 
-    private fun enforceReelsLimitExceeded(childDeviceId: String, reelsLimit: Int, currentCount: Int) {
+    private fun enforceReelsLimitExceeded(
+        childDeviceId: String,
+        reelsLimit: Int,
+        currentCount: Int,
+        sourcePackage: String = ""
+    ) {
+        val canonicalPkg = if (sourcePackage.isNotBlank()) {
+            SocialAppCatalog.canonicalPackageFor(sourcePackage)
+        } else {
+            ""
+        }
         mainHandler.post {
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,
+                targetPackage = canonicalPkg,
                 onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
                 onRequestBonusReels = {
                     container.policyEnforcementCoordinator.requestBonusReels(
                         childDeviceId = childDeviceId,
                         requestedReels = 15,
-                        reason = "Completed $currentCount/$reelsLimit Reels"
+                        reason = "Completed $currentCount/$reelsLimit Reels",
+                        targetPackage = canonicalPkg
                     )
                 },
                 onParentOverride = {
@@ -991,6 +1011,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val MAX_INSPECTED_DEPTH = 12
         private const val CONTENT_SCAN_THROTTLE_MS = 320L
         private const val BROWSER_SCAN_THROTTLE_MS = 180L
+        private const val SETTINGS_SCAN_THROTTLE_MS = 120L
         private const val POWER_MENU_SCAN_THROTTLE_MS = 150L
         private const val FOREGROUND_BLOCK_CHECK_MS = 500L
         private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L

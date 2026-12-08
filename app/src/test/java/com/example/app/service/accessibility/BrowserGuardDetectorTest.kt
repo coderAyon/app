@@ -185,4 +185,32 @@ class BrowserGuardDetectorTest {
             assertFalse("Expected safe phrase '$safe' to be allowed", decision.blocked)
         }
     }
+
+    @Test
+    fun `respects dnsFilterEnabled off, blocks hardcore + safe mix, and allows safe query URLs`() {
+        val disabledPolicy = defaultPolicy.copy(dnsFilterEnabled = false)
+        val pornQuery = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("https://www.google.com/search?q=porn"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=porn")
+        )
+        assertFalse(BrowserGuardDetector.evaluate("com.android.chrome", pornQuery, disabledPolicy, 0).blocked)
+
+        val mixedQuery = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("https://www.google.com/search?q=chicken+breast+porn"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=chicken+breast+porn")
+        )
+        assertTrue(BrowserGuardDetector.evaluate("com.android.chrome", mixedQuery, defaultPolicy, 0).blocked)
+
+        val safeUrlQuery = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("https://www.google.com/search?q=breast+cancer+symptoms"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=breast+cancer+symptoms")
+        )
+        assertFalse(BrowserGuardDetector.evaluate("com.android.chrome", safeUrlQuery, defaultPolicy, 0).blocked)
+    }
 }

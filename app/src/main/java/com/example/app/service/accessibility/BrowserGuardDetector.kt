@@ -37,18 +37,30 @@ object BrowserGuardDetector {
         "com.sec.android.app.sbrowser",
         "com.sec.android.app.sbrowser.beta",
         "com.microsoft.emmx",
+        "com.microsoft.emmx.beta",
+        "com.microsoft.emmx.dev",
+        "com.microsoft.emmx.canary",
+        "com.microsoft.bing",
         "com.brave.browser",
         "com.opera.browser",
         "com.opera.mini.native",
+        "com.opera.mini.native.beta",
         "com.opera.gx",
         "com.opera.touch",
         "com.duckduckgo.mobile.android",
+        "com.UCMobile",
         "com.UCMobile.intl",
         "com.uc.browser.en",
         "com.mi.globalbrowser",
         "com.android.browser",
         "com.kiwibrowser.browser",
         "com.vivaldi.browser",
+        "org.mozilla.fenix.nightly",
+        "com.cloudmosa.puffinFree",
+        "com.yandex.searchapp",
+        "com.naver.whale",
+        "com.yahoo.mobile.client.android.search",
+        "com.google.android.apps.searchlite",
         "com.transsion.phoenix",
         "com.heytap.browser",
         "com.vivo.browser",
@@ -56,6 +68,13 @@ object BrowserGuardDetector {
     )
 
     private const val GOOGLE_SEARCH_APP = "com.google.android.googlequicksearchbox"
+    private val EXTRA_SEARCH_APPS = setOf(
+        GOOGLE_SEARCH_APP,
+        "com.google.android.apps.searchlite",
+        "com.microsoft.bing",
+        "com.yandex.searchapp",
+        "com.yahoo.mobile.client.android.search"
+    )
 
     private val INCOGNITO_MARKERS = listOf(
         "you've gone incognito",
@@ -66,6 +85,22 @@ object BrowserGuardDetector {
         "secret mode",
         "inprivate",
         "private tab"
+    )
+
+    private val EXPLICIT_HARDCORE_REGEX = Regex(
+        pattern = "\\b(" +
+            "porn\\w*|xxx\\w*|xnxx\\w*|xvideo\\w*|xhamster\\w*|redtube|youporn|" +
+            "spankbang|eporner|youjizz|chaturbate|stripchat|bongacams|livejasmin|" +
+            "myfreecams|camsoda|brazzers|bangbros|onlyfans|fansly|hentai\\w*|" +
+            "rule34|nhentai|nsfw|erotica|ecchi|ahegao|blowjob|handjob|" +
+            "footjob|rimjob|deepthroat|creampie|squirting|orgasm|masturbat\\w*|" +
+            "cumshot|dildo|vibrator|bdsm|bondage|fetish|" +
+            "boobs?|tits|titties|titty|penis|vagina|clitoris|" +
+            "doggystyle|doggy\\s+style|gangbang|orgy|milf|incest|voyeur|upskirt|" +
+            "fapello|javhd|missav|hanime|motherless|erome|" +
+            "hardcore\\s+sex|anal\\s+sex|oral\\s+sex|free\\s+sex|watch\\s+sex" +
+            ")\\b",
+        option = RegexOption.IGNORE_CASE
     )
 
     private val ADULT_SEARCH_REGEX = Regex(
@@ -90,14 +125,14 @@ object BrowserGuardDetector {
     )
 
     private val QUERY_PARAM_REGEX = Regex(
-        pattern = "(?:[?&](?:q|p|query|wd|text|search|k|keyword)=)([^&#\\s]+)",
+        pattern = "(?:[?&](?:q|p|query|wd|text|search|search_query|k|keyword|u|url)=)([^&#\\s]+)",
         option = RegexOption.IGNORE_CASE
     )
 
     fun isBrowserOrSearchPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         return packageName in MONITORED_BROWSER_PACKAGES ||
-            packageName == GOOGLE_SEARCH_APP ||
+            packageName in EXTRA_SEARCH_APPS ||
             packageName.lowercase().contains("browser")
     }
 
@@ -125,7 +160,7 @@ object BrowserGuardDetector {
         }
 
         val incognito = isIncognitoContext(uiContext)
-        val isSearchAppOnly = packageName == GOOGLE_SEARCH_APP
+        val isSearchAppOnly = packageName in EXTRA_SEARCH_APPS
 
         // Google Search app home Discover feed can show normal articles; inspect focused inputs, URLs, & search queries.
         val candidateTexts = if (isSearchAppOnly) {
@@ -141,16 +176,22 @@ object BrowserGuardDetector {
         }
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
-        val blockSocialWeb = policy.blockSocialWeb ||
-            policy.studyModeEnabled ||
+        val forceSocialShutdown = policy.studyModeEnabled ||
             scheduleState.isStudyModeActive ||
             policy.cutAllSocialInternet ||
-            dailyReelsCount >= policy.reelsLimit
+            policy.isAnyReelsLimitExceeded(dailyReelsCount)
+        val webShieldActive = policy.dnsFilterEnabled
+        val adultFilteringActive = webShieldActive && policy.blockAdultDomains
+        val blockSocialWeb = (webShieldActive && policy.blockSocialWeb) || forceSocialShutdown
 
-        val customDomains = policy.blockedDomains
-            .map { BlockedDomainsCatalog.normalizeDomain(it) }
-            .filter { it.isNotBlank() }
-            .toSet()
+        val customDomains = if (webShieldActive) {
+            policy.blockedDomains
+                .map { BlockedDomainsCatalog.normalizeDomain(it) }
+                .filter { it.isNotBlank() }
+                .toSet()
+        } else {
+            emptySet()
+        }
 
         val packageSocialDomains = policy.effectiveInternetBlockedPackages()
             .plus(policy.effectiveBlockedPackages(scheduleState.isStudyModeActive))
@@ -163,10 +204,14 @@ object BrowserGuardDetector {
             packageSocialDomains
         }
 
-        val blockedAdultDomains = if (policy.blockAdultDomains) {
+        val blockedAdultDomains = if (adultFilteringActive) {
             BlockedDomainsCatalog.ADULT_AND_GAMBLING_DOMAINS
         } else {
             emptySet()
+        }
+
+        if (!adultFilteringActive && customDomains.isEmpty() && blockedSocialDomains.isEmpty()) {
+            return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 
         val inputSet = uiContext.inputOrUrlTexts.toSet()
@@ -180,7 +225,7 @@ object BrowserGuardDetector {
             if (isInputOrUrl || isCompactHeader) {
                 val hosts = extractNormalizedHosts(rawText)
                 for (host in hosts) {
-                    if (policy.blockAdultDomains &&
+                    if (adultFilteringActive &&
                         (BlockedDomainsCatalog.isAdultDomainHost(host) ||
                             DnsPacketFilter.matchesBlockedDomain(host, blockedAdultDomains, blockAdultHeuristics = true))
                     ) {
@@ -191,7 +236,7 @@ object BrowserGuardDetector {
                             isIncognitoDetected = incognito
                         )
                     }
-                    if (DnsPacketFilter.matchesBlockedDomain(host, customDomains)) {
+                    if (customDomains.isNotEmpty() && DnsPacketFilter.matchesBlockedDomain(host, customDomains)) {
                         return BrowserBlockDecision(
                             blocked = true,
                             matchedTarget = host,
@@ -200,7 +245,7 @@ object BrowserGuardDetector {
                         )
                     }
                     // Restrict social web blocking to omnibox/URL/navigation strings so article mentions aren't blocked
-                    if (isInputOrUrl && DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
+                    if (isInputOrUrl && blockedSocialDomains.isNotEmpty() && DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
                         return BrowserBlockDecision(
                             blocked = true,
                             matchedTarget = host,
@@ -212,35 +257,81 @@ object BrowserGuardDetector {
             }
 
             // 2. Check decoded search query parameters (?q=...) and omnibox/compact search bar inputs
-            if (policy.blockAdultDomains) {
-                val decodedQueries = extractDecodedQueries(rawText)
-                for (q in decodedQueries) {
-                    val match = ADULT_SEARCH_REGEX.find(q)
-                    if (match != null) {
+            val decodedQueries = extractDecodedQueries(rawText)
+            for (q in decodedQueries) {
+                for (host in extractNormalizedHosts(q)) {
+                    if (adultFilteringActive &&
+                        (BlockedDomainsCatalog.isAdultDomainHost(host) ||
+                            DnsPacketFilter.matchesBlockedDomain(host, blockedAdultDomains, blockAdultHeuristics = true))
+                    ) {
                         return BrowserBlockDecision(
                             blocked = true,
-                            matchedTarget = "search: ${match.value.trim()}",
+                            matchedTarget = host,
                             isAdultContent = true,
                             isIncognitoDetected = incognito
                         )
                     }
-                }
-
-                if ((rawText in inputSet || isCompactHeader) && !looksLikeSafeAcademicContext(rawText)) {
-                    val directMatch = ADULT_SEARCH_REGEX.find(rawText)
-                    if (directMatch != null) {
+                    if (customDomains.isNotEmpty() && DnsPacketFilter.matchesBlockedDomain(host, customDomains)) {
                         return BrowserBlockDecision(
                             blocked = true,
-                            matchedTarget = "search: ${directMatch.value.trim()}",
+                            matchedTarget = host,
+                            isAdultContent = false,
+                            isIncognitoDetected = incognito
+                        )
+                    }
+                    if (blockedSocialDomains.isNotEmpty() && DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = host,
+                            isAdultContent = false,
+                            isIncognitoDetected = incognito
+                        )
+                    }
+                }
+                if (adultFilteringActive) {
+                    val matchedTerm = findBlockedAdultQueryTerm(q)
+                    if (matchedTerm != null) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = "search: $matchedTerm",
                             isAdultContent = true,
                             isIncognitoDetected = incognito
                         )
                     }
                 }
             }
+
+            if (adultFilteringActive && (rawText in inputSet || isCompactHeader)) {
+                val directTerm = findBlockedAdultQueryTerm(rawText)
+                if (directTerm != null) {
+                    return BrowserBlockDecision(
+                        blocked = true,
+                        matchedTarget = "search: $directTerm",
+                        isAdultContent = true,
+                        isIncognitoDetected = incognito
+                    )
+                }
+            }
         }
 
         return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
+    }
+
+    private fun findBlockedAdultQueryTerm(text: String): String? {
+        val normalized = if (text.contains("%") || text.contains("+") || text.contains("_")) {
+            runCatching {
+                URLDecoder.decode(text.replace("+", " "), StandardCharsets.UTF_8.name())
+            }.getOrDefault(text.replace("+", " ")).replace('_', ' ')
+        } else {
+            text
+        }
+        val lower = normalized.lowercase(java.util.Locale.ROOT)
+        val isAntiPornography = lower.contains("anti-pornography")
+        if (!isAntiPornography) {
+            EXPLICIT_HARDCORE_REGEX.find(normalized)?.let { return it.value.trim() }
+        }
+        val contextualMatch = ADULT_SEARCH_REGEX.find(normalized) ?: return null
+        return if (!looksLikeSafeAcademicContext(lower)) contextualMatch.value.trim() else null
     }
 
     private fun looksLikeUrlString(text: String): Boolean {
@@ -253,18 +344,17 @@ object BrowserGuardDetector {
             lower.contains("search?")
     }
 
-    private fun looksLikeSafeAcademicContext(text: String): Boolean {
-        val lower = text.lowercase(java.util.Locale.ROOT)
-        return lower.contains("anti-pornography") ||
-            lower.contains("en.wikipedia.org/wiki/") ||
-            lower.contains("breast cancer") ||
-            lower.contains("breastfeeding") ||
-            lower.contains("chicken breast") ||
-            lower.contains("turkey breast") ||
-            lower.contains("duck breast") ||
-            lower.contains("cowgirl boot") ||
-            lower.contains("cowgirl hat") ||
-            lower.contains("cowgirl costume")
+    private fun looksLikeSafeAcademicContext(lowerText: String): Boolean {
+        return lowerText.contains("anti-pornography") ||
+            lowerText.contains("en.wikipedia.org/wiki/") ||
+            lowerText.contains("breast cancer") ||
+            lowerText.contains("breastfeeding") ||
+            lowerText.contains("chicken breast") ||
+            lowerText.contains("turkey breast") ||
+            lowerText.contains("duck breast") ||
+            lowerText.contains("cowgirl boot") ||
+            lowerText.contains("cowgirl hat") ||
+            lowerText.contains("cowgirl costume")
     }
 
     private fun extractSearchHeaderTexts(texts: List<String>): List<String> {

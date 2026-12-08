@@ -156,10 +156,14 @@ class GuardianForegroundService : Service() {
                     container.dailyUsageDao.observeByDate(dateKey)
                 }
             ) { policyEntity, usageEntity ->
-                policyEntity?.toDomain() to (usageEntity?.dailyReelsCount ?: 0)
-            }.collectLatest { (policy, reelsCount) ->
+                Triple(
+                    policyEntity?.toDomain(),
+                    usageEntity?.dailyReelsCount ?: 0,
+                    usageEntity?.perAppReelsMap().orEmpty()
+                )
+            }.collectLatest { (policy, reelsCount, perAppReels) ->
                 if (policy != null && container.preferences.isChildPaired()) {
-                    container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount)
+                    container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount, perAppReels)
                 }
             }
         }
@@ -199,7 +203,8 @@ class GuardianForegroundService : Service() {
                             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
                             container.policyEnforcementCoordinator.applyPolicy(
                                 updatedLocal,
-                                today?.dailyReelsCount ?: 0
+                                today?.dailyReelsCount ?: 0,
+                                today?.perAppReelsMap().orEmpty()
                             )
                         }
 
@@ -245,7 +250,11 @@ class GuardianForegroundService : Service() {
         currentDateKeyFlow.value = todayKey
         val policy = container.policyDao.getPolicy()?.toDomain() ?: return
         val today = container.dailyUsageDao.getByDate(todayKey)
-        container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
+        container.policyEnforcementCoordinator.applyPolicy(
+            policy,
+            today?.dailyReelsCount ?: 0,
+            today?.perAppReelsMap().orEmpty()
+        )
     }
 
     private suspend fun collectAndSyncTelemetryOnce() = telemetryMutex.withLock {
@@ -296,6 +305,7 @@ class GuardianForegroundService : Service() {
 
         val (batteryLevel, isCharging) = readBatteryStatus()
         val policy = container.policyDao.getPolicy()?.toDomain()
+        val latestDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: dailyEntity
         val effectiveAppName = if (policy?.protectionEnabled == false) {
             "Protection Paused"
         } else {
@@ -311,15 +321,20 @@ class GuardianForegroundService : Service() {
         )
 
         if (policy != null && container.preferences.isChildPaired()) {
-            container.policyEnforcementCoordinator.applyPolicy(policy, dailyEntity.dailyReelsCount)
+            container.policyEnforcementCoordinator.applyPolicy(
+                policy,
+                latestDailyEntity.dailyReelsCount,
+                latestDailyEntity.perAppReelsMap()
+            )
         }
 
         if (!container.preferences.isChildPaired()) return@withLock
         val installedApps = container.usageStatsCollector.listInstalledMonitoredPackages()
+        val syncedDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: latestDailyEntity
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
-            dailyUsage = dailyEntity,
+            dailyUsage = syncedDailyEntity,
             reelsLimit = policy?.reelsLimit ?: 100,
             networkStats = networkStats,
             batteryLevel = batteryLevel,
@@ -327,7 +342,8 @@ class GuardianForegroundService : Service() {
             activeAppPackage = screenSnapshot.currentForegroundPackage,
             activeAppName = effectiveAppName,
             extraAppUsageMs = screenSnapshot.packageUsageMs,
-            installedApps = installedApps
+            installedApps = installedApps,
+            includeAppUsageMaps = true
         )
     }
 

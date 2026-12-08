@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.VpnService
 import android.os.Binder
 import android.os.Build
@@ -68,6 +69,16 @@ class SmartControlVpnService : VpnService() {
     private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
     private val dnsResponseCache = ConcurrentHashMap<String, CachedDnsResponse>()
     private val localBinder = LocalBinder()
+    private var networkCallbackRegistered: Boolean = false
+    private val dnsCacheResetCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            dnsResponseCache.clear()
+        }
+
+        override fun onLost(network: Network) {
+            dnsResponseCache.clear()
+        }
+    }
 
     private data class CachedDnsResponse(
         val payload: ByteArray,
@@ -81,6 +92,13 @@ class SmartControlVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         clearLegacyVpnNotifications(this)
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null && !networkCallbackRegistered) {
+            runCatching {
+                cm.registerDefaultNetworkCallback(dnsCacheResetCallback)
+                networkCallbackRegistered = true
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -97,7 +115,7 @@ class SmartControlVpnService : VpnService() {
                 val app = application as? GuardianApplication
                 val prefs = app?.container?.preferences
                 val policy = app?.container?.policyDao?.getPolicy()?.toDomain()
-                if (prefs == null || policy == null || prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) {
+                if (prefs == null || policy == null || !policy.protectionEnabled || prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) {
                     stopVpnTunnelLocked()
                     stopSelf()
                     return@launch
@@ -163,7 +181,7 @@ class SmartControlVpnService : VpnService() {
     ) {
         val installedPackages = filterInstalledPackages(requestedPackages)
         val effectiveDomains = if (installedPackages.isNotEmpty()) emptySet() else requestedDomains
-        val effectiveHeuristics = if (installedPackages.isNotEmpty()) currentBlockAdultHeuristics else blockAdultHeuristics
+        val effectiveHeuristics = blockAdultHeuristics
 
         if (installedPackages == currentBlockedPackages &&
             effectiveDomains == currentBlockedDomains &&
@@ -450,19 +468,28 @@ class SmartControlVpnService : VpnService() {
         val activeNet = cm?.activeNetwork
         val linkDns = activeNet?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
 
-        // Prefer the active carrier/Wi-Fi IPv4 DNS servers first for fastest CDN routing
-        linkDns.filterIsInstance<Inet4Address>()
+        val ipv4LinkDns = linkDns.filterIsInstance<Inet4Address>()
             .filterNot { isVirtualOrLoopbackAddress(it) }
-            .forEach { resolvers.add(it) }
+        val ipv6LinkDns = linkDns.filterNot { it is Inet4Address || isVirtualOrLoopbackAddress(it) }
 
-        // Public anycast fallbacks
-        runCatching { resolvers.add(InetAddress.getByName("1.1.1.1")) }
-        runCatching { resolvers.add(InetAddress.getByName("8.8.8.8")) }
-        runCatching { resolvers.add(InetAddress.getByName("9.9.9.9")) }
-
-        // Keep carrier IPv6 DNS last only if all IPv4 resolvers fail
-        linkDns.filterNot { it is Inet4Address || isVirtualOrLoopbackAddress(it) }
-            .forEach { resolvers.add(it) }
+        if (ipv4LinkDns.isNotEmpty()) {
+            // Dual-stack / IPv4 network: carrier IPv4 DNS first, then public anycast, then IPv6
+            ipv4LinkDns.forEach { resolvers.add(it) }
+            runCatching { resolvers.add(InetAddress.getByName("1.1.1.1")) }
+            runCatching { resolvers.add(InetAddress.getByName("8.8.8.8")) }
+            runCatching { resolvers.add(InetAddress.getByName("9.9.9.9")) }
+            ipv6LinkDns.forEach { resolvers.add(it) }
+        } else if (ipv6LinkDns.isNotEmpty()) {
+            // IPv6-only / NAT64 carrier network: prefer carrier IPv6 DNS immediately to avoid 2.7s IPv4 stalls
+            ipv6LinkDns.forEach { resolvers.add(it) }
+            runCatching { resolvers.add(InetAddress.getByName("1.1.1.1")) }
+            runCatching { resolvers.add(InetAddress.getByName("8.8.8.8")) }
+            runCatching { resolvers.add(InetAddress.getByName("9.9.9.9")) }
+        } else {
+            runCatching { resolvers.add(InetAddress.getByName("1.1.1.1")) }
+            runCatching { resolvers.add(InetAddress.getByName("8.8.8.8")) }
+            runCatching { resolvers.add(InetAddress.getByName("9.9.9.9")) }
+        }
 
         return resolvers.toList()
     }
@@ -563,6 +590,11 @@ class SmartControlVpnService : VpnService() {
     override fun onRevoke() {
         synchronized(vpnBindLock) {
             desiredConfig = null
+            isVpnBound = false
+            isVpnBinding = false
+            if (activeServiceInstance === this) {
+                activeServiceInstance = null
+            }
         }
         serviceScope.launch(vpnDispatcher) {
             stopVpnTunnelLocked()
@@ -572,6 +604,11 @@ class SmartControlVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (networkCallbackRegistered) {
+            networkCallbackRegistered = false
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            runCatching { cm?.unregisterNetworkCallback(dnsCacheResetCallback) }
+        }
         synchronized(vpnBindLock) {
             if (activeServiceInstance === this) {
                 activeServiceInstance = null

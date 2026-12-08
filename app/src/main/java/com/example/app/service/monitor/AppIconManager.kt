@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Looper
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.HideAppMode
 import java.util.concurrent.Executors
@@ -73,22 +72,12 @@ object AppIconManager {
     ) {
         val appContext = context.applicationContext
         val effectiveMode = resolveEffectiveMode(hideAppMode, hideAppIcon, role, isChildPaired)
-        val applyTask = Runnable { applyModeInternal(appContext, effectiveMode) }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            iconExecutor.execute(applyTask)
-        } else {
-            applyTask.run()
-        }
+        iconExecutor.execute { applyModeInternal(appContext, effectiveMode) }
     }
 
     fun ensureLauncherVisible(context: Context) {
         val appContext = context.applicationContext
-        val applyTask = Runnable { applyModeInternal(appContext, HideAppMode.VISIBLE) }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            iconExecutor.execute(applyTask)
-        } else {
-            applyTask.run()
-        }
+        iconExecutor.execute { applyModeInternal(appContext, HideAppMode.VISIBLE) }
     }
 
     fun isLaunchedFromStealthAlias(intent: Intent?): Boolean {

@@ -25,6 +25,7 @@ import android.widget.TextView
 import com.example.app.R
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.SocialAppCatalog
 
 enum class LockOverlayMode {
     DEVICE_LOCKED,
@@ -117,10 +118,16 @@ class OverlayLockManager(
     fun showReelsLimitReached(
         reelsLimit: Int,
         dailyCount: Int,
+        targetPackage: String = "",
         onReturnHome: () -> Unit,
         onRequestBonusReels: () -> Unit,
         onParentOverride: () -> Unit
     ) {
+        val canonicalPkg = if (targetPackage.isNotBlank()) {
+            SocialAppCatalog.canonicalPackageFor(targetPackage)
+        } else {
+            ""
+        }
         showInternal(
             mode = LockOverlayMode.REELS_LIMIT_REACHED,
             badgeText = "DAILY WELLBEING LIMIT",
@@ -128,11 +135,14 @@ class OverlayLockManager(
             subtitle = "You watched $dailyCount of $reelsLimit short videos today. Take a break or ask your parent for extra Reels.",
             showReturnHomeButton = true,
             showBonusRequestButton = true,
+            targetKey = canonicalPkg.ifBlank { LockOverlayMode.REELS_LIMIT_REACHED.name },
             onReturnHome = onReturnHome,
             onRequestBonusReels = onRequestBonusReels,
             onPinUnlocked = onParentOverride
         )
     }
+
+    fun currentTargetKey(): String = synchronized(stateLock) { activeOverlayTargetKey }
 
     fun showMindfulBreak(
         untilMs: Long,
@@ -279,7 +289,9 @@ class OverlayLockManager(
             }
             val shouldAbort = synchronized(stateLock) {
                 val cur = activeMode
-                if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
+                if (pendingMode != mode && cur != mode) {
+                    true
+                } else if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
                     true
                 } else if (cur == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
                     true

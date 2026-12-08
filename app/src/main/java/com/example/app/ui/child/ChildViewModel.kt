@@ -72,6 +72,7 @@ data class ChildUiState(
     val permissions: List<PermissionCheckItem> = emptyList(),
     val policy: ChildDevicePolicy? = null,
     val dailyReelsCount: Int = 0,
+    val perAppReelsCount: Map<String, Int> = emptyMap(),
     val totalScreenTimeMs: Long = 0L,
     val wellbeingScore: Int = 100,
     val isVpnActive: Boolean = false,
@@ -209,6 +210,7 @@ class ChildViewModel(
         val effectiveParentAvatar = policy?.parentAvatarBase64?.takeIf { it.isNotBlank() }
             ?: preferences.getChildDisplayParentAvatar()
         val reelsCount = dailyEntity?.dailyReelsCount ?: 0
+        val perAppReels = dailyEntity?.perAppReelsMap().orEmpty()
         val screenTimeMs = dailyEntity?.totalScreenTimeMs ?: 0L
         val bursts = dailyEntity?.doomscrollBursts ?: 0
         val wellbeing = WellbeingScorer.computeScore(
@@ -234,6 +236,7 @@ class ChildViewModel(
             permissions = perms,
             policy = policy,
             dailyReelsCount = reelsCount,
+            perAppReelsCount = perAppReels,
             totalScreenTimeMs = screenTimeMs,
             wellbeingScore = wellbeing,
             isVpnActive = vpnActive,
@@ -252,6 +255,8 @@ class ChildViewModel(
             },
             deviceName = preferences.getChildDeviceName(),
             childDeviceId = preferences.getOrCreateChildDeviceId(),
+            parentNickname = preferences.getChildDisplayParentNickname().ifBlank { "Parent" },
+            parentAvatarBase64 = preferences.getChildDisplayParentAvatar(),
             hardwareManufacturer = hardwareSnapshot.manufacturer,
             hardwareModel = hardwareSnapshot.model,
             hardwareAndroidVersion = hardwareSnapshot.androidVersion,
@@ -373,12 +378,17 @@ class ChildViewModel(
         if (_transientState.value.isRequestingBonus) return
         val childId = preferences.getOrCreateChildDeviceId()
         if (!preferences.isChildPaired() || childId.isBlank()) return
+        val snapshotState = uiState.value
+        val targetPackage = snapshotState.policy
+            ?.firstExceededCustomPackage(snapshotState.perAppReelsCount)
+            .orEmpty()
         viewModelScope.launch {
             _transientState.update { it.copy(isRequestingBonus = true) }
             firebaseRepository.submitBonusRequest(
                 childDeviceId = childId,
                 requestedReels = 15,
-                reason = "Requested +15 extra Reels from device screen"
+                reason = "Requested +15 extra Reels from device screen",
+                targetPackage = targetPackage
             ).onSuccess {
                 _transientState.update {
                     it.copy(

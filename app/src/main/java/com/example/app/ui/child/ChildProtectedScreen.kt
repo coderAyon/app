@@ -106,7 +106,10 @@ fun ChildProtectedScreen(
     val policy = uiState.policy
     val reelsLimit = policy?.reelsLimit ?: 100
     val protectionActive = policy?.protectionEnabled != false
-    val limitReached = protectionActive && uiState.dailyReelsCount >= reelsLimit
+    val limitReached = protectionActive && (
+        policy?.isAnyReelsLimitExceeded(uiState.dailyReelsCount, uiState.perAppReelsCount)
+            ?: (uiState.dailyReelsCount >= reelsLimit)
+        )
     val parentName = uiState.parentNickname.ifBlank { "Parent" }
 
     val bgAccent = when {

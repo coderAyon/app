@@ -379,5 +379,13 @@ class PinAndPolicyDomainTest {
         assertTrue(policy.isReelsLimitExceededForApp("com.google.android.youtube", 97, perAppCounts))
         assertFalse(policy.isReelsLimitExceededForApp("com.facebook.katana", 97, perAppCounts))
         assertFalse(policy.isReelsLimitExceededForApp("com.instagram.android", 97, perAppCounts))
+        assertTrue(policy.isAnyReelsLimitExceeded(12, perAppCounts))
+        assertEquals("com.google.android.youtube", policy.firstExceededCustomPackage(perAppCounts))
+        assertTrue("youtube.com" in policy.effectiveBlockedDomains(dailyReelsCount = 12, perAppReelsCount = perAppCounts))
+
+        // Duplicate canonical keys must encode once cleanly without duplicate JSON keys
+        val dedupEncoded = IntMapCodec.encode(mapOf("com.facebook.katana" to 10, "com.facebook.lite" to 50))
+        assertEquals("{\"com.facebook.katana\":50}", dedupEncoded)
+        assertEquals(mapOf("com.facebook.katana" to 50), IntMapCodec.decode(dedupEncoded))
     }
 }

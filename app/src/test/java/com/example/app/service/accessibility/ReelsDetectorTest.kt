@@ -346,4 +346,42 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `ignores comment drawer scrolls and clears sticky context on intra-app regular navigation`() {
+        val shorts = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Dislike", "Comment", "Remix"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(detector.updateConfirmedContext("com.google.android.youtube", shorts, nowElapsedMs = 5_000L))
+
+        val commentsDrawer = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/comments_list"),
+            textsAndDescriptions = listOf("Comments", "Top comments", "Add a comment..."),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = commentsDrawer,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 1,
+                toIndex = 4,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 8_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 800
+            )
+        )
+
+        val watchPage = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/watch_player"),
+            textsAndDescriptions = listOf("Up next", "Subscribe"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(detector.updateConfirmedContext("com.google.android.youtube", watchPage, nowElapsedMs = 12_000L))
+        assertFalse(detector.isRecentlyInShortFormContext("com.google.android.youtube", nowElapsedMs = 12_500L))
+    }
 }

@@ -241,10 +241,13 @@ class FirebaseRepository(
         }
         val cloudNick = userDoc?.getString("parentNickname")?.trim().orEmpty()
         val cloudAvatar = userDoc?.getString("parentAvatarBase64")?.trim().orEmpty()
+        val docExists = userDoc != null && userDoc.exists()
         val finalNick = cloudNick.ifBlank { preferences.getParentNickname() }
-        val finalAvatar = cloudAvatar.ifBlank { preferences.getParentAvatarBase64() }
+        val finalAvatar = if (docExists) cloudAvatar else preferences.getParentAvatarBase64()
         if (cloudNick.isNotBlank()) preferences.setParentNickname(cloudNick)
-        if (cloudAvatar.isNotBlank()) preferences.setParentAvatarBase64(cloudAvatar)
+        if (docExists) {
+            preferences.setParentAvatarBase64(cloudAvatar)
+        }
         return finalNick.ifBlank { preferences.getEffectiveParentDisplayName() } to finalAvatar
     }
 
@@ -756,29 +759,41 @@ class FirebaseRepository(
         childDeviceId: String,
         packageName: String,
         limit: Int?,
-        currentLimits: Map<String, Int> = emptyMap()
-    ): Result<Unit> {
+        @Suppress("UNUSED_PARAMETER") currentLimits: Map<String, Int> = emptyMap()
+    ): Result<Unit> = runCatching {
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName.trim())
-        val updated = LinkedHashMap<String, Int>()
-        for ((k, v) in currentLimits) {
-            val cleanKey = SocialAppCatalog.canonicalPackageFor(k.trim())
-            if (cleanKey.isNotBlank() && v > 0) {
-                updated[cleanKey] = v.coerceIn(1, 500)
-            }
+        val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
+        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+            db.runTransaction { tx ->
+                val snap = tx.get(deviceRef)
+                val rawMap = snap.get("perAppReelsLimits") as? Map<*, *>
+                val updated = LinkedHashMap<String, Int>()
+                if (rawMap != null) {
+                    for ((k, v) in rawMap) {
+                        val keyStr = (k as? String)?.trim().orEmpty()
+                        val num = (v as? Number)?.toInt() ?: continue
+                        if (keyStr.isNotBlank() && num > 0) {
+                            val canonKey = SocialAppCatalog.canonicalPackageFor(keyStr)
+                            updated[canonKey] = num.coerceIn(1, 500)
+                        }
+                    }
+                }
+                if (limit == null) {
+                    updated.remove(canonical)
+                    updated.remove(packageName.trim())
+                } else if (canonical.isNotBlank()) {
+                    updated[canonical] = limit.coerceIn(1, 500)
+                }
+                tx.update(
+                    deviceRef,
+                    mapOf(
+                        "perAppReelsLimits" to updated,
+                        "updatedAt" to System.currentTimeMillis()
+                    )
+                )
+            }.await()
         }
-        if (limit == null) {
-            updated.remove(canonical)
-            updated.remove(packageName.trim())
-        } else if (canonical.isNotBlank()) {
-            updated[canonical] = limit.coerceIn(1, 500)
-        }
-        return updateDeviceFields(
-            childDeviceId,
-            mapOf(
-                "perAppReelsLimits" to updated,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        )
     }
 
     suspend fun setPackageBlocked(
@@ -787,7 +802,15 @@ class FirebaseRepository(
         blocked: Boolean,
         @Suppress("UNUSED_PARAMETER") currentBlocked: Set<String> = emptySet()
     ): Result<Unit> {
-        val op = if (blocked) FieldValue.arrayUnion(packageName) else FieldValue.arrayRemove(packageName)
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName.trim())
+        val op = if (blocked) {
+            FieldValue.arrayUnion(canonical)
+        } else {
+            val allAliases = (SocialAppCatalog.expandWithAliases(setOf(packageName, canonical)) + packageName.trim())
+                .filter { it.isNotBlank() }
+                .distinct()
+            FieldValue.arrayRemove(*allAliases.toTypedArray())
+        }
         return updateDeviceFields(
             childDeviceId,
             mapOf(
@@ -803,7 +826,15 @@ class FirebaseRepository(
         blocked: Boolean,
         @Suppress("UNUSED_PARAMETER") currentBlocked: Set<String> = emptySet()
     ): Result<Unit> {
-        val op = if (blocked) FieldValue.arrayUnion(packageName) else FieldValue.arrayRemove(packageName)
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName.trim())
+        val op = if (blocked) {
+            FieldValue.arrayUnion(canonical)
+        } else {
+            val allAliases = (SocialAppCatalog.expandWithAliases(setOf(packageName, canonical)) + packageName.trim())
+                .filter { it.isNotBlank() }
+                .distinct()
+            FieldValue.arrayRemove(*allAliases.toTypedArray())
+        }
         return updateDeviceFields(
             childDeviceId,
             mapOf(
@@ -1058,6 +1089,7 @@ class FirebaseRepository(
                                     childDeviceId = doc.getString("childDeviceId") ?: childDeviceId,
                                     requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt(),
                                     reason = doc.getString("reason").orEmpty(),
+                                    targetPackage = doc.getString("targetPackage").orEmpty(),
                                     status = status,
                                     createdAt = doc.getLong("createdAt") ?: 0L
                                 )
@@ -1079,11 +1111,17 @@ class FirebaseRepository(
     suspend fun submitBonusRequest(
         childDeviceId: String,
         requestedReels: Int = 15,
-        reason: String = "Extra Reels requested"
+        reason: String = "Extra Reels requested",
+        targetPackage: String = ""
     ): Result<Unit> = runCatching {
         if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
+        val canonicalTarget = if (targetPackage.isNotBlank()) {
+            SocialAppCatalog.canonicalPackageFor(targetPackage.trim())
+        } else {
+            ""
+        }
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.collection(COLLECTION_DEVICES)
                 .document(childDeviceId)
@@ -1093,6 +1131,7 @@ class FirebaseRepository(
                         "childDeviceId" to childDeviceId,
                         "requestedReels" to requestedReels,
                         "reason" to reason,
+                        "targetPackage" to canonicalTarget,
                         "status" to BonusRequestStatus.PENDING.name,
                         "createdAt" to now
                     )
@@ -1122,6 +1161,12 @@ class FirebaseRepository(
                     return@runTransaction
                 }
                 val deviceSnap = if (approved) tx.get(deviceRef) else null
+                val rawTarget = (reqSnap.getString("targetPackage") ?: request.targetPackage).trim()
+                val canonicalTarget = if (rawTarget.isNotBlank()) {
+                    SocialAppCatalog.canonicalPackageFor(rawTarget)
+                } else {
+                    ""
+                }
                 tx.update(
                     reqRef,
                     mapOf(
@@ -1130,15 +1175,38 @@ class FirebaseRepository(
                     )
                 )
                 if (approved && deviceSnap != null && deviceSnap.exists()) {
-                    val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
-                    val newLimit = (serverLimit + request.requestedReels).coerceIn(1, 500)
-                    tx.update(
-                        deviceRef,
-                        mapOf(
-                            "reelsLimit" to newLimit,
-                            "updatedAt" to now
+                    val rawLimits = deviceSnap.get("perAppReelsLimits") as? Map<*, *>
+                    val customLimits = LinkedHashMap<String, Int>()
+                    if (rawLimits != null) {
+                        for ((k, v) in rawLimits) {
+                            val key = (k as? String)?.trim().orEmpty()
+                            val num = (v as? Number)?.toInt() ?: continue
+                            if (key.isNotBlank() && num > 0) {
+                                customLimits[SocialAppCatalog.canonicalPackageFor(key)] = num.coerceIn(1, 500)
+                            }
+                        }
+                    }
+                    val currentCustom = if (canonicalTarget.isNotBlank()) customLimits[canonicalTarget] else null
+                    if (currentCustom != null) {
+                        customLimits[canonicalTarget] = (currentCustom + request.requestedReels).coerceIn(1, 500)
+                        tx.update(
+                            deviceRef,
+                            mapOf(
+                                "perAppReelsLimits" to customLimits,
+                                "updatedAt" to now
+                            )
                         )
-                    )
+                    } else {
+                        val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
+                        val newLimit = (serverLimit + request.requestedReels).coerceIn(1, 500)
+                        tx.update(
+                            deviceRef,
+                            mapOf(
+                                "reelsLimit" to newLimit,
+                                "updatedAt" to now
+                            )
+                        )
+                    }
                 }
             }.await()
         }
@@ -1253,13 +1321,14 @@ class FirebaseRepository(
         dateKey: String,
         dailyUsage: DailyUsageEntity,
         reelsLimit: Int = 100,
-        networkStats: List<AppNetworkStats>,
+        networkStats: List<AppNetworkStats> = emptyList(),
         batteryLevel: Int,
         isCharging: Boolean,
         activeAppPackage: String,
         activeAppName: String,
         extraAppUsageMs: Map<String, Long> = emptyMap(),
-        installedApps: Map<String, String> = emptyMap()
+        installedApps: Map<String, String>? = null,
+        includeAppUsageMaps: Boolean = true
     ): Result<Unit> = runCatching {
         if (!preferences.isChildPaired() || !isOnline()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
@@ -1279,14 +1348,18 @@ class FirebaseRepository(
             totalScreenTimeMs = dailyUsage.totalScreenTimeMs,
             doomscrollBurstsToday = dailyUsage.doomscrollBursts
         )
-        val serializedNetwork = networkStats.take(80).map { item ->
-            mapOf(
-                "packageName" to item.packageName,
-                "appName" to item.appName,
-                "wifiBytes" to item.wifiBytes,
-                "mobileBytes" to item.mobileBytes,
-                "isSocialApp" to item.isSocialApp
-            )
+        val serializedNetwork = if (includeAppUsageMaps) {
+            networkStats.take(80).map { item ->
+                mapOf(
+                    "packageName" to item.packageName,
+                    "appName" to item.appName,
+                    "wifiBytes" to item.wifiBytes,
+                    "mobileBytes" to item.mobileBytes,
+                    "isSocialApp" to item.isSocialApp
+                )
+            }
+        } else {
+            emptyList()
         }
 
         val perAppReelsMap = dailyUsage.perAppReelsMap()
@@ -1298,13 +1371,15 @@ class FirebaseRepository(
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
             "doomscrollBursts" to dailyUsage.doomscrollBursts,
             "wellbeingScore" to wellbeingScore,
-            "networkStats" to serializedNetwork,
-            "socialAppUsageMs" to if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap,
             "activeAppPackage" to activeAppPackage,
             "activeAppName" to activeAppName,
             "lastTelemetryAt" to now
         )
-        if (installedApps.isNotEmpty()) {
+        if (includeAppUsageMaps) {
+            summaryUpdate["networkStats"] = serializedNetwork
+            summaryUpdate["socialAppUsageMs"] = if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap
+        }
+        if (installedApps != null) {
             summaryUpdate["installedMonitoredApps"] = installedApps
         }
         if (batteryLevel in 0..100) {
@@ -1328,26 +1403,18 @@ class FirebaseRepository(
                 "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
                 "doomscrollBursts" to dailyUsage.doomscrollBursts,
                 "wellbeingScore" to wellbeingScore,
-                "networkStats" to serializedNetwork,
                 "updatedAt" to now
             )
-            if (extraAppUsageMs.isNotEmpty()) {
-                logPayload["socialAppUsageMs"] = fullSocialMap
-                db.collection(COLLECTION_DEVICES)
-                    .document(childDeviceId)
-                    .collection(SUBCOLLECTION_DAILY_LOGS)
-                    .document(dateKey)
-                    .set(logPayload, SetOptions.merge())
-                    .await()
-            } else {
-                logPayload["socialAppUsageMs"] = baseSocialMap
-                db.collection(COLLECTION_DEVICES)
-                    .document(childDeviceId)
-                    .collection(SUBCOLLECTION_DAILY_LOGS)
-                    .document(dateKey)
-                    .set(logPayload, SetOptions.merge())
-                    .await()
+            if (includeAppUsageMaps) {
+                logPayload["networkStats"] = serializedNetwork
+                logPayload["socialAppUsageMs"] = if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap
             }
+            db.collection(COLLECTION_DEVICES)
+                .document(childDeviceId)
+                .collection(SUBCOLLECTION_DAILY_LOGS)
+                .document(dateKey)
+                .set(logPayload, SetOptions.merge())
+                .await()
         }
 
         dailyUsageDao.markSyncedIfUnchanged(
@@ -1356,7 +1423,9 @@ class FirebaseRepository(
             expectedBursts = dailyUsage.doomscrollBursts,
             expectedUpdatedAt = dailyUsage.lastUpdatedAt
         )
-        networkUsageDao.markDateSynced(dateKey)
+        if (includeAppUsageMaps) {
+            networkUsageDao.markDateSynced(dateKey)
+        }
     }
 
     suspend fun pushEmergencyUnlock(childDeviceId: String, unlockedUntilMs: Long) {
@@ -1419,6 +1488,7 @@ class FirebaseRepository(
             val payload = mapOf(
                 "date" to entry.date,
                 "dailyReelsCount" to entry.dailyReelsCount,
+                "perAppReelsCount" to entry.perAppReelsMap(),
                 "totalScreenTimeMs" to entry.totalScreenTimeMs,
                 "doomscrollBursts" to entry.doomscrollBursts,
                 "wellbeingScore" to score,

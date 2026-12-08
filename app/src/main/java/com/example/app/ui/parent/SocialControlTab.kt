@@ -147,7 +147,10 @@ fun SocialControlTab(
                 AppFilterTab.REELS_VIDEO -> app.supportsReels || app.categoryLabel == "Reels & Video"
                 AppFilterTab.SOCIAL -> app.categoryLabel == SocialAppCategory.SOCIAL_NETWORK.label
                 AppFilterTab.MESSAGING -> app.categoryLabel == SocialAppCategory.MESSAGING.label || app.categoryLabel == "Messaging"
-                AppFilterTab.BROWSERS_RISKY -> !app.isCatalogSocial || app.categoryLabel == "Browsers" || app.categoryLabel == "Dating & Adult" || app.categoryLabel == "VPN & Proxy"
+                AppFilterTab.BROWSERS_RISKY -> app.categoryLabel == "Browsers" ||
+                    app.categoryLabel == "Dating & Adult" ||
+                    app.categoryLabel == "VPN & Proxy" ||
+                    (!app.isCatalogSocial && app.categoryLabel == "Monitored App")
             }
             val matchesSearch = q.isBlank() ||
                 app.displayName.lowercase().contains(q) ||
@@ -316,7 +319,7 @@ fun SocialControlTab(
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val allowedCount = allApps.count { app ->
-                val locked = app.packageName in policy.blockedPackages ||
+                val locked = app.packageName in expandedBlockedPackages ||
                     (policy.studyModeEnabled && app.isCatalogSocial)
                 !locked
             }
@@ -734,7 +737,7 @@ private fun buildManagedAppsList(child: ChildDeviceDashboardState): List<Managed
 
     val hasInstalledSnapshot = installedCanonical.isNotEmpty()
     val candidatePackages = if (hasInstalledSnapshot) {
-        (installedCanonical.keys + blockedCanonical + customLimitCanonical).distinct()
+        installedCanonical.keys.distinct()
     } else {
         (usageByCanonical.keys + netByCanonical.keys + blockedCanonical + customLimitCanonical).distinct()
     }

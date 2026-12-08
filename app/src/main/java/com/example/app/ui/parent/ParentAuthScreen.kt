@@ -108,7 +108,7 @@ fun ParentAuthScreen(
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = !uiState.isAuthLoading && uiState.authStage != ParentAuthStage.AUTHENTICATED) {
+    BackHandler(enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating && uiState.authStage != ParentAuthStage.AUTHENTICATED) {
         onBackToRoles()
     }
 
@@ -157,7 +157,7 @@ fun ParentAuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 IconButton(
-                    enabled = !uiState.isAuthLoading,
+                    enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
                     onClick = onBackToRoles
                 ) {
                     Icon(

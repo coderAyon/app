@@ -99,9 +99,11 @@ class ParentViewModel(
 
     private val _localState = MutableStateFlow(initialState())
     private val parentIdFlow = MutableStateFlow(_localState.value.parentId)
+    private val cloudProfileLoadedForPidFlow = MutableStateFlow("")
 
     private var authJob: Job? = null
     private var pinVerifyJob: Job? = null
+    private var pinUnlockJob: Job? = null
 
     @Volatile
     private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
@@ -264,6 +266,7 @@ class ParentViewModel(
             parentIdFlow.collect { pid ->
                 if (pid.isBlank()) {
                     lastCloudPulledPid = ""
+                    cloudProfileLoadedForPidFlow.value = ""
                     return@collect
                 }
                 if (pid != lastCloudPulledPid) {
@@ -272,9 +275,10 @@ class ParentViewModel(
                     _localState.update { state ->
                         state.copy(
                             parentNickname = nick.ifBlank { state.parentNickname },
-                            parentAvatarBase64 = avatar.ifBlank { state.parentAvatarBase64 }
+                            parentAvatarBase64 = avatar
                         )
                     }
+                    cloudProfileLoadedForPidFlow.value = pid
                 }
             }
         }
@@ -377,12 +381,12 @@ class ParentViewModel(
                     preferences.saveKnownDeviceNames(pid, currentMap)
                 }
 
-                if (devices.isNotEmpty()) {
+                if (devices.isNotEmpty() && cloudProfileLoadedForPidFlow.value == pid) {
                     val myNick = preferences.getEffectiveParentDisplayName()
                     val myAvatar = preferences.getParentAvatarBase64()
                     val needsProfilePush = devices.any { dev ->
                         (myNick.isNotBlank() && dev.policy.parentNickname != myNick) ||
-                            (myAvatar.isNotBlank() && dev.policy.parentAvatarBase64 != myAvatar)
+                            dev.policy.parentAvatarBase64 != myAvatar
                     }
                     val profileSig = "$pid|$myNick|${myAvatar.hashCode()}|" +
                         devices.joinToString(",") {
@@ -644,6 +648,7 @@ class ParentViewModel(
     }
 
     private fun triggerPinUnlockTransition() {
+        pinUnlockJob?.cancel()
         _localState.update {
             it.copy(
                 isAuthLoading = false,
@@ -651,7 +656,7 @@ class ParentViewModel(
                 pinError = null
             )
         }
-        viewModelScope.launch {
+        pinUnlockJob = viewModelScope.launch {
             delay(520L)
             _localState.update {
                 it.copy(
@@ -1155,6 +1160,8 @@ class ParentViewModel(
     fun signOutAndSwitchRole() {
         authJob?.cancel()
         pinVerifyJob?.cancel()
+        pinUnlockJob?.cancel()
+        cloudProfileLoadedForPidFlow.value = ""
         firebaseRepository.signOutParent()
         parentIdFlow.value = ""
         _localState.value = initialState()
@@ -1164,6 +1171,7 @@ class ParentViewModel(
     fun switchRoleWithoutSignOut() {
         authJob?.cancel()
         pinVerifyJob?.cancel()
+        pinUnlockJob?.cancel()
         _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
     }

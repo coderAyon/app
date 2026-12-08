@@ -71,6 +71,7 @@ data class BonusRequest(
     val childDeviceId: String = "",
     val requestedReels: Int = 15,
     val reason: String = "",
+    val targetPackage: String = "",
     val status: BonusRequestStatus = BonusRequestStatus.PENDING,
     val createdAt: Long = 0L
 )
@@ -157,6 +158,23 @@ data class ChildDevicePolicy(
         }
     }
 
+    fun isAnyReelsLimitExceeded(
+        totalDailyReels: Int,
+        perAppReelsCount: Map<String, Int> = emptyMap()
+    ): Boolean {
+        if (totalDailyReels >= reelsLimit.coerceIn(1, 500)) return true
+        return firstExceededCustomPackage(perAppReelsCount) != null
+    }
+
+    fun firstExceededCustomPackage(perAppReelsCount: Map<String, Int> = emptyMap()): String? {
+        for ((rawPkg, rawCap) in perAppReelsLimits) {
+            val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+            val count = perAppReelsCount[canonical] ?: 0
+            if (count >= rawCap.coerceIn(1, 500)) return canonical
+        }
+        return null
+    }
+
     fun currentReelsCountForApp(
         packageName: String,
         totalDailyReels: Int,
@@ -197,7 +215,8 @@ data class ChildDevicePolicy(
 
     fun effectiveBlockedDomains(
         dailyReelsCount: Int = 0,
-        scheduleStudyActive: Boolean = false
+        scheduleStudyActive: Boolean = false,
+        perAppReelsCount: Map<String, Int> = emptyMap()
     ): Set<String> {
         if (!dnsFilterEnabled) return emptySet()
 
@@ -222,8 +241,15 @@ data class ChildDevicePolicy(
         ) {
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
         } else {
-            val packagesToBlockWeb = effectiveInternetBlockedPackages() +
-                effectiveBlockedPackages(scheduleStudyActive)
+            val packagesToBlockWeb = LinkedHashSet<String>()
+            packagesToBlockWeb.addAll(effectiveInternetBlockedPackages())
+            packagesToBlockWeb.addAll(effectiveBlockedPackages(scheduleStudyActive))
+            for ((rawPkg, rawCap) in perAppReelsLimits) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+                if ((perAppReelsCount[canonical] ?: 0) >= rawCap.coerceIn(1, 500)) {
+                    packagesToBlockWeb.addAll(SocialAppCatalog.expandWithAliases(setOf(canonical)))
+                }
+            }
             for (pkg in packagesToBlockWeb) {
                 domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
             }
@@ -337,14 +363,20 @@ object AppListSortOrder {
 object IntMapCodec {
     fun encode(map: Map<String, Int>): String {
         if (map.isEmpty()) return "{}"
-        val sb = StringBuilder("{")
-        var first = true
+        val deduped = LinkedHashMap<String, Int>()
         for ((rawKey, value) in map) {
             val cleanKey = SocialAppCatalog.canonicalPackageFor(rawKey.trim())
             if (cleanKey.isBlank() || value <= 0) continue
+            deduped[cleanKey] = maxOf(deduped[cleanKey] ?: 0, value)
+        }
+        if (deduped.isEmpty()) return "{}"
+        val sb = StringBuilder("{")
+        var first = true
+        for ((cleanKey, value) in deduped) {
             if (!first) sb.append(',')
             first = false
-            sb.append('"').append(cleanKey.replace("\"", "")).append("\":").append(value)
+            val escaped = cleanKey.replace("\\", "\\\\").replace("\"", "")
+            sb.append('"').append(escaped).append("\":").append(value)
         }
         sb.append('}')
         return sb.toString()
@@ -358,10 +390,15 @@ object IntMapCodec {
         if (body.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, Int>()
         for (pair in body.split(',')) {
-            val colonIdx = pair.indexOf(':')
+            val colonIdx = pair.lastIndexOf(':')
             if (colonIdx <= 0) continue
-            val key = pair.substring(0, colonIdx).trim().removeSurrounding("\"").trim()
-            val num = pair.substring(colonIdx + 1).trim().toIntOrNull() ?: continue
+            val key = pair.substring(0, colonIdx)
+                .trim()
+                .removeSurrounding("\"")
+                .replace("\\\\", "\\")
+                .trim()
+            val numStr = pair.substring(colonIdx + 1).trim()
+            val num = numStr.toIntOrNull() ?: numStr.toDoubleOrNull()?.toInt() ?: continue
             if (key.isNotBlank() && num > 0) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(key)
                 out[canonical] = maxOf(out[canonical] ?: 0, num)

@@ -69,14 +69,15 @@ object AntiTamperDetector {
         "always-on vpn",
         "disconnect",
         "usage access",
+        "usage data access",
         "display over other apps",
         "draw over other apps",
+        "appear on top",
         "allow restricted settings",
         "restricted settings",
         "battery usage",
         "app battery usage",
-        "background usage",
-        "private dns"
+        "background usage"
     )
 
     private val DATE_TIME_SCREEN_TITLES = listOf(
@@ -104,7 +105,12 @@ object AntiTamperDetector {
         "clear data",
         "erase all data",
         "force stop?",
-        "if you force stop"
+        "if you force stop",
+        "turn off",
+        "stop service",
+        "deactivate admin",
+        "disconnect vpn",
+        "forget vpn"
     )
 
     fun isSettingsOrInstallerPackage(packageName: String?): Boolean {
@@ -196,6 +202,7 @@ object AntiTamperDetector {
         if (!isSettingsOrInstallerPackage(packageName)) return false
 
         if (isDateTimeTamperNormalized(normalized)) return true
+        if (isPrivateDnsTamperNormalized(normalized)) return true
 
         if (mentionsOurApp) {
             return normalized.any { text ->
@@ -217,6 +224,17 @@ object AntiTamperDetector {
         val hasTitle = normalized.any { text -> DATE_TIME_SCREEN_TITLES.any { title -> text == title || text.startsWith(title) } }
         val hasControl = normalized.any { text -> DATE_TIME_CONTROL_MARKERS.any { marker -> text.contains(marker) } }
         return hasTitle && hasControl
+    }
+
+    private fun isPrivateDnsTamperNormalized(normalized: List<String>): Boolean {
+        val hasTitle = normalized.any { it == "private dns" || it.startsWith("private dns") }
+        val hasModeControls = normalized.any {
+            it.contains("private dns provider hostname") ||
+                it.contains("select private dns mode") ||
+                it.contains("private dns mode") ||
+                it == "automatic"
+        }
+        return hasTitle && hasModeControls
     }
 
     fun isPowerMenuTamperAttempt(

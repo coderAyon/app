@@ -274,7 +274,7 @@ fun OverviewTab(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Score $animatedScore • ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
+                        text = "Score $animatedScore • ${WellbeingScorer.statusLabel(animatedScore)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = scoreColor,
                         maxLines = 1,
@@ -716,7 +716,7 @@ private fun PairedDevicesPreviewSection(
 
     val listState = rememberLazyListState()
     val selectedIndex = devices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
-    LaunchedEffect(selectedIndex) {
+    LaunchedEffect(devices.size, selectedIndex, selectedChildId) {
         if (selectedIndex >= 0) {
             listState.animateScrollToItem(selectedIndex)
         }

@@ -139,9 +139,9 @@ class FirebasePresenceManager {
             latestBatteryLevel = batteryLevel
             latestCharging = isCharging
         }
-        if (activeAppPackage.isNotBlank()) {
+        if (activeAppPackage.isNotBlank() || activeAppName.isNotBlank()) {
             latestAppPackage = activeAppPackage
-            latestAppName = activeAppName
+            latestAppName = activeAppName.ifBlank { "Active" }
         }
 
         val statusRef = db.child("status").child(childDeviceId)

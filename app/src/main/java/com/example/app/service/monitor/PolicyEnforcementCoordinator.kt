@@ -27,6 +27,7 @@ class PolicyEnforcementCoordinator(
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val policyApplyLock = Any()
 
     @Volatile
     private var lastLockActiveState: Boolean = false
@@ -53,7 +54,11 @@ class PolicyEnforcementCoordinator(
         }
     }
 
-    fun applyPolicy(policy: ChildDevicePolicy, dailyReelsCount: Int) {
+    fun applyPolicy(
+        policy: ChildDevicePolicy,
+        dailyReelsCount: Int,
+        perAppReelsCount: Map<String, Int> = emptyMap()
+    ) = synchronized(policyApplyLock) {
         if (preferences.getRole() != AppRole.CHILD || !preferences.isChildPaired()) {
             SmartControlVpnService.stop(appContext)
             overlayLockManager.hideOverlay()
@@ -129,11 +134,16 @@ class PolicyEnforcementCoordinator(
         }
         lastLockActiveState = shouldLockDevice
 
-        if (overlayLockManager.currentMode() == LockOverlayMode.REELS_LIMIT_REACHED &&
-            dailyReelsCount < policy.reelsLimit &&
-            policy.perAppReelsLimits.isEmpty()
-        ) {
-            overlayLockManager.hideOverlay()
+        if (overlayLockManager.currentMode() == LockOverlayMode.REELS_LIMIT_REACHED) {
+            val lockedTarget = overlayLockManager.currentTargetKey()
+            val stillExceeded = if (lockedTarget.contains('.')) {
+                policy.isReelsLimitExceededForApp(lockedTarget, dailyReelsCount, perAppReelsCount)
+            } else {
+                dailyReelsCount >= policy.reelsLimit
+            }
+            if (!stillExceeded) {
+                overlayLockManager.hideOverlay()
+            }
         }
 
         if (overlayLockManager.currentMode() == LockOverlayMode.MINDFUL_BREAK &&
@@ -145,7 +155,8 @@ class PolicyEnforcementCoordinator(
         val internetBlocked = policy.effectiveInternetBlockedPackages()
         val blockedDomains = policy.effectiveBlockedDomains(
             dailyReelsCount = dailyReelsCount,
-            scheduleStudyActive = scheduleState.isStudyModeActive
+            scheduleStudyActive = scheduleState.isStudyModeActive,
+            perAppReelsCount = perAppReelsCount
         )
         if ((internetBlocked.isNotEmpty() || blockedDomains.isNotEmpty()) &&
             VpnService.prepare(appContext) == null
@@ -303,13 +314,19 @@ class PolicyEnforcementCoordinator(
         }
     }
 
-    fun requestBonusReels(childDeviceId: String, requestedReels: Int = 15, reason: String = "Limit reached") {
+    fun requestBonusReels(
+        childDeviceId: String,
+        requestedReels: Int = 15,
+        reason: String = "Limit reached",
+        targetPackage: String = ""
+    ) {
         if (childDeviceId.isBlank()) return
         scope.launch {
             firebaseRepository.submitBonusRequest(
                 childDeviceId = childDeviceId,
                 requestedReels = requestedReels,
-                reason = reason
+                reason = reason,
+                targetPackage = targetPackage
             )
         }
     }
