@@ -75,6 +75,20 @@
             </intent-filter>
         </activity-alias>
 
+        <activity-alias
+            android:name=".StealthCalculatorAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_stealth_calculator"
+            android:label="@string/stealth_calculator_label"
+            android:roundIcon="@drawable/ic_stealth_calculator"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
             android:name=".service.admin.GuardianDeviceAdminReceiver"
             android:description="@string/device_admin_description"

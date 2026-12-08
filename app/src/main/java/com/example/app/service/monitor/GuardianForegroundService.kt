@@ -26,6 +26,7 @@ import com.example.app.data.local.DailyUsageEntity
 import com.example.app.data.local.PolicyEntity
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.HideAppMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +56,9 @@ class GuardianForegroundService : Service() {
     private var screenReceiverRegistered = false
     @Volatile
     private var lastPrunedDateKey: String = ""
+
+    @Volatile
+    private var lastNotifiedHidden: Boolean? = null
 
     private val container by lazy { (application as GuardianApplication).container }
 
@@ -200,6 +204,9 @@ class GuardianForegroundService : Service() {
                             )
                             val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+                            refreshStealthNotificationIfNeeded(
+                                updatedLocal.effectiveHideAppMode() != HideAppMode.VISIBLE
+                            )
                             container.policyEnforcementCoordinator.applyPolicy(
                                 updatedLocal,
                                 today?.dailyReelsCount ?: 0
@@ -392,7 +399,17 @@ class GuardianForegroundService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun refreshStealthNotificationIfNeeded(isHidden: Boolean) {
+        if (lastNotifiedHidden == isHidden) return
+        lastNotifiedHidden = isHidden
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.notify(NOTIFICATION_ID, buildNotification(isHidden)) }
+    }
+
+    private fun buildNotification(
+        isHidden: Boolean = container.preferences.getChildHideAppMode() != HideAppMode.VISIBLE
+    ): Notification {
+        lastNotifiedHidden = isHidden
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -400,10 +417,16 @@ class GuardianForegroundService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val title = if (isHidden) "Android System Service" else "ShieldGuard Protection Active"
+        val content = if (isHidden) {
+            "Background safety service active"
+        } else {
+            "Digital wellbeing limits and remote rules are protected."
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle("ShieldGuard Protection Active")
-            .setContentText("Digital wellbeing limits and remote rules are protected.")
+            .setContentTitle(title)
+            .setContentText(content)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)

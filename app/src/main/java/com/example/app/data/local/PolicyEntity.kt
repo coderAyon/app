@@ -3,6 +3,7 @@ package com.example.app.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.ScheduleType
 import org.json.JSONArray
@@ -36,6 +37,7 @@ data class PolicyEntity(
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
+    val hideAppMode: String = HideAppMode.VISIBLE.name,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
@@ -68,6 +70,7 @@ data class PolicyEntity(
             doomscrollGuardEnabled = doomscrollGuardEnabled,
             mindfulBreakUntilMs = mindfulBreakUntilMs,
             hideAppIcon = hideAppIcon,
+            hideAppMode = HideAppMode.fromRaw(hideAppMode, fallbackHidden = hideAppIcon),
             requirePinAfterBoot = requirePinAfterBoot,
             blockPowerMenu = blockPowerMenu,
             lockUpdatedAt = lockUpdatedAt,
@@ -106,6 +109,7 @@ data class PolicyEntity(
                 doomscrollGuardEnabled = policy.doomscrollGuardEnabled,
                 mindfulBreakUntilMs = policy.mindfulBreakUntilMs,
                 hideAppIcon = policy.hideAppIcon,
+                hideAppMode = policy.effectiveHideAppMode().name,
                 requirePinAfterBoot = policy.requirePinAfterBoot,
                 blockPowerMenu = policy.blockPowerMenu,
                 lockUpdatedAt = policy.lockUpdatedAt,

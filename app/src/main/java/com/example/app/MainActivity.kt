@@ -15,21 +15,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.HideAppMode
 import com.example.app.service.monitor.AppIconManager
 import com.example.app.ui.child.ChildPairingScreen
 import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
 import com.example.app.ui.child.ChildSetupWizardScreen
 import com.example.app.ui.child.ChildViewModel
+import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.onboarding.RoleSelectionScreen
 import com.example.app.ui.onboarding.SplashScreen
 import com.example.app.ui.parent.ParentAuthScreen
@@ -46,9 +52,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         val container = (application as GuardianApplication).container
+        val launchedFromStealth = AppIconManager.isLaunchedFromStealthAlias(intent)
         setContent {
             ShieldGuardTheme {
-                var splashComplete by rememberSaveable { mutableStateOf(false) }
+                var splashComplete by rememberSaveable { mutableStateOf(launchedFromStealth) }
 
                 Crossfade(
                     targetState = splashComplete,
@@ -58,7 +65,11 @@ class MainActivity : ComponentActivity() {
                     if (!ready) {
                         SplashScreen(onFinished = { splashComplete = true })
                     } else {
-                        ShieldGuardAppRoot(container = container, activityContext = this)
+                        ShieldGuardAppRoot(
+                            container = container,
+                            activityContext = this,
+                            launchedFromStealthAlias = launchedFromStealth
+                        )
                     }
                 }
             }
@@ -69,13 +80,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ShieldGuardAppRoot(
     container: AppContainer,
-    activityContext: ComponentActivity
+    activityContext: ComponentActivity,
+    launchedFromStealthAlias: Boolean = false
 ) {
     val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
+    val savedHideMode by container.preferences.childHideAppModeFlow.collectAsStateWithLifecycle()
 
-    LaunchedEffect(activeRole) {
+    LaunchedEffect(activeRole, savedHideMode) {
         if (activeRole != AppRole.CHILD) {
             AppIconManager.ensureLauncherVisible(activityContext)
+            AppIconManager.syncTaskVisibility(activityContext, HideAppMode.VISIBLE)
+        } else if (container.preferences.isChildPaired()) {
+            AppIconManager.syncLauncherVisibility(
+                context = activityContext,
+                hideAppMode = savedHideMode,
+                hideAppIcon = savedHideMode != HideAppMode.VISIBLE,
+                role = activeRole,
+                isChildPaired = true
+            )
+            AppIconManager.syncTaskVisibility(activityContext, savedHideMode)
         }
     }
 
@@ -212,13 +235,38 @@ private fun ShieldGuardAppRoot(
                         }
 
                         ChildScreenStage.PROTECTED_IDLE -> {
-                            ChildProtectedScreen(
-                                uiState = uiState,
-                                onRequestBonusReels = childVm::requestBonusReelsFromParent,
-                                onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
-                                onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
-                                onClearPinError = childVm::clearPinError
-                            )
+                            var stealthUnlocked by rememberSaveable { mutableStateOf(false) }
+                            val lifecycleOwner = LocalLifecycleOwner.current
+                            DisposableEffect(lifecycleOwner) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_STOP) {
+                                        stealthUnlocked = false
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                            }
+                            val effectiveHideMode = uiState.policy?.effectiveHideAppMode() ?: savedHideMode
+                            val showCalculatorDecoy = !stealthUnlocked &&
+                                (effectiveHideMode == HideAppMode.STEALTH_CALCULATOR || launchedFromStealthAlias)
+
+                            if (showCalculatorDecoy) {
+                                StealthCalculatorScreen(
+                                    onVerifyParentPin = { pin ->
+                                        val ok = childVm.verifyParentPin(pin)
+                                        if (ok) stealthUnlocked = true
+                                        ok
+                                    }
+                                )
+                            } else {
+                                ChildProtectedScreen(
+                                    uiState = uiState,
+                                    onRequestBonusReels = childVm::requestBonusReelsFromParent,
+                                    onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
+                                    onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
+                                    onClearPinError = childVm::clearPinError
+                                )
+                            }
                         }
                     }
                 }

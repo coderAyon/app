@@ -92,10 +92,23 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         val prefs = container.preferences
-        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
+        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
             serviceScope.launch {
-                if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
-                    container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+                val policy = container.policyDao.getPolicy()?.toDomain()
+                val mode = policy?.effectiveHideAppMode() ?: prefs.getChildHideAppMode()
+                prefs.setChildHideAppMode(mode)
+                com.example.app.service.monitor.AppIconManager.syncLauncherVisibility(
+                    context = applicationContext,
+                    hideAppMode = mode,
+                    hideAppIcon = policy?.hideAppIcon ?: (mode != com.example.app.domain.model.HideAppMode.VISIBLE),
+                    role = prefs.getRole(),
+                    isChildPaired = prefs.isChildPaired()
+                )
+                if (prefs.isChildSetupComplete()) {
+                    runCatching { com.example.app.service.monitor.GuardianForegroundService.start(applicationContext) }
+                    if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
+                        container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+                    }
                 }
             }
         }

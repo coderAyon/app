@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">ShieldGuard</string>
+    <string name="stealth_calculator_label">Calculator</string>
     <string name="device_admin_label">ShieldGuard Device Protection</string>
     <string name="device_admin_description">Allows Parent Mode to lock this child device remotely and prevents unauthorized uninstallation or disabling of protection.</string>
     <string name="accessibility_service_label">ShieldGuard Reels &amp; App Protection</string>

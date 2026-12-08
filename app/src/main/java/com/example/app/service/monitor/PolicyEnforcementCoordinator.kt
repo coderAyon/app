@@ -140,8 +140,11 @@ class PolicyEnforcementCoordinator(
             SmartControlVpnService.stop(appContext)
         }
 
+        val effectiveHideMode = policy.effectiveHideAppMode()
+        preferences.setChildHideAppMode(effectiveHideMode)
         AppIconManager.syncLauncherVisibility(
             context = appContext,
+            hideAppMode = effectiveHideMode,
             hideAppIcon = policy.hideAppIcon,
             role = preferences.getRole(),
             isChildPaired = preferences.isChildPaired()

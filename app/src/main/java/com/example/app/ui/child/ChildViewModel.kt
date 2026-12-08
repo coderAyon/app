@@ -16,24 +16,29 @@ import androidx.lifecycle.viewModelScope
 import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.DailyUsageDao
 import com.example.app.data.local.PolicyDao
+import com.example.app.data.local.PolicyEntity
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.data.remote.UsageStatsCollector
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPermissionType
 import com.example.app.domain.model.ChildPolicySyncEvent
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PermissionCheckItem
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
+import com.example.app.service.monitor.AppIconManager
 import com.example.app.service.monitor.BootPinGuard
 import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -136,8 +141,31 @@ class ChildViewModel(
                     }
                 }
                 .collect { event ->
-                    if (event is ChildPolicySyncEvent.UnlinkedByParent) {
-                        childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
+                    when (event) {
+                        is ChildPolicySyncEvent.Updated -> {
+                            val remotePolicy = event.policy
+                            policyDao.upsertRemotePolicyPreservingLocalWindows(
+                                PolicyEntity.fromDomain(remotePolicy)
+                            )
+                            val updatedLocal = policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val effectiveHideMode = updatedLocal.effectiveHideAppMode()
+                            preferences.setChildHideAppMode(effectiveHideMode)
+                            withContext(Dispatchers.IO) {
+                                AppIconManager.syncLauncherVisibility(
+                                    context = appContext,
+                                    hideAppMode = effectiveHideMode,
+                                    hideAppIcon = updatedLocal.hideAppIcon,
+                                    role = preferences.getRole(),
+                                    isChildPaired = preferences.isChildPaired()
+                                )
+                            }
+                        }
+
+                        ChildPolicySyncEvent.UnlinkedByParent -> {
+                            childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
+                        }
+
+                        null -> Unit
                     }
                 }
         }

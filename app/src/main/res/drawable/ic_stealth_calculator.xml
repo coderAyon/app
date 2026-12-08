@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Calculator body -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M30,22h48a8,8 0 0,1 8,8v48a8,8 0 0,1 -8,8H30a8,8 0 0,1 -8,-8V30a8,8 0 0,1 8,-8z" />
+    <!-- Display screen -->
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M32,30h44a3,3 0 0,1 3,3v11a3,3 0 0,1 -3,3H32a3,3 0 0,1 -3,-3V33a3,3 0 0,1 3,-3z" />
+    <!-- Result accent strip on display -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M62,36h12v4h-12z" />
+    <!-- Keypad row 1 -->
+    <path
+        android:fillColor="#475569"
+        android:pathData="M30,54h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H30a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2zM49,54h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H49a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M68,54h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H68a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2z" />
+    <!-- Keypad row 2 -->
+    <path
+        android:fillColor="#475569"
+        android:pathData="M30,70h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H30a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2zM49,70h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H49a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2z" />
+    <!-- Equals highlight button -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M68,70h10a2,2 0 0,1 2,2v8a2,2 0 0,1 -2,2H68a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2z" />
+</vector>

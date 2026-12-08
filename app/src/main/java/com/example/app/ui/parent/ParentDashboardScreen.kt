@@ -58,6 +58,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -83,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
@@ -131,7 +134,7 @@ fun ParentDashboardScreen(
     onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
-    onToggleHideChildApp: (Boolean) -> Unit,
+    onToggleHideChildApp: (Boolean, HideAppMode) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
@@ -294,7 +297,8 @@ fun ParentDashboardScreen(
                                         }
                                     )
                                     if (uiState.selectedChild != null) {
-                                        val isAppHidden = uiState.selectedChild?.policy?.hideAppIcon == true
+                                        val hideMode = uiState.selectedChild?.policy?.effectiveHideAppMode() ?: HideAppMode.VISIBLE
+                                        val isAppHidden = hideMode != HideAppMode.VISIBLE
                                         DropdownMenuItem(
                                             text = { Text("Rename & Device Photo") },
                                             leadingIcon = {
@@ -306,7 +310,15 @@ fun ParentDashboardScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text(if (isAppHidden) "Show Child App" else "Hide Child App") },
+                                            text = {
+                                                Text(
+                                                    when (hideMode) {
+                                                        HideAppMode.VISIBLE -> "Hide Child App"
+                                                        HideAppMode.STEALTH_CALCULATOR -> "Restore ShieldGuard Icon"
+                                                        HideAppMode.HIDDEN_NO_ICON -> "Show Child App"
+                                                    }
+                                                )
+                                            },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = if (isAppHidden) {
@@ -321,7 +333,7 @@ fun ParentDashboardScreen(
                                             onClick = {
                                                 showOverflowMenu = false
                                                 if (isAppHidden) {
-                                                    onToggleHideChildApp(false)
+                                                    onToggleHideChildApp(false, HideAppMode.VISIBLE)
                                                 } else {
                                                     showHideAppConfirmDialog = true
                                                 }
@@ -580,24 +592,102 @@ fun ParentDashboardScreen(
 
     val hideTarget = uiState.selectedChild
     if (showHideAppConfirmDialog && hideTarget != null) {
+        var selectedHideMode by rememberSaveable { mutableStateOf(HideAppMode.STEALTH_CALCULATOR) }
         AlertDialog(
             onDismissRequest = { showHideAppConfirmDialog = false },
             containerColor = SlateCard,
-            title = { Text("Hide app icon on ${hideTarget.policy.deviceName}?") },
+            title = { Text("Hide ShieldGuard on ${hideTarget.policy.deviceName}") },
             text = {
-                Text(
-                    "Disables ShieldGuard's launcher icon in the child device's app drawer (best supported on Android 9 & OEM launchers; stock Android 10+ may still expose a system App Info entry). Tap \"Show Child App\" in this menu anytime to restore it.",
-                    color = TextSecondary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Choose how ShieldGuard disappears from the child's home screen and app drawer:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedHideMode == HideAppMode.STEALTH_CALCULATOR) IndigoSoft else SlateBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedHideMode = HideAppMode.STEALTH_CALCULATOR }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RadioButton(
+                                selected = selectedHideMode == HideAppMode.STEALTH_CALCULATOR,
+                                onClick = { selectedHideMode = HideAppMode.STEALTH_CALCULATOR },
+                                colors = RadioButtonDefaults.colors(selectedColor = EmeraldSafe)
+                            )
+                            Column {
+                                Text(
+                                    text = "Disguise as Calculator (Recommended)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Removes ShieldGuard name & icon on all Android 10–16 phones, replacing it with a working Calculator. Enter your 4-digit PIN + '=' inside Calculator to open.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedHideMode == HideAppMode.HIDDEN_NO_ICON) IndigoSoft else SlateBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedHideMode = HideAppMode.HIDDEN_NO_ICON }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RadioButton(
+                                selected = selectedHideMode == HideAppMode.HIDDEN_NO_ICON,
+                                onClick = { selectedHideMode = HideAppMode.HIDDEN_NO_ICON },
+                                colors = RadioButtonDefaults.colors(selectedColor = IndigoSoft)
+                            )
+                            Column {
+                                Text(
+                                    text = "Remove All Icons (Android ≤9 / Custom)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Removes every launcher icon. Note: stock Android 10–16 automatically shows a fallback App Info icon if no launcher alias exists.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showHideAppConfirmDialog = false
-                        onToggleHideChildApp(true)
+                        onToggleHideChildApp(true, selectedHideMode)
                     }
                 ) {
-                    Text("Hide App", color = IndigoSoft, fontWeight = FontWeight.Bold)
+                    Text("Apply Hide Mode", color = IndigoSoft, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

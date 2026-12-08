@@ -21,6 +21,7 @@ import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.ChildRemoteSyncEvaluator
 import com.example.app.domain.model.DailyLogPoint
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.domain.model.PinHasher
@@ -402,6 +403,7 @@ class FirebaseRepository(
             "doomscrollGuardEnabled" to true,
             "mindfulBreakUntilMs" to 0L,
             "hideAppIcon" to false,
+            "hideAppMode" to HideAppMode.VISIBLE.name,
             "requirePinAfterBoot" to true,
             "blockPowerMenu" to true,
             "lockUpdatedAt" to 0L,
@@ -716,11 +718,21 @@ class FirebaseRepository(
         )
     }
 
-    suspend fun setHideAppIcon(childDeviceId: String, hidden: Boolean): Result<Unit> {
+    suspend fun setHideAppIcon(
+        childDeviceId: String,
+        hidden: Boolean,
+        mode: HideAppMode = if (hidden) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE
+    ): Result<Unit> {
+        val effectiveMode = if (hidden) {
+            if (mode == HideAppMode.VISIBLE) HideAppMode.STEALTH_CALCULATOR else mode
+        } else {
+            HideAppMode.VISIBLE
+        }
         return updateDeviceFields(
             childDeviceId,
             mapOf(
                 "hideAppIcon" to hidden,
+                "hideAppMode" to effectiveMode.name,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -1393,6 +1405,10 @@ class FirebaseRepository(
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
             mindfulBreakUntilMs = doc.getLong("mindfulBreakUntilMs") ?: 0L,
             hideAppIcon = doc.getBoolean("hideAppIcon") ?: false,
+            hideAppMode = HideAppMode.fromRaw(
+                raw = doc.getString("hideAppMode"),
+                fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
+            ),
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,

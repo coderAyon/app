@@ -13,6 +13,7 @@ import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DailyLogPoint
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
@@ -569,14 +570,28 @@ class ParentViewModel(
         }
     }
 
-    fun setHideAppIcon(hidden: Boolean) {
+    fun setHideAppIcon(
+        hidden: Boolean,
+        mode: HideAppMode = if (hidden) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE
+    ) {
         val child = uiState.value.selectedChild ?: return
+        val effectiveMode = if (hidden) {
+            if (mode == HideAppMode.VISIBLE) HideAppMode.STEALTH_CALCULATOR else mode
+        } else {
+            HideAppMode.VISIBLE
+        }
         viewModelScope.launch {
-            firebaseRepository.setHideAppIcon(child.policy.childDeviceId, hidden)
+            firebaseRepository.setHideAppIcon(child.policy.childDeviceId, hidden, effectiveMode)
                 .onSuccess {
                     showBanner(
-                        if (hidden) "Hide App command sent to ${child.policy.deviceName}"
-                        else "Child app icon restored for ${child.policy.deviceName}"
+                        when (effectiveMode) {
+                            HideAppMode.STEALTH_CALCULATOR ->
+                                "Stealth Calculator active — ShieldGuard hidden on ${child.policy.deviceName}"
+                            HideAppMode.HIDDEN_NO_ICON ->
+                                "Zero-icon hide sent to ${child.policy.deviceName}"
+                            HideAppMode.VISIBLE ->
+                                "ShieldGuard icon restored on ${child.policy.deviceName}"
+                        }
                     )
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to update app visibility") }

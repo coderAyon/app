@@ -80,6 +80,20 @@ data class DailyLogPoint(
     val wellbeingScore: Int
 )
 
+enum class HideAppMode {
+    VISIBLE,
+    STEALTH_CALCULATOR,
+    HIDDEN_NO_ICON;
+
+    companion object {
+        fun fromRaw(raw: String?, fallbackHidden: Boolean): HideAppMode {
+            val match = entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+            if (match != null) return match
+            return if (fallbackHidden) STEALTH_CALCULATOR else VISIBLE
+        }
+    }
+}
+
 data class ChildDevicePolicy(
     val childDeviceId: String = "",
     val parentId: String = "",
@@ -105,12 +119,21 @@ data class ChildDevicePolicy(
     val doomscrollGuardEnabled: Boolean = true,
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
+    val hideAppMode: HideAppMode = if (hideAppIcon) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val updatedAt: Long = 0L
 ) {
+    fun effectiveHideAppMode(): HideAppMode {
+        return when {
+            !hideAppIcon -> HideAppMode.VISIBLE
+            hideAppMode == HideAppMode.VISIBLE -> HideAppMode.STEALTH_CALCULATOR
+            else -> hideAppMode
+        }
+    }
+
     fun effectiveBlockedPackages(scheduleStudyActive: Boolean = false): Set<String> {
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
         return if (studyModeEnabled || scheduleStudyActive) {

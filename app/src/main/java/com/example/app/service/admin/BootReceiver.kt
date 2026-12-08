@@ -6,6 +6,8 @@ import android.content.Intent
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.HideAppMode
+import com.example.app.service.monitor.AppIconManager
 import com.example.app.service.monitor.BootPinGuard
 import com.example.app.service.monitor.GuardianForegroundService
 
@@ -18,6 +20,15 @@ class BootReceiver : BroadcastReceiver() {
             prefs.isChildPaired() &&
             prefs.isChildSetupComplete()
         if (!activeChild) return
+
+        val savedHideMode = prefs.getChildHideAppMode()
+        AppIconManager.syncLauncherVisibility(
+            context = context,
+            hideAppMode = savedHideMode,
+            hideAppIcon = savedHideMode != HideAppMode.VISIBLE,
+            role = prefs.getRole(),
+            isChildPaired = prefs.isChildPaired()
+        )
 
         when (action) {
             Intent.ACTION_BOOT_COMPLETED -> {

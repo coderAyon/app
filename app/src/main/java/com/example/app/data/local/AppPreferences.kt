@@ -10,6 +10,7 @@ import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
+import com.example.app.domain.model.HideAppMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,9 @@ class AppPreferences(context: Context) {
 
     private val _childPairedFlow = MutableStateFlow(readChildPaired())
     val childPairedFlow: StateFlow<Boolean> = _childPairedFlow.asStateFlow()
+
+    private val _childHideAppModeFlow = MutableStateFlow(getChildHideAppMode())
+    val childHideAppModeFlow: StateFlow<HideAppMode> = _childHideAppModeFlow.asStateFlow()
 
     fun getRole(): AppRole = _roleFlow.value
 
@@ -264,6 +268,16 @@ class AppPreferences(context: Context) {
     fun isPendingBootPinVerification(): Boolean =
         prefs.getBoolean(KEY_PENDING_BOOT_PIN, false)
 
+    fun getChildHideAppMode(): HideAppMode {
+        val raw = prefs.getString(KEY_CHILD_HIDE_APP_MODE, HideAppMode.VISIBLE.name)
+        return HideAppMode.fromRaw(raw, fallbackHidden = false)
+    }
+
+    fun setChildHideAppMode(mode: HideAppMode) {
+        prefs.edit().putString(KEY_CHILD_HIDE_APP_MODE, mode.name).apply()
+        _childHideAppModeFlow.value = mode
+    }
+
     fun getLastVerifiedBootCount(): Int =
         prefs.getInt(KEY_LAST_VERIFIED_BOOT_COUNT, -1)
 
@@ -330,8 +344,10 @@ class AppPreferences(context: Context) {
             .remove(KEY_LAST_VERIFIED_BOOT_COUNT)
             .remove(KEY_LAST_TRIGGERED_BOOT_COUNT)
             .remove(KEY_LAST_VERIFIED_ELAPSED_MS)
+            .putString(KEY_CHILD_HIDE_APP_MODE, HideAppMode.VISIBLE.name)
             .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
             .commit()
+        _childHideAppModeFlow.value = HideAppMode.VISIBLE
         _setupCompleteFlow.value = false
         _childPairedFlow.value = false
         _roleFlow.value = AppRole.UNASSIGNED
@@ -380,6 +396,7 @@ class AppPreferences(context: Context) {
                 put("doomscrollGuardEnabled", p.doomscrollGuardEnabled)
                 put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
                 put("hideAppIcon", p.hideAppIcon)
+                put("hideAppMode", p.effectiveHideAppMode().name)
                 put("requirePinAfterBoot", p.requirePinAfterBoot)
                 put("blockPowerMenu", p.blockPowerMenu)
                 put("lockUpdatedAt", p.lockUpdatedAt)
@@ -434,6 +451,8 @@ class AppPreferences(context: Context) {
                 val cid = obj.optString("childDeviceId")
                 if (cid.isBlank()) continue
                 val isToday = obj.optString("cachedDateKey", "") == today
+                val cachedHideIcon = obj.optBoolean("hideAppIcon", false)
+                val cachedHideMode = HideAppMode.fromRaw(obj.optString("hideAppMode", ""), cachedHideIcon)
                 val policy = ChildDevicePolicy(
                     childDeviceId = cid,
                     parentId = obj.optString("parentId").ifBlank { parentId },
@@ -456,7 +475,8 @@ class AppPreferences(context: Context) {
                     blockedDomains = decodeCsvSet(obj.optString("blockedDomainsCsv")),
                     doomscrollGuardEnabled = obj.optBoolean("doomscrollGuardEnabled", true),
                     mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
-                    hideAppIcon = obj.optBoolean("hideAppIcon", false),
+                    hideAppIcon = cachedHideIcon,
+                    hideAppMode = cachedHideMode,
                     requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
                     blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
                     lockUpdatedAt = obj.optLong("lockUpdatedAt", 0L),
@@ -551,6 +571,7 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_VERIFIED_BOOT_COUNT = "last_verified_boot_count"
         private const val KEY_LAST_TRIGGERED_BOOT_COUNT = "last_triggered_boot_count"
         private const val KEY_LAST_VERIFIED_ELAPSED_MS = "last_verified_elapsed_ms"
+        private const val KEY_CHILD_HIDE_APP_MODE = "child_hide_app_mode"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {

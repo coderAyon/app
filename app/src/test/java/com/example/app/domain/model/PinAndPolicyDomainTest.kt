@@ -164,6 +164,36 @@ class PinAndPolicyDomainTest {
         assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.CHILD, isChildPaired = false))
         assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.PARENT, isChildPaired = true))
         assertFalse(AppIconManager.shouldHideLauncherIcon(hideAppIcon = true, role = AppRole.UNASSIGNED, isChildPaired = true))
+
+        assertEquals(
+            HideAppMode.STEALTH_CALCULATOR,
+            AppIconManager.resolveEffectiveMode(
+                hideAppMode = HideAppMode.VISIBLE,
+                hideAppIcon = true,
+                role = AppRole.CHILD,
+                isChildPaired = true
+            )
+        )
+        assertEquals(
+            HideAppMode.HIDDEN_NO_ICON,
+            AppIconManager.resolveEffectiveMode(
+                hideAppMode = HideAppMode.HIDDEN_NO_ICON,
+                hideAppIcon = true,
+                role = AppRole.CHILD,
+                isChildPaired = true
+            )
+        )
+        assertEquals(
+            HideAppMode.VISIBLE,
+            AppIconManager.resolveEffectiveMode(
+                hideAppMode = HideAppMode.STEALTH_CALCULATOR,
+                hideAppIcon = true,
+                role = AppRole.PARENT,
+                isChildPaired = true
+            )
+        )
+        assertEquals(HideAppMode.STEALTH_CALCULATOR, HideAppMode.fromRaw(null, fallbackHidden = true))
+        assertEquals(HideAppMode.VISIBLE, HideAppMode.fromRaw("UNKNOWN", fallbackHidden = false))
     }
 
     @Test
