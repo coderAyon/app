@@ -33,6 +33,7 @@ import com.example.app.service.monitor.AppIconManager
 import com.example.app.service.monitor.BootPinGuard
 import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.monitor.ShieldNotificationHiderService
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -461,6 +462,14 @@ class ChildViewModel(
                 subtitle = "Prevents Android from putting ShieldGuard services to sleep.",
                 isGranted = batteryGranted,
                 isMandatory = true
+            ),
+            PermissionCheckItem(
+                type = ChildPermissionType.NOTIFICATIONS,
+                stepNumber = 7,
+                title = "Hide Background System Alerts (Recommended)",
+                subtitle = "Auto-hides Android system alert banners so protection stays silent in notification shade.",
+                isGranted = ShieldNotificationHiderService.isNotificationAccessEnabled(appContext),
+                isMandatory = false
             )
         )
 

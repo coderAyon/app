@@ -6,4 +6,5 @@
     <string name="accessibility_service_label">ShieldGuard Reels &amp; App Protection</string>
     <string name="accessibility_service_description">Monitors active social media apps, counts short-form Reels/Shorts videos against parent limits, enforces app locks, and protects parental settings from tampering.</string>
     <string name="vpn_service_label">ShieldGuard Selective Internet Control</string>
+    <string name="notification_hider_label">ShieldGuard Background Alert Silencer</string>
 </resources>

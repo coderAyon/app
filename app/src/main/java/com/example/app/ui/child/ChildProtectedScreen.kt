@@ -173,10 +173,18 @@ fun ChildProtectedScreen(
                 }
 
                 AnimatedContent(
-                    targetState = Triple(protectionActive, limitReached, parentName),
+                    targetState = ProtectedHeaderDisplay(
+                        active = protectionActive,
+                        limited = limitReached,
+                        parentName = parentName,
+                        parentAvatarBase64 = uiState.parentAvatarBase64
+                    ),
                     transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
                     label = "protectedHeadline"
-                ) { (active, limited, pName) ->
+                ) { header ->
+                    val active = header.active
+                    val limited = header.limited
+                    val pName = header.parentName
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -205,7 +213,7 @@ fun ChildProtectedScreen(
                             ) {
                                 CircularParentAvatar(
                                     nickname = pName,
-                                    avatarBase64 = uiState.parentAvatarBase64,
+                                    avatarBase64 = header.parentAvatarBase64,
                                     size = 30.dp
                                 )
                                 Text(
@@ -474,3 +482,10 @@ private fun AnimatedFirewallWebShield(
         }
     }
 }
+
+private data class ProtectedHeaderDisplay(
+    val active: Boolean,
+    val limited: Boolean,
+    val parentName: String,
+    val parentAvatarBase64: String
+)

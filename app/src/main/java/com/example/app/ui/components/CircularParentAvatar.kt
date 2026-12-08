@@ -73,19 +73,29 @@ object AvatarImageCodec {
 
     private val decodedBitmapCache = android.util.LruCache<String, ImageBitmap>(24)
 
+    fun normalizeBase64Payload(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.substringAfter("base64,", raw).trim()
+    }
+
     private fun cacheKey(base64: String): String = "${base64.length}:${base64.hashCode()}"
 
     fun peekCachedBitmap(base64: String?): ImageBitmap? {
-        if (base64.isNullOrBlank()) return null
-        return decodedBitmapCache.get(cacheKey(base64))
+        val clean = normalizeBase64Payload(base64)
+        if (clean.isEmpty()) return null
+        return decodedBitmapCache.get(cacheKey(clean))
     }
 
     fun decodeBase64ToImageBitmap(base64: String?, maxDimPx: Int = TARGET_SIZE_PX): ImageBitmap? {
-        if (base64.isNullOrBlank()) return null
-        val key = cacheKey(base64)
+        val clean = normalizeBase64Payload(base64)
+        if (clean.isEmpty()) return null
+        val key = cacheKey(clean)
         decodedBitmapCache.get(key)?.let { return it }
         return runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }
+                .recoverCatching { Base64.decode(clean, Base64.URL_SAFE or Base64.NO_WRAP) }
+                .getOrNull() ?: return@runCatching null
+            if (bytes.isEmpty()) return@runCatching null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sampleSize = 1
@@ -93,7 +103,10 @@ object AvatarImageCodec {
             while (maxSide > 0 && maxSide / sampleSize > maxDimPx) {
                 sampleSize *= 2
             }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
             if (decoded != null) {
                 decodedBitmapCache.put(key, decoded)

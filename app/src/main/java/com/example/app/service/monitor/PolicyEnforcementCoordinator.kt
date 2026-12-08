@@ -71,7 +71,9 @@ class PolicyEnforcementCoordinator(
         preferences.setProtectionEnabled(policy.protectionEnabled)
         if (!policy.protectionEnabled) {
             SmartControlVpnService.stop(appContext)
-            overlayLockManager.hideOverlay()
+            if (overlayLockManager.currentMode() != LockOverlayMode.TAMPER_PIN_PROMPT) {
+                overlayLockManager.hideOverlay()
+            }
             lastLockActiveState = false
             bootAlertSentThisSession = false
             return
@@ -160,7 +162,9 @@ class PolicyEnforcementCoordinator(
 
     fun ensureDeviceLockOverlayIfNeeded(policy: ChildDevicePolicy) {
         if (!policy.protectionEnabled) {
-            overlayLockManager.hideOverlay()
+            if (overlayLockManager.currentMode() != LockOverlayMode.TAMPER_PIN_PROMPT) {
+                overlayLockManager.hideOverlay()
+            }
             return
         }
         val now = System.currentTimeMillis()
@@ -185,7 +189,9 @@ class PolicyEnforcementCoordinator(
 
     fun ensureDeviceLockOverlayIfNeededWithoutPolicy() {
         if (!preferences.isProtectionEnabled()) {
-            overlayLockManager.hideOverlay()
+            if (overlayLockManager.currentMode() != LockOverlayMode.TAMPER_PIN_PROMPT) {
+                overlayLockManager.hideOverlay()
+            }
             return
         }
         val fallbackPolicy = ChildDevicePolicy(

@@ -1,6 +1,5 @@
 package com.example.app.ui.child
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -65,6 +64,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -160,12 +160,6 @@ fun ChildSetupWizardScreen(
         onRefreshPermissions()
     }
 
-    val notificationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        onRefreshPermissions()
-    }
-
     val vpnLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -216,11 +210,9 @@ fun ChildSetupWizardScreen(
                 }
             }
             ChildPermissionType.NOTIFICATIONS -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    runCatching {
-                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }.onFailure { openAppInfoSettings(context) }
-                }
+                runCatching {
+                    activityLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }.onFailure { openAppInfoSettings(context) }
             }
         }
     }
@@ -1054,7 +1046,7 @@ private fun permissionIcon(type: ChildPermissionType) = when (type) {
     ChildPermissionType.OVERLAY -> Icons.Rounded.Layers
     ChildPermissionType.VPN -> Icons.Rounded.VpnLock
     ChildPermissionType.BATTERY_OPTIMIZATION -> Icons.Rounded.BatteryChargingFull
-    ChildPermissionType.NOTIFICATIONS -> Icons.Rounded.NotificationsActive
+    ChildPermissionType.NOTIFICATIONS -> Icons.Rounded.NotificationsOff
 }
 
 private fun openAppInfoSettings(context: Context) {

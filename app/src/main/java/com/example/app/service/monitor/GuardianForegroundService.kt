@@ -190,6 +190,12 @@ class GuardianForegroundService : Service() {
                                 PolicyEntity.fromDomain(remotePolicy)
                             )
                             val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            if (updatedLocal.parentNickname.isNotBlank() || updatedLocal.parentAvatarBase64.isNotBlank()) {
+                                container.preferences.setChildParentProfile(
+                                    updatedLocal.parentNickname,
+                                    updatedLocal.parentAvatarBase64
+                                )
+                            }
                             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
                             container.policyEnforcementCoordinator.applyPolicy(
                                 updatedLocal,
@@ -225,6 +231,7 @@ class GuardianForegroundService : Service() {
         telemetryLoopJob?.cancel()
         telemetryLoopJob = serviceScope.launch {
             while (isActive) {
+                clearAllAppNotifications(this@GuardianForegroundService)
                 runCatching { enforceLocalPolicySnapshot() }
                 runCatching { collectAndSyncTelemetryOnce() }
                 delay(TELEMETRY_INTERVAL_MS)
@@ -432,6 +439,11 @@ class GuardianForegroundService : Service() {
                 manager.cancelAll()
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    manager.notificationChannels?.forEach { ch ->
+                        runCatching { manager.deleteNotificationChannel(ch.id) }
+                    }
+                }
                 LEGACY_CHANNEL_IDS.forEach { channelId ->
                     runCatching { manager.deleteNotificationChannel(channelId) }
                 }

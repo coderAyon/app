@@ -92,6 +92,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         val prefs = container.preferences
+        com.example.app.service.monitor.GuardianForegroundService.clearAllAppNotifications(applicationContext)
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
             serviceScope.launch {
                 val policy = container.policyDao.getPolicy()?.toDomain()
@@ -121,18 +122,18 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
+        val protectionPaused = !prefs.isProtectionEnabled()
 
-        if (!prefs.isProtectionEnabled()) {
-            if (eventPkg != "android" && !isSystemOverlayOrInputPackage(eventPkg)) {
-                currentForegroundPackage = eventPkg
-            }
-            if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) {
+        if (protectionPaused) {
+            val currentOverlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
+            if (currentOverlayMode != null &&
+                currentOverlayMode != com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
+            ) {
                 container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
             }
-            return
         }
 
-        if (prefs.isChildSetupComplete() && prefs.isPendingBootPinVerification()) {
+        if (!protectionPaused && prefs.isChildSetupComplete() && prefs.isPendingBootPinVerification()) {
             if (nowElapsed - lastBootGuardCheckElapsedMs >= 400L) {
                 lastBootGuardCheckElapsedMs = nowElapsed
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
@@ -140,11 +141,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
         if (AntiTamperDetector.isPowerMenuPackage(eventPkg)) {
-            handlePowerMenuGuardEvent(event, eventPkg, nowElapsed)
+            if (!protectionPaused) {
+                handlePowerMenuGuardEvent(event, eventPkg, nowElapsed)
+            }
             return
         }
 
-        if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
+        if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive() ||
+            container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+            com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
+        ) {
             return
         }
 
@@ -196,6 +202,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (protectionPaused) return
                 val activePkg = currentForegroundPackage.ifBlank { eventPkg }
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg) ||
                     BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
@@ -230,6 +237,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     return
                 }
 
+                if (protectionPaused) return
+
                 // Periodically evict an already-open app (including Split-Screen windows)
                 val blockTargetPkg = if (eventPkg != "android") eventPkg else activePkg
                 if (nowElapsed - lastForegroundBlockCheckElapsedMs >= FOREGROUND_BLOCK_CHECK_MS) {
@@ -257,6 +266,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                if (protectionPaused) return
                 val activePkg = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
                     eventPkg
                 } else {
@@ -298,7 +308,12 @@ class GuardianAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             if (!policy.protectionEnabled) {
-                container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+                val overlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
+                if (overlayMode != null &&
+                    overlayMode != com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
+                ) {
+                    container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+                }
                 return@launch
             }
             val now = System.currentTimeMillis()

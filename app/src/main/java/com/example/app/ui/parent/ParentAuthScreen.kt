@@ -26,16 +26,19 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
@@ -66,6 +69,7 @@ import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoBright
@@ -73,6 +77,7 @@ import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -84,6 +89,8 @@ fun ParentAuthScreen(
     onRegister: (email: String, password: String, pin: String, nickname: String, avatarBase64: String) -> Unit,
     onCreatePin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
+    onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onClearPinResetError: () -> Unit = {},
     onBackToRoles: () -> Unit,
     onSignOut: () -> Unit,
     onClearAuthError: () -> Unit = {}
@@ -383,6 +390,8 @@ fun ParentAuthScreen(
                 }
 
                 ParentAuthStage.PIN_GATE -> {
+                    var showForgotPinDialog by rememberSaveable { mutableStateOf(false) }
+
                     GuardianCard {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -419,10 +428,171 @@ fun ParentAuthScreen(
                         secondaryActionText = "Sign out & switch account",
                         onSecondaryAction = onSignOut
                     )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            onClearPinResetError()
+                            showForgotPinDialog = true
+                        },
+                        enabled = !uiState.isAuthLoading && !uiState.isResettingPin,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LockReset,
+                            contentDescription = null,
+                            tint = IndigoSoft,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = "Forgot PIN? Reset with Account Password",
+                            color = IndigoSoft,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    if (showForgotPinDialog) {
+                        ForgotPinResetDialog(
+                            initialEmail = uiState.parentEmail,
+                            isLoading = uiState.isResettingPin,
+                            remoteError = uiState.pinResetError,
+                            onDismiss = {
+                                onClearPinResetError()
+                                showForgotPinDialog = false
+                            },
+                            onSubmit = { resetEmail, accountPassword, newPin ->
+                                onResetPinWithPassword(resetEmail, accountPassword, newPin) {
+                                    showForgotPinDialog = false
+                                }
+                            }
+                        )
+                    }
                 }
 
                 ParentAuthStage.AUTHENTICATED -> Unit
             }
         }
     }
+}
+
+@Composable
+private fun ForgotPinResetDialog(
+    initialEmail: String,
+    isLoading: Boolean,
+    remoteError: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (email: String, password: String, newPin: String) -> Unit
+) {
+    var resetEmail by rememberSaveable(initialEmail) { mutableStateOf(initialEmail) }
+    var accountPassword by rememberSaveable { mutableStateOf("") }
+    var newPin by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val activeError = localError ?: remoteError
+
+    AlertDialog(
+        onDismissRequest = { if (!isLoading) onDismiss() },
+        containerColor = SlateCard,
+        title = { Text("Reset Parent PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Verify your Firebase account password to set a new 4-digit PIN (automatically syncs to paired child phones).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                OutlinedTextField(
+                    value = resetEmail,
+                    onValueChange = { resetEmail = it; localError = null },
+                    label = { Text("Account Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = accountPassword,
+                    onValueChange = { accountPassword = it; localError = null },
+                    label = { Text("Account Password") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { input ->
+                        newPin = input.filter { it.isDigit() }.take(4)
+                        localError = null
+                    },
+                    label = { Text("New 4-Digit PIN") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { input ->
+                        confirmPin = input.filter { it.isDigit() }.take(4)
+                        localError = null
+                    },
+                    label = { Text("Confirm 4-Digit PIN") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!activeError.isNullOrBlank()) {
+                    Text(
+                        text = activeError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonAlert
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isLoading,
+                onClick = {
+                    when {
+                        resetEmail.isBlank() -> localError = "Enter your account email."
+                        accountPassword.length < 6 -> localError = "Password must be at least 6 characters."
+                        newPin.length != 4 -> localError = "Enter a 4-digit numeric PIN."
+                        newPin != confirmPin -> localError = "PIN entries do not match."
+                        else -> onSubmit(resetEmail.trim(), accountPassword, newPin)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Reset & Unlock", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isLoading, onClick = onDismiss) {
+                Text("Cancel", color = TextPrimary)
+            }
+        }
+    )
 }

@@ -30,6 +30,7 @@ import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.WellbeingScorer
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -229,6 +230,86 @@ class FirebaseRepository(
         }
     }
 
+    suspend fun pullParentProfileFromCloudIfAvailable(parentId: String): Pair<String, String> {
+        if (parentId.isBlank()) {
+            return preferences.getEffectiveParentDisplayName() to preferences.getParentAvatarBase64()
+        }
+        val db = firestore() ?: return preferences.getEffectiveParentDisplayName() to preferences.getParentAvatarBase64()
+        val userDoc = withTimeoutOrNull(5_000L) {
+            runCatching { db.collection(COLLECTION_USERS).document(parentId).get(Source.SERVER).await() }.getOrNull()
+                ?: runCatching { db.collection(COLLECTION_USERS).document(parentId).get(Source.CACHE).await() }.getOrNull()
+        }
+        val cloudNick = userDoc?.getString("parentNickname")?.trim().orEmpty()
+        val cloudAvatar = userDoc?.getString("parentAvatarBase64")?.trim().orEmpty()
+        val finalNick = cloudNick.ifBlank { preferences.getParentNickname() }
+        val finalAvatar = cloudAvatar.ifBlank { preferences.getParentAvatarBase64() }
+        if (cloudNick.isNotBlank()) preferences.setParentNickname(cloudNick)
+        if (cloudAvatar.isNotBlank()) preferences.setParentAvatarBase64(cloudAvatar)
+        return finalNick.ifBlank { preferences.getEffectiveParentDisplayName() } to finalAvatar
+    }
+
+    suspend fun syncParentProfileToPairedDevices(
+        parentId: String,
+        nickname: String,
+        avatarBase64: String
+    ): Result<Unit> = runCatching {
+        if (parentId.isBlank()) return@runCatching
+        val db = firestore() ?: return@runCatching
+        val cleanNick = nickname.trim().ifBlank { preferences.getEffectiveParentDisplayName() }
+        val now = System.currentTimeMillis()
+        withTimeout(10_000L) {
+            val pairedDevices = db.collection(COLLECTION_DEVICES)
+                .whereEqualTo("parentId", parentId)
+                .get()
+                .await()
+            for (doc in pairedDevices.documents) {
+                runCatching {
+                    doc.reference.update(
+                        mapOf(
+                            "parentNickname" to cleanNick,
+                            "parentAvatarBase64" to avatarBase64,
+                            "updatedAt" to now
+                        )
+                    ).await()
+                }
+            }
+        }
+    }
+
+    suspend fun verifyPasswordAndResetParentPin(
+        emailInput: String,
+        password: String,
+        newPin: String
+    ): Result<Pair<String, String>> = runCatching {
+        require(PinHasher.isValidPinFormat(newPin)) { "New PIN must be 4 digits" }
+        require(password.length >= 6) { "Enter your account password (at least 6 characters)" }
+        val firebaseAuth = auth() ?: error("Firebase Auth is not initialized")
+        val targetEmail = emailInput.trim().ifBlank { preferences.getParentEmail().trim() }
+        require(targetEmail.isNotBlank()) { "Account email is required to verify your identity" }
+
+        val currentUser = firebaseAuth.currentUser
+        val uid = if (currentUser != null &&
+            currentUser.email.equals(targetEmail, ignoreCase = true)
+        ) {
+            val cred = EmailAuthProvider.getCredential(targetEmail, password)
+            withTimeout(10_000L) {
+                currentUser.reauthenticate(cred).await()
+            }
+            currentUser.uid
+        } else {
+            val authRes = withTimeout(10_000L) {
+                firebaseAuth.signInWithEmailAndPassword(targetEmail, password).await()
+            }
+            authRes.user?.uid ?: error("Verification succeeded without user ID")
+        }
+
+        preferences.setParentId(uid)
+        preferences.setParentEmail(targetEmail)
+        val pinHash = saveParentPin(uid, newPin).getOrThrow()
+        pullParentProfileFromCloudIfAvailable(uid)
+        uid to pinHash
+    }
+
     fun signOutParent() {
         runCatching { auth()?.signOut() }
         preferences.clearParentSession()
@@ -240,6 +321,14 @@ class FirebaseRepository(
         val now = System.currentTimeMillis()
         val expiresAt = now + PAIRING_CODE_TTL_MS
         var finalCode = ""
+
+        val (effectiveNickname, effectiveAvatar) = if (
+            preferences.getParentAvatarBase64().isBlank() || preferences.getParentNickname().isBlank()
+        ) {
+            pullParentProfileFromCloudIfAvailable(parentId)
+        } else {
+            preferences.getEffectiveParentDisplayName() to preferences.getParentAvatarBase64()
+        }
 
         try {
             withTimeout(12_000L) {
@@ -263,8 +352,8 @@ class FirebaseRepository(
                                     "code" to candidate,
                                     "parentId" to parentId,
                                     "parentPinHash" to pinHash,
-                                    "parentNickname" to preferences.getEffectiveParentDisplayName(),
-                                    "parentAvatarBase64" to preferences.getParentAvatarBase64(),
+                                    "parentNickname" to effectiveNickname,
+                                    "parentAvatarBase64" to effectiveAvatar,
                                     "createdAt" to now,
                                     "expiresAt" to expiresAt,
                                     "used" to false,

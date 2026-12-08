@@ -297,4 +297,32 @@ class PinAndPolicyDomainTest {
         assertTrue(SecurityAlertType.entries.contains(SecurityAlertType.DEVICE_LINKED))
         assertTrue(SecurityAlertType.entries.contains(SecurityAlertType.DEVICE_UNLINKED))
     }
+
+    @Test
+    fun `notification hider suppresses own package and Android overlay or background system notices`() {
+        assertTrue(
+            com.example.app.service.monitor.ShieldNotificationHiderService.shouldHidePosting(
+                postingPackage = "com.example.app",
+                ownPackage = "com.example.app",
+                title = "System Network Service",
+                body = "Connection optimization active"
+            )
+        )
+        assertTrue(
+            com.example.app.service.monitor.ShieldNotificationHiderService.shouldHidePosting(
+                postingPackage = "android",
+                ownPackage = "com.example.app",
+                title = "ShieldGuard is displaying over other apps",
+                body = "Tap to manage"
+            )
+        )
+        assertFalse(
+            com.example.app.service.monitor.ShieldNotificationHiderService.shouldHidePosting(
+                postingPackage = "com.whatsapp",
+                ownPackage = "com.example.app",
+                title = "Message from Friend",
+                body = "Hello!"
+            )
+        )
+    }
 }

@@ -52,6 +52,8 @@ data class ParentUiState(
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
     val pinError: String? = null,
+    val isResettingPin: Boolean = false,
+    val pinResetError: String? = null,
     val pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
     val selectedChildId: String = "",
     val pairingSession: PairingCodeSession? = null,
@@ -253,10 +255,32 @@ class ParentViewModel(
             }
         }
 
+        // Keep Parent profile photo & nickname in sync from cloud and onto all paired child devices
+        viewModelScope.launch {
+            var lastCloudPulledPid = ""
+            parentIdFlow.collect { pid ->
+                if (pid.isBlank()) {
+                    lastCloudPulledPid = ""
+                    return@collect
+                }
+                if (pid != lastCloudPulledPid) {
+                    lastCloudPulledPid = pid
+                    val (nick, avatar) = firebaseRepository.pullParentProfileFromCloudIfAvailable(pid)
+                    _localState.update { state ->
+                        state.copy(
+                            parentNickname = nick.ifBlank { state.parentNickname },
+                            parentAvatarBase64 = avatar.ifBlank { state.parentAvatarBase64 }
+                        )
+                    }
+                }
+            }
+        }
+
         // Observe device additions & removals to surface Phone Linked / Phone Unlinked notifications inside Bell sheet
         viewModelScope.launch {
             var lastTrackedPid = ""
             var settledAfterEmpty = false
+            var lastProfileSyncSignature = ""
             remoteDevicesBaseFlow.collect { devices ->
                 val pid = parentIdFlow.value
                 if (pid.isBlank()) {
@@ -348,6 +372,25 @@ class ParentViewModel(
 
                 if (currentMap != savedMap) {
                     preferences.saveKnownDeviceNames(pid, currentMap)
+                }
+
+                if (devices.isNotEmpty()) {
+                    val myNick = preferences.getEffectiveParentDisplayName()
+                    val myAvatar = preferences.getParentAvatarBase64()
+                    val needsProfilePush = devices.any { dev ->
+                        (myNick.isNotBlank() && dev.policy.parentNickname != myNick) ||
+                            (myAvatar.isNotBlank() && dev.policy.parentAvatarBase64 != myAvatar)
+                    }
+                    val profileSig = "$pid|$myNick|${myAvatar.hashCode()}|" +
+                        devices.joinToString(",") {
+                            "${it.policy.childDeviceId}:${it.policy.parentNickname}:${it.policy.parentAvatarBase64.hashCode()}"
+                        }
+                    if (needsProfilePush && profileSig != lastProfileSyncSignature) {
+                        lastProfileSyncSignature = profileSig
+                        launch {
+                            firebaseRepository.syncParentProfileToPairedDevices(pid, myNick, myAvatar)
+                        }
+                    }
                 }
             }
         }
@@ -605,6 +648,111 @@ class ParentViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun clearPinResetError() {
+        _localState.update { it.copy(pinResetError = null) }
+    }
+
+    fun changePinWithCurrentPin(
+        currentPin: String,
+        newPin: String,
+        onCompleted: () -> Unit = {}
+    ) {
+        if (_localState.value.isResettingPin) return
+        if (!PinHasher.isValidPinFormat(currentPin)) {
+            _localState.update { it.copy(pinResetError = "Enter your current 4-digit PIN.") }
+            return
+        }
+        if (!PinHasher.isValidPinFormat(newPin)) {
+            _localState.update { it.copy(pinResetError = "New PIN must be 4 numeric digits.") }
+            return
+        }
+        val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
+        if (pid.isBlank()) {
+            _localState.update { it.copy(pinResetError = "Parent account is not signed in.") }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isResettingPin = true, pinResetError = null) }
+            val localHash = preferences.getParentPinHash()
+            val expectedHash = localHash.ifBlank { firebaseRepository.fetchParentPinHash(pid).orEmpty() }
+            if (expectedHash.isBlank() || !PinHasher.verifyPin(currentPin, pid, expectedHash)) {
+                _localState.update {
+                    it.copy(
+                        isResettingPin = false,
+                        pinResetError = "Current 4-digit PIN is incorrect."
+                    )
+                }
+                return@launch
+            }
+            firebaseRepository.saveParentPin(pid, newPin)
+                .onSuccess {
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = null,
+                            pinError = null
+                        )
+                    }
+                    showBanner("Parent PIN updated & synced to child devices")
+                    onCompleted()
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = err.localizedMessage ?: "Failed to update Parent PIN"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun resetPinWithAccountPassword(
+        email: String,
+        password: String,
+        newPin: String,
+        onCompleted: () -> Unit = {}
+    ) {
+        if (_localState.value.isResettingPin) return
+        if (password.length < 6) {
+            _localState.update { it.copy(pinResetError = "Enter your account password (min 6 characters).") }
+            return
+        }
+        if (!PinHasher.isValidPinFormat(newPin)) {
+            _localState.update { it.copy(pinResetError = "New PIN must be 4 numeric digits.") }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isResettingPin = true, pinResetError = null) }
+            firebaseRepository.verifyPasswordAndResetParentPin(email, password, newPin)
+                .onSuccess { (uid, _) ->
+                    parentIdFlow.value = uid
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = null,
+                            pinError = null,
+                            parentId = uid,
+                            parentEmail = preferences.getParentEmail(),
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
+                            authStage = ParentAuthStage.AUTHENTICATED
+                        )
+                    }
+                    showBanner("Parent PIN reset & synced to child devices!")
+                    onCompleted()
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = err.localizedMessage ?: "Password verification failed"
+                        )
+                    }
+                }
         }
     }
 

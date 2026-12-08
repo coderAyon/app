@@ -34,6 +34,7 @@ import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.HideAppMode
 import com.example.app.service.monitor.AppIconManager
+import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.ui.child.ChildPairingScreen
 import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         val container = (application as GuardianApplication).container
+        GuardianForegroundService.clearAllAppNotifications(this)
         val launchedFromStealth = AppIconManager.isLaunchedFromStealthAlias(intent)
         setContent {
             ShieldGuardTheme {
@@ -149,6 +151,8 @@ private fun ShieldGuardAppRoot(
                             onRegister = parentVm::register,
                             onCreatePin = parentVm::createParentPin,
                             onVerifyPin = parentVm::verifyParentPin,
+                            onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
+                            onClearPinResetError = parentVm::clearPinResetError,
                             onBackToRoles = parentVm::switchRoleWithoutSignOut,
                             onSignOut = parentVm::signOutAndSwitchRole,
                             onClearAuthError = parentVm::clearAuthError
@@ -189,6 +193,9 @@ private fun ShieldGuardAppRoot(
                             onToggleRequirePinAfterBoot = parentVm::setRequirePinAfterBoot,
                             onToggleBlockPowerMenu = parentVm::setBlockPowerMenu,
                             onUnlinkChild = parentVm::unlinkSelectedChild,
+                            onChangePinWithCurrentPin = parentVm::changePinWithCurrentPin,
+                            onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
+                            onClearPinResetError = parentVm::clearPinResetError,
                             onDismissBanner = parentVm::dismissBanner,
                             onSwitchRole = parentVm::switchRoleWithoutSignOut,
                             onSignOut = parentVm::signOutAndSwitchRole
