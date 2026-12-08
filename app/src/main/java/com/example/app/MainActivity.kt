@@ -183,6 +183,7 @@ private fun ShieldGuardAppRoot(
                             onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
                             onToggleDoomscrollGuard = parentVm::setDoomscrollGuard,
                             onApplyReelsLimit = parentVm::applyReelsLimit,
+                            onSetAppReelsLimit = parentVm::setAppReelsLimit,
                             onToggleAppLock = parentVm::toggleAppLock,
                             onToggleInternetKillSwitch = parentVm::toggleInternetKillSwitch,
                             onUpdateDnsShield = parentVm::updateDnsShield,

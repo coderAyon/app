@@ -345,4 +345,39 @@ class PinAndPolicyDomainTest {
         assertTrue("youtube.com" in youtubeBlockedPolicy.effectiveBlockedDomains())
         assertTrue("googlevideo.com" in youtubeBlockedPolicy.effectiveBlockedDomains())
     }
+
+    @Test
+    fun `per-app custom reels limits enforce individual caps and IntMapCodec preserves canonical aliases`() {
+        val rawLimits = mapOf(
+            "com.facebook.lite" to 50,
+            "com.google.android.youtube" to 25
+        )
+        val encoded = IntMapCodec.encode(rawLimits)
+        val decoded = IntMapCodec.decode(encoded)
+        assertEquals(mapOf("com.facebook.katana" to 50, "com.google.android.youtube" to 25), decoded)
+
+        val policy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            reelsLimit = 100,
+            perAppReelsLimits = decoded
+        )
+        assertEquals(25, policy.effectiveReelsLimitForPackage("com.google.android.youtube"))
+        assertEquals(50, policy.effectiveReelsLimitForPackage("com.facebook.katana"))
+        assertEquals(50, policy.effectiveReelsLimitForPackage("com.facebook.lite"))
+        assertEquals(100, policy.effectiveReelsLimitForPackage("com.instagram.android"))
+
+        val perAppCounts = mapOf(
+            "com.google.android.youtube" to 25,
+            "com.facebook.katana" to 12,
+            "com.instagram.android" to 60
+        )
+        assertEquals(25, policy.currentReelsCountForApp("com.google.android.youtube", 97, perAppCounts))
+        assertEquals(12, policy.currentReelsCountForApp("com.facebook.katana", 97, perAppCounts))
+        assertEquals(97, policy.currentReelsCountForApp("com.instagram.android", 97, perAppCounts))
+
+        assertTrue(policy.isReelsLimitExceededForApp("com.google.android.youtube", 97, perAppCounts))
+        assertFalse(policy.isReelsLimitExceededForApp("com.facebook.katana", 97, perAppCounts))
+        assertFalse(policy.isReelsLimitExceededForApp("com.instagram.android", 97, perAppCounts))
+    }
 }

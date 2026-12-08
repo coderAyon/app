@@ -11,8 +11,10 @@ import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.IntMapCodec
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -416,6 +418,7 @@ class AppPreferences(context: Context) {
                 put("phoneFinish", p.phoneFinish)
                 put("devicePhotoBase64", p.devicePhotoBase64)
                 put("reelsLimit", p.reelsLimit)
+                put("perAppReelsLimitsJson", IntMapCodec.encode(p.perAppReelsLimits))
                 put("isDeviceLocked", p.isDeviceLocked)
                 put("studyModeEnabled", p.studyModeEnabled)
                 put("cutAllSocialInternet", p.cutAllSocialInternet)
@@ -436,6 +439,12 @@ class AppPreferences(context: Context) {
                 put("schedulesJson", ScheduleCodec.encode(p.schedules))
                 put("pairedAt", p.pairedAt)
                 put("dailyReelsCount", item.dailyReelsCount)
+                put("perAppReelsCountsJson", IntMapCodec.encode(item.perAppReelsCount))
+                val installedObj = JSONObject()
+                for ((pkg, label) in item.installedApps) {
+                    installedObj.put(pkg, label)
+                }
+                put("installedAppsJson", installedObj)
                 put("totalScreenTimeMs", item.totalScreenTimeMs)
                 put("wellbeingScore", item.wellbeingScore)
                 put("lastTelemetryAt", item.lastTelemetryAt)
@@ -495,6 +504,7 @@ class AppPreferences(context: Context) {
                     phoneFinish = obj.optString("phoneFinish"),
                     devicePhotoBase64 = obj.optString("devicePhotoBase64"),
                     reelsLimit = obj.optInt("reelsLimit", 100).coerceIn(1, 500),
+                    perAppReelsLimits = IntMapCodec.decode(obj.optString("perAppReelsLimitsJson")),
                     isDeviceLocked = obj.optBoolean("isDeviceLocked", false),
                     studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
                     cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
@@ -550,11 +560,30 @@ class AppPreferences(context: Context) {
                         )
                     }
                 }
+                val cachedPerAppReels = if (isToday) {
+                    IntMapCodec.decode(obj.optString("perAppReelsCountsJson"))
+                } else {
+                    emptyMap()
+                }
+                val cachedInstalledApps = LinkedHashMap<String, String>()
+                val installedObj = obj.optJSONObject("installedAppsJson")
+                if (installedObj != null) {
+                    val keys = installedObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = installedObj.optString(k, "")
+                        if (k.isNotBlank() && v.isNotBlank()) {
+                            cachedInstalledApps[SocialAppCatalog.canonicalPackageFor(k)] = v
+                        }
+                    }
+                }
                 result.add(
                     ChildDeviceDashboardState(
                         policy = policy,
                         presence = presence,
                         dailyReelsCount = if (isToday) obj.optInt("dailyReelsCount", 0) else 0,
+                        perAppReelsCount = cachedPerAppReels,
+                        installedApps = cachedInstalledApps,
                         totalScreenTimeMs = if (isToday) obj.optLong("totalScreenTimeMs", 0L) else 0L,
                         socialAppUsageMs = cachedSocialUsage,
                         appNetworkStats = cachedNetStats,

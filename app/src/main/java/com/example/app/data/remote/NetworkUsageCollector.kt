@@ -70,16 +70,18 @@ class NetworkUsageCollector(
             entry.mobileBytes += mobile
         }
 
-        // Guarantee canonical social & short-video apps plus discovered launchable user apps appear for toggle control
+        // Only add catalog & user monitored apps that are ACTUALLY installed on this child device
         for (socialApp in SocialAppCatalog.entriesList) {
-            mergedByPackage.putIfAbsent(
-                socialApp.primaryPackage,
-                MutableUsage(
-                    packageName = socialApp.primaryPackage,
-                    appName = socialApp.displayName,
-                    isSocial = true
+            if (usageStatsCollector.isPackageInstalledOnDevice(socialApp.primaryPackage)) {
+                mergedByPackage.putIfAbsent(
+                    socialApp.primaryPackage,
+                    MutableUsage(
+                        packageName = socialApp.primaryPackage,
+                        appName = socialApp.displayName,
+                        isSocial = true
+                    )
                 )
-            )
+            }
         }
 
         for ((installedPkg, installedLabel) in usageStatsCollector.listInstalledUserPackages()) {
@@ -160,13 +162,15 @@ class NetworkUsageCollector(
     private fun defaultSocialPlaceholders(): List<AppNetworkStats> {
         val merged = LinkedHashMap<String, AppNetworkStats>()
         for (app in SocialAppCatalog.entriesList) {
-            merged[app.primaryPackage] = AppNetworkStats(
-                packageName = app.primaryPackage,
-                appName = app.displayName,
-                wifiBytes = 0L,
-                mobileBytes = 0L,
-                isSocialApp = true
-            )
+            if (usageStatsCollector.isPackageInstalledOnDevice(app.primaryPackage)) {
+                merged[app.primaryPackage] = AppNetworkStats(
+                    packageName = app.primaryPackage,
+                    appName = app.displayName,
+                    wifiBytes = 0L,
+                    mobileBytes = 0L,
+                    isSocialApp = true
+                )
+            }
         }
         for ((pkg, label) in usageStatsCollector.listInstalledUserPackages()) {
             merged.putIfAbsent(

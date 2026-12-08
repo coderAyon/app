@@ -147,6 +147,7 @@ fun ParentDashboardScreen(
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean) -> Unit,
     onApplyReelsLimit: (Int) -> Unit,
+    onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
     onToggleAppLock: (String, Boolean) -> Unit,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
     onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
@@ -535,6 +536,7 @@ fun ParentDashboardScreen(
                             1 -> SocialControlTab(
                                 child = activeChild,
                                 onApplyReelsLimit = onApplyReelsLimit,
+                                onSetAppReelsLimit = onSetAppReelsLimit,
                                 onToggleAppLock = onToggleAppLock
                             )
                             2 -> NetworkMonitorTab(

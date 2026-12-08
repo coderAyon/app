@@ -130,7 +130,8 @@ class PolicyEnforcementCoordinator(
         lastLockActiveState = shouldLockDevice
 
         if (overlayLockManager.currentMode() == LockOverlayMode.REELS_LIMIT_REACHED &&
-            dailyReelsCount < policy.reelsLimit
+            dailyReelsCount < policy.reelsLimit &&
+            policy.perAppReelsLimits.isEmpty()
         ) {
             overlayLockManager.hideOverlay()
         }

@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.IntMapCodec
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.ScheduleType
 import org.json.JSONArray
@@ -45,6 +46,7 @@ data class PolicyEntity(
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
     val schedulesJson: String = "",
+    val perAppReelsLimitsJson: String = "{}",
     val updatedAt: Long
 ) {
     fun toDomain(): ChildDevicePolicy {
@@ -81,6 +83,7 @@ data class PolicyEntity(
             blockPowerMenu = blockPowerMenu,
             lockUpdatedAt = lockUpdatedAt,
             schedules = ScheduleCodec.decode(schedulesJson),
+            perAppReelsLimits = IntMapCodec.decode(perAppReelsLimitsJson),
             updatedAt = updatedAt
         )
     }
@@ -123,6 +126,7 @@ data class PolicyEntity(
                 blockPowerMenu = policy.blockPowerMenu,
                 lockUpdatedAt = policy.lockUpdatedAt,
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
+                perAppReelsLimitsJson = IntMapCodec.encode(policy.perAppReelsLimits),
                 updatedAt = policy.updatedAt
             )
         }

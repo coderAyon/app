@@ -28,7 +28,7 @@ import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
-import com.example.app.domain.model.SocialApp
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.WellbeingScorer
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -528,6 +528,9 @@ class FirebaseRepository(
             "parentAvatarBase64" to policy.parentAvatarBase64,
             "parentPinHash" to policy.parentPinHash,
             "reelsLimit" to policy.reelsLimit,
+            "perAppReelsLimits" to policy.perAppReelsLimits,
+            "perAppReelsCount" to emptyMap<String, Int>(),
+            "installedMonitoredApps" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
             "cutAllSocialInternet" to false,
@@ -744,6 +747,35 @@ class FirebaseRepository(
             childDeviceId,
             mapOf(
                 "reelsLimit" to clamped,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setAppReelsLimit(
+        childDeviceId: String,
+        packageName: String,
+        limit: Int?,
+        currentLimits: Map<String, Int> = emptyMap()
+    ): Result<Unit> {
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName.trim())
+        val updated = LinkedHashMap<String, Int>()
+        for ((k, v) in currentLimits) {
+            val cleanKey = SocialAppCatalog.canonicalPackageFor(k.trim())
+            if (cleanKey.isNotBlank() && v > 0) {
+                updated[cleanKey] = v.coerceIn(1, 500)
+            }
+        }
+        if (limit == null) {
+            updated.remove(canonical)
+            updated.remove(packageName.trim())
+        } else if (canonical.isNotBlank()) {
+            updated[canonical] = limit.coerceIn(1, 500)
+        }
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "perAppReelsLimits" to updated,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -1226,7 +1258,8 @@ class FirebaseRepository(
         isCharging: Boolean,
         activeAppPackage: String,
         activeAppName: String,
-        extraAppUsageMs: Map<String, Long> = emptyMap()
+        extraAppUsageMs: Map<String, Long> = emptyMap(),
+        installedApps: Map<String, String> = emptyMap()
     ): Result<Unit> = runCatching {
         if (!preferences.isChildPaired() || !isOnline()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
@@ -1256,24 +1289,23 @@ class FirebaseRepository(
             )
         }
 
+        val perAppReelsMap = dailyUsage.perAppReelsMap()
         val hw = preferences.readDeviceHardwareSnapshot()
         val summaryUpdate = mutableMapOf<String, Any>(
             "currentDateKey" to dateKey,
             "dailyReelsCount" to dailyUsage.dailyReelsCount,
+            "perAppReelsCount" to perAppReelsMap,
             "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
             "doomscrollBursts" to dailyUsage.doomscrollBursts,
             "wellbeingScore" to wellbeingScore,
             "networkStats" to serializedNetwork,
+            "socialAppUsageMs" to if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap,
             "activeAppPackage" to activeAppPackage,
             "activeAppName" to activeAppName,
             "lastTelemetryAt" to now
         )
-        if (extraAppUsageMs.isNotEmpty()) {
-            summaryUpdate["socialAppUsageMs"] = fullSocialMap
-        } else {
-            for ((pkg, ms) in baseSocialMap) {
-                summaryUpdate["socialAppUsageMs.$pkg"] = ms
-            }
+        if (installedApps.isNotEmpty()) {
+            summaryUpdate["installedMonitoredApps"] = installedApps
         }
         if (batteryLevel in 0..100) {
             summaryUpdate["batteryLevel"] = batteryLevel
@@ -1292,6 +1324,7 @@ class FirebaseRepository(
             val logPayload = mutableMapOf<String, Any>(
                 "date" to dateKey,
                 "dailyReelsCount" to dailyUsage.dailyReelsCount,
+                "perAppReelsCount" to perAppReelsMap,
                 "totalScreenTimeMs" to dailyUsage.totalScreenTimeMs,
                 "doomscrollBursts" to dailyUsage.doomscrollBursts,
                 "wellbeingScore" to wellbeingScore,
@@ -1537,6 +1570,7 @@ class FirebaseRepository(
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits")
         val schedulesJson = doc.getString("schedulesJson").orEmpty()
 
         return ChildDevicePolicy(
@@ -1553,6 +1587,7 @@ class FirebaseRepository(
             parentAvatarBase64 = doc.getString("parentAvatarBase64").orEmpty(),
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 100L).toInt().coerceIn(1, 500),
+            perAppReelsLimits = perAppReelsLimits,
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
             cutAllSocialInternet = doc.getBoolean("cutAllSocialInternet") ?: false,
@@ -1589,6 +1624,8 @@ class FirebaseRepository(
             (lastTelemetryAt > 0L && AppPreferences.todayDateKey(lastTelemetryAt) == todayKey)
 
         val reelsCount = if (isToday) (doc.getLong("dailyReelsCount") ?: 0L).toInt() else 0
+        val perAppReelsCount = if (isToday) parseIntMapField(doc, "perAppReelsCount") else emptyMap()
+        val installedApps = parseStringMapField(doc, "installedMonitoredApps")
         val totalScreenTime = if (isToday) (doc.getLong("totalScreenTimeMs") ?: 0L) else 0L
 
         val rawSocialMap = doc.get("socialAppUsageMs") as? Map<*, *>
@@ -1596,13 +1633,9 @@ class FirebaseRepository(
             if (isToday && rawSocialMap != null) {
                 for ((k, v) in rawSocialMap) {
                     val pkg = k as? String ?: continue
-                    val value = (v as? Number)?.toLong() ?: 0L
-                    put(pkg, value)
-                }
-            }
-            for (app in SocialApp.entries) {
-                if (!containsKey(app.primaryPackage)) {
-                    put(app.primaryPackage, 0L)
+                    val value = (v as? Number)?.toLong() ?: continue
+                    val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+                    put(canonical, maxOf(this[canonical] ?: 0L, value))
                 }
             }
         }
@@ -1653,12 +1686,42 @@ class FirebaseRepository(
             policy = policy,
             presence = presence,
             dailyReelsCount = reelsCount,
+            perAppReelsCount = perAppReelsCount,
+            installedApps = installedApps,
             totalScreenTimeMs = totalScreenTime,
             socialAppUsageMs = socialUsage,
             appNetworkStats = networkStats,
             wellbeingScore = wellbeingScore,
             lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L
         )
+    }
+
+    private fun parseIntMapField(doc: DocumentSnapshot, field: String): Map<String, Int> {
+        val raw = doc.get(field) as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, Int>()
+        for ((k, v) in raw) {
+            val key = (k as? String)?.trim().orEmpty()
+            val value = (v as? Number)?.toInt() ?: continue
+            if (key.isNotBlank() && value > 0) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(key)
+                out[canonical] = maxOf(out[canonical] ?: 0, value)
+            }
+        }
+        return out
+    }
+
+    private fun parseStringMapField(doc: DocumentSnapshot, field: String): Map<String, String> {
+        val raw = doc.get(field) as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in raw) {
+            val key = (k as? String)?.trim().orEmpty()
+            val value = (v as? String)?.trim().orEmpty()
+            if (key.isNotBlank() && value.isNotBlank()) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(key)
+                out[canonical] = value
+            }
+        }
+        return out
     }
 
     companion object {

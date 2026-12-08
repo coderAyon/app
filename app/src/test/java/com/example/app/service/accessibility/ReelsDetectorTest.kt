@@ -293,4 +293,57 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `counts API 28+ scrollDeltaY when scrollY is zero and preserves 45s sticky Reels context`() {
+        val shortsNoRemix = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Dislike", "Comment", "Subscribe"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = shortsNoRemix,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 1_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 1280
+            )
+        )
+
+        // Watching a 25s Reel causes UI controls to fade out on Facebook Litho trees;
+        // sticky context up to 45s must allow the next scroll to still count.
+        val fbInitial = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "Original audio"),
+            classNames = listOf("com.facebook.litho.widget.LithoRecyclerView")
+        )
+        assertTrue(
+            detector.updateConfirmedContext("com.facebook.katana", fbInitial, nowElapsedMs = 10_000L)
+        )
+        val fbFadedControls = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = emptyList(),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbFadedControls,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 1,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 36_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 980
+            )
+        )
+    }
 }

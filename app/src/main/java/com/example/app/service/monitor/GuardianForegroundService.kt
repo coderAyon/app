@@ -315,6 +315,7 @@ class GuardianForegroundService : Service() {
         }
 
         if (!container.preferences.isChildPaired()) return@withLock
+        val installedApps = container.usageStatsCollector.listInstalledMonitoredPackages()
         container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
@@ -325,7 +326,8 @@ class GuardianForegroundService : Service() {
             isCharging = isCharging,
             activeAppPackage = screenSnapshot.currentForegroundPackage,
             activeAppName = effectiveAppName,
-            extraAppUsageMs = screenSnapshot.packageUsageMs
+            extraAppUsageMs = screenSnapshot.packageUsageMs,
+            installedApps = installedApps
         )
     }
 

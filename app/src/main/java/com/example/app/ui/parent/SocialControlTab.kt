@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -42,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +75,9 @@ import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
@@ -101,6 +106,7 @@ private data class ManagedAppRowModel(
 fun SocialControlTab(
     child: ChildDeviceDashboardState,
     onApplyReelsLimit: (Int) -> Unit,
+    onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
     onToggleAppLock: (String, Boolean) -> Unit
 ) {
     val policy = child.policy
@@ -112,6 +118,7 @@ fun SocialControlTab(
     }
     var searchQuery by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     var selectedFilter by rememberSaveable(policy.childDeviceId) { mutableStateOf(AppFilterTab.ALL) }
+    var editingReelsApp by remember { mutableStateOf<ManagedAppRowModel?>(null) }
     val expandedBlockedPackages = remember(policy.blockedPackages) {
         SocialAppCatalog.expandWithAliases(policy.blockedPackages)
     }
@@ -122,7 +129,13 @@ fun SocialControlTab(
         numberText = synced.toString()
     }
 
-    val allApps = remember(child.socialAppUsageMs, child.appNetworkStats, policy.blockedPackages) {
+    val allApps = remember(
+        child.installedApps,
+        child.socialAppUsageMs,
+        child.appNetworkStats,
+        policy.blockedPackages,
+        policy.perAppReelsLimits
+    ) {
         buildManagedAppsList(child)
     }
 
@@ -160,11 +173,16 @@ fun SocialControlTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Daily Reels / Shorts Limit",
+                        text = "Default Daily Reels / Shorts Limit",
                         style = MaterialTheme.typography.titleLarge
                     )
+                    val customLimitSummary = if (policy.perAppReelsLimits.isNotEmpty()) {
+                        "Default cap (1–500) • ${policy.perAppReelsLimits.size} custom app rule(s) active below"
+                    } else {
+                        "Default cap across Reels & Shorts • Tap any video app below to set a custom limit"
+                    }
                     Text(
-                        text = "Auto-locks Reels, Shorts, TikTok & Spotlight on exact limit (1–500)",
+                        text = customLimitSummary,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -318,7 +336,7 @@ fun SocialControlTab(
                 )
             }
             Text(
-                text = "Turn each app ON (allowed) or OFF (blocked on child phone)",
+                text = "Turn each app ON (allowed) or OFF (blocked on child phone). Set custom Reels caps per video app.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -465,14 +483,48 @@ fun SocialControlTab(
                             } else {
                                 ""
                             }
-                            val reelsTag = if (app.supportsReels) " • Reels Guard" else ""
                             Text(
-                                text = "${app.categoryLabel} • ${Formatters.formatDurationMs(app.usageMs)}$netText$reelsTag",
+                                text = "${app.categoryLabel} • ${Formatters.formatDurationMs(app.usageMs)}$netText",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = TextSecondary
                             )
+
+                            if (app.supportsReels) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                val customLimit = policy.customReelsLimitForPackage(app.packageName)
+                                val effectiveLimit = customLimit ?: policy.reelsLimit.coerceIn(1, 500)
+                                val appReelsCount = child.perAppReelsCount[app.packageName] ?: 0
+                                val isCustom = customLimit != null
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isCustom) {
+                                        ElectricIndigo.copy(alpha = 0.2f)
+                                    } else {
+                                        SlateBorder.copy(alpha = 0.25f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCustom) IndigoSoft.copy(alpha = 0.65f) else SlateBorder.copy(alpha = 0.6f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { editingReelsApp = app }
+                                ) {
+                                    Text(
+                                        text = if (isCustom) {
+                                            "Reels: $appReelsCount / $effectiveLimit • Custom (Edit)"
+                                        } else {
+                                            "Reels: $appReelsCount / $effectiveLimit (Default) • Set Custom"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isCustom) IndigoSoft else TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Switch(
@@ -497,6 +549,157 @@ fun SocialControlTab(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+
+    val targetApp = editingReelsApp
+    if (targetApp != null) {
+        val currentCustom = policy.customReelsLimitForPackage(targetApp.packageName)
+        val initialLimit = (currentCustom ?: policy.reelsLimit).coerceIn(1, 500)
+        val watchedToday = child.perAppReelsCount[targetApp.packageName] ?: 0
+        var modalDraft by remember(targetApp.packageName, currentCustom) {
+            mutableIntStateOf(initialLimit)
+        }
+        var modalText by remember(targetApp.packageName, currentCustom) {
+            mutableStateOf(initialLimit.toString())
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingReelsApp = null },
+            containerColor = SlateCard,
+            title = { Text("${targetApp.displayName} Reels Limit") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Watched today in ${targetApp.displayName}: $watchedToday Reels • Global default: ${policy.reelsLimit}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$modalDraft Reels / day",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = IndigoSoft,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (currentCustom != null) "Custom Rule" else "Will override default",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Slider(
+                            value = modalDraft.toFloat(),
+                            onValueChange = { value ->
+                                val rounded = value.roundToInt().coerceIn(1, 500)
+                                modalDraft = rounded
+                                modalText = rounded.toString()
+                            },
+                            valueRange = 1f..500f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = IndigoBright,
+                                activeTrackColor = ElectricIndigo,
+                                inactiveTrackColor = SlateBorder
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = modalText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(3)
+                                modalText = digits
+                                digits.toIntOrNull()?.let { parsed ->
+                                    modalDraft = parsed.coerceIn(1, 500)
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("Cap") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ElectricIndigo,
+                                unfocusedBorderColor = SlateBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier.width(84.dp)
+                        )
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(15, 25, 50, 100, 200).forEach { preset ->
+                            FilterChip(
+                                selected = modalDraft == preset,
+                                onClick = {
+                                    modalDraft = preset
+                                    modalText = preset.toString()
+                                },
+                                label = { Text("$preset") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElectricIndigo,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+
+                    if (currentCustom != null) {
+                        TextButton(
+                            onClick = {
+                                editingReelsApp = null
+                                onSetAppReelsLimit(targetApp.packageName, null)
+                            },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(
+                                text = "Reset to Global Default (${policy.reelsLimit})",
+                                color = AmberWarn,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalLimit = modalText.toIntOrNull()?.coerceIn(1, 500) ?: modalDraft
+                        editingReelsApp = null
+                        onSetAppReelsLimit(targetApp.packageName, finalLimit)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                ) {
+                    Text("Save Limit", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingReelsApp = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 private fun buildManagedAppsList(child: ChildDeviceDashboardState): List<ManagedAppRowModel> {
@@ -511,44 +714,74 @@ private fun buildManagedAppsList(child: ChildDeviceDashboardState): List<Managed
         netByCanonical[canonical] = chosenName to (prevBytes + stat.totalBytes)
     }
 
-    for (social in SocialAppCatalog.entriesList) {
-        val usageMs = child.socialAppUsageMs[social.primaryPackage] ?: 0L
-        val netBytes = netByCanonical[social.primaryPackage]?.second ?: 0L
-        byPackage[social.primaryPackage] = ManagedAppRowModel(
-            packageName = social.primaryPackage,
-            displayName = social.displayName,
-            accentHex = social.accentHex,
-            categoryLabel = social.category.label,
-            supportsReels = social.supportsShortFormReels,
-            usageMs = usageMs,
-            totalNetworkBytes = netBytes,
-            isCatalogSocial = true
-        )
+    val usageByCanonical = HashMap<String, Long>()
+    for ((rawPkg, ms) in child.socialAppUsageMs) {
+        val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+        usageByCanonical[canonical] = maxOf(usageByCanonical[canonical] ?: 0L, ms)
     }
 
-    val extraPackages = (child.socialAppUsageMs.keys + netByCanonical.keys + child.policy.blockedPackages).distinct()
-    val expandedBlocked = SocialAppCatalog.expandWithAliases(child.policy.blockedPackages)
-    for (rawPkg in extraPackages) {
+    val installedCanonical = LinkedHashMap<String, String>()
+    for ((rawPkg, label) in child.installedApps) {
         val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
-        if (byPackage.containsKey(canonical)) continue
-        val resolvedName = netByCanonical[canonical]?.first
-            ?.takeIf { it.isNotBlank() }
-            ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-        val isBlockedByParent = canonical in expandedBlocked || rawPkg in expandedBlocked
-        if (!isBlockedByParent && !SocialAppCatalog.isRelevantMonitoredApp(canonical, resolvedName)) {
+        if (canonical.isNotBlank() && label.isNotBlank()) {
+            installedCanonical[canonical] = label
+        }
+    }
+
+    val expandedBlocked = SocialAppCatalog.expandWithAliases(child.policy.blockedPackages)
+    val blockedCanonical = child.policy.blockedPackages.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+    val customLimitCanonical = child.policy.perAppReelsLimits.keys.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+
+    val hasInstalledSnapshot = installedCanonical.isNotEmpty()
+    val candidatePackages = if (hasInstalledSnapshot) {
+        (installedCanonical.keys + blockedCanonical + customLimitCanonical).distinct()
+    } else {
+        (usageByCanonical.keys + netByCanonical.keys + blockedCanonical + customLimitCanonical).distinct()
+    }
+
+    for (rawPkg in candidatePackages) {
+        val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+        if (canonical.isBlank() || byPackage.containsKey(canonical)) continue
+        val social = SocialAppCatalog.findByPackage(canonical)
+        val usageMs = usageByCanonical[canonical] ?: 0L
+        val netBytes = netByCanonical[canonical]?.second ?: 0L
+        val perAppReels = child.perAppReelsCount[canonical] ?: 0
+        val isRuleSet = canonical in blockedCanonical || canonical in expandedBlocked || canonical in customLimitCanonical
+
+        if (!hasInstalledSnapshot && usageMs == 0L && netBytes == 0L && perAppReels == 0 && !isRuleSet) {
             continue
         }
-        val category = SocialAppCatalog.guessCategoryLabel(canonical, resolvedName)
-        byPackage[canonical] = ManagedAppRowModel(
-            packageName = canonical,
-            displayName = resolvedName,
-            accentHex = 0xFF6366F1,
-            categoryLabel = category,
-            supportsReels = SocialAppCatalog.isShortFormCapablePackage(canonical) || category == "Reels & Video",
-            usageMs = child.socialAppUsageMs[canonical] ?: 0L,
-            totalNetworkBytes = netByCanonical[canonical]?.second ?: 0L,
-            isCatalogSocial = false
-        )
+
+        if (social != null) {
+            byPackage[canonical] = ManagedAppRowModel(
+                packageName = social.primaryPackage,
+                displayName = social.displayName,
+                accentHex = social.accentHex,
+                categoryLabel = social.category.label,
+                supportsReels = social.supportsShortFormReels,
+                usageMs = usageMs,
+                totalNetworkBytes = netBytes,
+                isCatalogSocial = true
+            )
+        } else {
+            val resolvedName = installedCanonical[canonical]
+                ?: netByCanonical[canonical]?.first?.takeIf { it.isNotBlank() }
+                ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+            if (!isRuleSet && !SocialAppCatalog.isRelevantMonitoredApp(canonical, resolvedName)) {
+                continue
+            }
+            val category = SocialAppCatalog.guessCategoryLabel(canonical, resolvedName)
+            byPackage[canonical] = ManagedAppRowModel(
+                packageName = canonical,
+                displayName = resolvedName,
+                accentHex = 0xFF6366F1,
+                categoryLabel = category,
+                supportsReels = SocialAppCatalog.isShortFormCapablePackage(canonical) || category == "Reels & Video",
+                usageMs = usageMs,
+                totalNetworkBytes = netBytes,
+                isCatalogSocial = false
+            )
+        }
     }
 
     return byPackage.values.sortedWith(

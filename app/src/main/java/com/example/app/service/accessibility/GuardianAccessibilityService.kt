@@ -161,6 +161,9 @@ class GuardianAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 if (eventPkg != "android") {
+                    if (currentForegroundPackage != eventPkg) {
+                        reelsDetector.clearContextIfPackageChanged(eventPkg)
+                    }
                     currentForegroundPackage = eventPkg
                 }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
@@ -257,7 +260,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else if (SocialAppCatalog.isShortFormCapablePackage(reelsTargetPkg)) {
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
-                        val uiContext = extractUiContext(rootInActiveWindow)
+                        val uiContext = extractReelsUiContext(rootInActiveWindow)
                         if (reelsDetector.updateConfirmedContext(reelsTargetPkg, uiContext, nowElapsed)) {
                             checkReelsLimitReachedAsync(reelsTargetPkg)
                         }
@@ -274,7 +277,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 if (!SocialAppCatalog.isShortFormCapablePackage(activePkg)) return
 
-                val uiContext = extractUiContext(rootInActiveWindow)
+                val uiContext = extractReelsUiContext(rootInActiveWindow)
+                val scrollDeltaX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
+                val scrollDeltaY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
                 val shouldCount = reelsDetector.shouldCountReelScroll(
                     packageName = activePkg,
                     uiContext = uiContext,
@@ -283,10 +288,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     toIndex = event.toIndex,
                     scrollX = event.scrollX,
                     scrollY = event.scrollY,
-                    nowElapsedMs = nowElapsed
+                    nowElapsedMs = nowElapsed,
+                    scrollDeltaX = scrollDeltaX,
+                    scrollDeltaY = scrollDeltaY
                 )
                 if (shouldCount) {
-                    recordReelWatchedAndEnforce(nowElapsed)
+                    recordReelWatchedAndEnforce(activePkg, nowElapsed)
                 }
             }
 
@@ -366,8 +373,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                     return@launch
                 }
                 val inShortForm = reelsDetector.updateConfirmedContext(pkg, uiContext, nowElapsed)
-                if (inShortForm && currentReels >= policy.reelsLimit) {
-                    enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, currentReels)
+                if (inShortForm) {
+                    val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
+                    if (policy.isReelsLimitExceededForApp(pkg, currentReels, perAppMap)) {
+                        val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
+                        val effectiveCount = policy.currentReelsCountForApp(pkg, currentReels, perAppMap)
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
+                    }
                 }
             }
         }
@@ -661,25 +673,40 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
-            val count = today?.dailyReelsCount ?: 0
-            if (count >= policy.reelsLimit) {
-                enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, count)
+            val totalCount = today?.dailyReelsCount ?: 0
+            val perAppMap = today?.perAppReelsMap().orEmpty()
+            val checkPkg = sourcePkg.ifBlank { currentForegroundPackage }
+            if (policy.isReelsLimitExceededForApp(checkPkg, totalCount, perAppMap)) {
+                val effectiveLimit = policy.effectiveReelsLimitForPackage(checkPkg)
+                val effectiveCount = policy.currentReelsCountForApp(checkPkg, totalCount, perAppMap)
+                enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
             }
         }
     }
 
-    private fun recordReelWatchedAndEnforce(nowElapsed: Long) {
+    private fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long) {
         serviceScope.launch {
             val now = System.currentTimeMillis()
             val dateKey = AppPreferences.todayDateKey(now)
             if (!container.preferences.isChildPaired()) return@launch
             val policy = container.policyDao.getPolicy()?.toDomain()
             if (policy != null && !policy.protectionEnabled) return@launch
-            var updated = container.dailyUsageDao.incrementReelsCount(dateKey, now)
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
+            var updated = container.dailyUsageDao.incrementReelsCount(
+                date = dateKey,
+                nowMs = now,
+                sourcePackage = canonicalPkg
+            )
             val childId = container.preferences.getOrCreateChildDeviceId()
             var forceRemoteSync = false
 
             if (policy != null && !container.preferences.isContentOverrideActive()) {
+                val perAppMap = updated.perAppReelsMap()
+                val exceeded = policy.isReelsLimitExceededForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
+                val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
+                val effectiveCount = policy.currentReelsCountForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
+                val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
+
                 if (policy.doomscrollGuardEnabled &&
                     reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
                 ) {
@@ -699,24 +726,29 @@ class GuardianAccessibilityService : AccessibilityService() {
                             )
                         )
                     }
-                } else if (updated.dailyReelsCount >= policy.reelsLimit) {
+                } else if (exceeded) {
                     forceRemoteSync = true
-                    enforceReelsLimitExceeded(policy.childDeviceId, policy.reelsLimit, updated.dailyReelsCount)
+                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount)
                     val shouldSendLimitAlert = synchronized(reelsAlertLock) {
-                        if (lastReelsLimitAlertDate != dateKey) {
-                            lastReelsLimitAlertDate = dateKey
+                        if (lastReelsLimitAlertDate != "$dateKey:$canonicalPkg") {
+                            lastReelsLimitAlertDate = "$dateKey:$canonicalPkg"
                             true
                         } else {
                             false
                         }
                     }
                     if (shouldSendLimitAlert && container.preferences.isChildPaired()) {
+                        val isCustom = policy.customReelsLimitForPackage(canonicalPkg) != null
                         container.firebaseRepository.pushSecurityAlert(
                             childDeviceId = childId,
                             alert = SecurityAlert(
                                 type = SecurityAlertType.REELS_LIMIT_REACHED,
-                                title = "Daily Reels Limit Reached",
-                                detail = "Reached daily allowance of ${policy.reelsLimit} Reels",
+                                title = if (isCustom) "$appLabel Reels Limit Reached" else "Daily Reels Limit Reached",
+                                detail = if (isCustom) {
+                                    "Reached $appLabel limit of $effectiveLimit Reels"
+                                } else {
+                                    "Reached daily allowance of $effectiveLimit Reels"
+                                },
                                 timestamp = now
                             )
                         )
@@ -725,7 +757,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             if (container.preferences.isChildPaired() &&
-                (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 15_000L)
+                (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 4_000L)
             ) {
                 lastReelRemoteSyncElapsedMs = nowElapsed
                 val networkStats = container.appNetworkUsageDao.getByDate(dateKey).map { it.toDomain() }
@@ -844,6 +876,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         val classes = ArrayList<String>(24)
         val inputs = ArrayList<String>(8)
         collectTree(root, viewIds, texts, classes, inputs, recycleRoot = false)
+        return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
+
+    private fun extractReelsUiContext(root: AccessibilityNodeInfo?): ScreenUiContext {
+        if (root == null) return ScreenUiContext(emptyList(), emptyList(), emptyList())
+        val viewIds = ArrayList<String>(48)
+        val texts = ArrayList<String>(72)
+        val classes = ArrayList<String>(32)
+        val inputs = ArrayList<String>(8)
+        collectTree(root, viewIds, texts, classes, inputs, maxNodes = 220, maxDepth = 18, recycleRoot = false)
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 

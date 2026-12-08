@@ -19,6 +19,7 @@ import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -925,6 +926,31 @@ class ParentViewModel(
                     showBanner("Daily Reels limit set to $clamped for ${child.policy.deviceName}")
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to update Reels limit") }
+        }
+    }
+
+    fun setAppReelsLimit(packageName: String, limit: Int?) {
+        val child = uiState.value.selectedChild ?: return
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        val appName = SocialAppCatalog.findByPackage(canonical)?.displayName
+            ?: child.installedApps[canonical]
+            ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        val target = limit?.coerceIn(1, 500)
+        viewModelScope.launch {
+            firebaseRepository.setAppReelsLimit(
+                childDeviceId = child.policy.childDeviceId,
+                packageName = canonical,
+                limit = target,
+                currentLimits = child.policy.perAppReelsLimits
+            ).onSuccess {
+                showBanner(
+                    if (target != null) {
+                        "$appName Reels limit set to $target for ${child.policy.deviceName}"
+                    } else {
+                        "$appName reset to default Reels limit (${child.policy.reelsLimit})"
+                    }
+                )
+            }.onFailure { showBanner(it.localizedMessage ?: "Failed to update app Reels limit") }
         }
     }
 

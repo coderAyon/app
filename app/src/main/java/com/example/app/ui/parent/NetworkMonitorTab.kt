@@ -89,25 +89,36 @@ fun NetworkMonitorTab(
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
-    val statsList = remember(child.appNetworkStats, expandedInternetBlocked) {
+    val installedCanonical = remember(child.installedApps) {
+        child.installedApps.keys.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+    }
+    val statsList = remember(child.appNetworkStats, child.installedApps, expandedInternetBlocked) {
         val rawStats = if (child.appNetworkStats.isNotEmpty()) {
             child.appNetworkStats.filter { stat ->
                 val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
-                SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
-                    canonical in expandedInternetBlocked ||
-                    stat.packageName in expandedInternetBlocked ||
+                val isBlockedRule = canonical in expandedInternetBlocked || stat.packageName in expandedInternetBlocked
+                val isInstalledOrActive = installedCanonical.isEmpty() ||
+                    canonical in installedCanonical ||
+                    stat.totalBytes > 0L ||
+                    isBlockedRule
+                val isRelevant = SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
+                    isBlockedRule ||
                     stat.totalBytes >= 51_200L
+                isInstalledOrActive && isRelevant
             }
-        } else {
-            SocialAppCatalog.entriesList.map {
+        } else if (child.installedApps.isNotEmpty()) {
+            child.installedApps.entries.map { (pkg, appName) ->
+                val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
                 AppNetworkStats(
-                    packageName = it.primaryPackage,
-                    appName = it.displayName,
+                    packageName = canonical,
+                    appName = appName,
                     wifiBytes = 0L,
                     mobileBytes = 0L,
-                    isSocialApp = true
+                    isSocialApp = SocialAppCatalog.isSocialPackage(canonical)
                 )
             }
+        } else {
+            emptyList()
         }
         AppListSortOrder.sortNetworkStatsStably(rawStats)
     }

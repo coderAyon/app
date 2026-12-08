@@ -129,9 +129,46 @@ data class ChildDevicePolicy(
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
+    val perAppReelsLimits: Map<String, Int> = emptyMap(),
     val pairedAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
+    fun customReelsLimitForPackage(packageName: String): Int? {
+        if (packageName.isBlank()) return null
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return perAppReelsLimits[canonical]?.coerceIn(1, 500)
+    }
+
+    fun effectiveReelsLimitForPackage(packageName: String): Int {
+        return customReelsLimitForPackage(packageName) ?: reelsLimit.coerceIn(1, 500)
+    }
+
+    fun isReelsLimitExceededForApp(
+        packageName: String,
+        totalDailyReels: Int,
+        perAppReelsCount: Map<String, Int> = emptyMap()
+    ): Boolean {
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        val customLimit = customReelsLimitForPackage(canonical)
+        return if (customLimit != null) {
+            (perAppReelsCount[canonical] ?: 0) >= customLimit
+        } else {
+            totalDailyReels >= reelsLimit.coerceIn(1, 500)
+        }
+    }
+
+    fun currentReelsCountForApp(
+        packageName: String,
+        totalDailyReels: Int,
+        perAppReelsCount: Map<String, Int> = emptyMap()
+    ): Int {
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return if (customReelsLimitForPackage(canonical) != null) {
+            perAppReelsCount[canonical] ?: 0
+        } else {
+            totalDailyReels
+        }
+    }
     fun effectiveHideAppMode(): HideAppMode {
         return when {
             !hideAppIcon -> HideAppMode.VISIBLE
@@ -245,6 +282,8 @@ data class ChildDeviceDashboardState(
     val policy: ChildDevicePolicy,
     val presence: ChildPresence = ChildPresence(),
     val dailyReelsCount: Int = 0,
+    val perAppReelsCount: Map<String, Int> = emptyMap(),
+    val installedApps: Map<String, String> = emptyMap(),
     val totalScreenTimeMs: Long = 0L,
     val socialAppUsageMs: Map<String, Long> = emptyMap(),
     val appNetworkStats: List<AppNetworkStats> = emptyList(),
@@ -292,5 +331,42 @@ object AppListSortOrder {
                 .thenByDescending { it.totalBytes }
                 .thenBy { it.appName.lowercase() }
         )
+    }
+}
+
+object IntMapCodec {
+    fun encode(map: Map<String, Int>): String {
+        if (map.isEmpty()) return "{}"
+        val sb = StringBuilder("{")
+        var first = true
+        for ((rawKey, value) in map) {
+            val cleanKey = SocialAppCatalog.canonicalPackageFor(rawKey.trim())
+            if (cleanKey.isBlank() || value <= 0) continue
+            if (!first) sb.append(',')
+            first = false
+            sb.append('"').append(cleanKey.replace("\"", "")).append("\":").append(value)
+        }
+        sb.append('}')
+        return sb.toString()
+    }
+
+    fun decode(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return emptyMap()
+        val body = trimmed.substring(1, trimmed.length - 1).trim()
+        if (body.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Int>()
+        for (pair in body.split(',')) {
+            val colonIdx = pair.indexOf(':')
+            if (colonIdx <= 0) continue
+            val key = pair.substring(0, colonIdx).trim().removeSurrounding("\"").trim()
+            val num = pair.substring(colonIdx + 1).trim().toIntOrNull() ?: continue
+            if (key.isNotBlank() && num > 0) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(key)
+                out[canonical] = maxOf(out[canonical] ?: 0, num)
+            }
+        }
+        return out
     }
 }

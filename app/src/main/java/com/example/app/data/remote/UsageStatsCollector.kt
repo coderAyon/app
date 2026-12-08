@@ -239,6 +239,27 @@ class UsageStatsCollector(private val context: Context) {
         return result.entries.map { it.key to it.value }
     }
 
+    fun isPackageInstalledOnDevice(packageName: String): Boolean {
+        val pm = context.packageManager
+        val candidates = SocialAppCatalog.expandWithAliases(setOf(packageName)) + packageName
+        return candidates.any { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    fun listInstalledMonitoredPackages(): Map<String, String> {
+        val installed = LinkedHashMap<String, String>()
+        for (socialApp in SocialAppCatalog.entriesList) {
+            if (isPackageInstalledOnDevice(socialApp.primaryPackage)) {
+                installed[socialApp.primaryPackage] = socialApp.displayName
+            }
+        }
+        for ((pkg, label) in listInstalledUserPackages()) {
+            installed.putIfAbsent(pkg, label)
+        }
+        return installed
+    }
+
     private fun BrowserGuardDetector_isBrowser(pkg: String): Boolean {
         return com.example.app.service.accessibility.BrowserGuardDetector.isBrowserOrSearchPackage(pkg)
     }

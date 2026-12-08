@@ -5,6 +5,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.example.app.domain.model.IntMapCodec
+import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -30,11 +32,24 @@ interface DailyUsageDao {
     @Query("UPDATE daily_usage SET dailyReelsCount = dailyReelsCount + 1, lastUpdatedAt = :nowMs, syncedToRemote = 0 WHERE date = :date")
     suspend fun incrementReelsInternal(date: String, nowMs: Long)
 
+    @Query("UPDATE daily_usage SET appReelsCountsJson = :appReelsJson, lastUpdatedAt = :nowMs, syncedToRemote = 0 WHERE date = :date")
+    suspend fun updateAppReelsCountsInternal(date: String, appReelsJson: String, nowMs: Long)
+
     @Transaction
-    suspend fun incrementReelsCount(date: String, nowMs: Long): DailyUsageEntity {
+    suspend fun incrementReelsCount(date: String, nowMs: Long, sourcePackage: String = ""): DailyUsageEntity {
         insertIfAbsent(DailyUsageEntity(date = date, lastUpdatedAt = nowMs))
         incrementReelsInternal(date = date, nowMs = nowMs)
-        return getByDate(date) ?: DailyUsageEntity(date = date, dailyReelsCount = 1, lastUpdatedAt = nowMs)
+        val after = getByDate(date) ?: DailyUsageEntity(date = date, dailyReelsCount = 1, lastUpdatedAt = nowMs)
+        val cleanPkg = sourcePackage.trim()
+        if (cleanPkg.isNotBlank()) {
+            val canonical = SocialAppCatalog.canonicalPackageFor(cleanPkg)
+            val updatedMap = after.perAppReelsMap().toMutableMap()
+            updatedMap[canonical] = (updatedMap[canonical] ?: 0) + 1
+            val json = IntMapCodec.encode(updatedMap)
+            updateAppReelsCountsInternal(date = date, appReelsJson = json, nowMs = nowMs)
+            return after.copy(appReelsCountsJson = json, lastUpdatedAt = nowMs, syncedToRemote = false)
+        }
+        return after
     }
 
     @Query("UPDATE daily_usage SET doomscrollBursts = doomscrollBursts + 1, lastUpdatedAt = :nowMs, syncedToRemote = 0 WHERE date = :date")

@@ -62,6 +62,17 @@ class ReelsDetector(
         }
     }
 
+    fun clearContextIfPackageChanged(newPackage: String) {
+        if (newPackage.isBlank()) return
+        val canonicalNew = SocialAppCatalog.canonicalPackageFor(newPackage)
+        synchronized(stateLock) {
+            if (lastConfirmedPackage.isNotBlank() && lastConfirmedPackage != canonicalNew) {
+                lastConfirmedPackage = ""
+                lastConfirmedShortFormElapsedMs = 0L
+            }
+        }
+    }
+
     fun shouldCountReelScroll(
         packageName: String,
         uiContext: ScreenUiContext?,
@@ -70,7 +81,9 @@ class ReelsDetector(
         toIndex: Int,
         scrollX: Int,
         scrollY: Int,
-        nowElapsedMs: Long
+        nowElapsedMs: Long,
+        scrollDeltaX: Int = 0,
+        scrollDeltaY: Int = 0
     ): Boolean {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
 
@@ -79,7 +92,7 @@ class ReelsDetector(
         } else {
             false
         }
-        if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY)) {
+        if (!isVerticalReelPagerEvent(eventClassName, fromIndex, toIndex, scrollX, scrollY, scrollDeltaX, scrollDeltaY)) {
             return false
         }
 
@@ -185,21 +198,56 @@ class ReelsDetector(
                         it.contains("reel_recycler") ||
                         it.contains("reel_player") ||
                         it.contains("shorts_player") ||
-                        it.contains("reel_time_bar")
+                        it.contains("reel_time_bar") ||
+                        it.contains("reel_multi_format") ||
+                        it.contains("shorts_container") ||
+                        it.contains("shorts_video") ||
+                        it.contains("reel_progress") ||
+                        it.contains("reel_watch_fragment")
                 }
-                val hasShortsLabel = texts.any { it == "shorts" || it.contains("remix") }
-                val hasShortsSpecificAction = texts.any { it.contains("remix") || it.contains("shorts_player") }
-                idMatch || (hasVerticalContainer && hasShortsLabel && hasShortsSpecificAction)
+                val isRegularWatchPage = !idMatch && (
+                    ids.any {
+                        it.contains("watch_player") ||
+                            it.contains("watch_panel") ||
+                            it.contains("watch_list")
+                    } ||
+                        texts.any {
+                            it == "up next" ||
+                                it.contains("watch later") ||
+                                it.contains("save to playlist")
+                        }
+                    )
+                if (isRegularWatchPage) return false
+                val hasShortsAction = texts.any {
+                    it.contains("remix") ||
+                        it.contains("shorts_player") ||
+                        it.contains("subscribe") ||
+                        it.contains("dislike")
+                }
+                val hasEngagement = texts.any { it.contains("remix") } ||
+                    (texts.any { it.contains("like") } && texts.any { it.contains("comment") || it.contains("share") })
+                idMatch || (hasVerticalContainer && hasShortsAction && hasEngagement)
             }
 
             SocialApp.FACEBOOK -> {
                 val idMatch = ids.any {
-                    it.contains("fb_reels") || it.contains("reels_") || it.contains("short_form_video")
+                    it.contains("fb_reels") ||
+                        it.contains("reels_") ||
+                        it.contains("short_form_video") ||
+                        it.contains("reels_viewer")
                 }
+                val isMainFeedComposer = !idMatch && texts.any {
+                    it.contains("what's on your mind") || it.contains("create post")
+                }
+                if (isMainFeedComposer) return false
                 val hasReelsSignal = texts.any {
-                    it == "reels" || it.contains("create reel") || it.contains("original audio") || it.contains("reels")
+                    it == "reels" ||
+                        it.contains("create reel") ||
+                        it.contains("original audio") ||
+                        it.contains("reels") ||
+                        it == "follow"
                 }
-                val hasEngagement = texts.any { it.contains("like") } &&
+                val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
                     texts.any { it.contains("comment") || it.contains("share") }
                 idMatch || (hasVerticalContainer && hasReelsSignal && hasEngagement)
             }
@@ -272,29 +320,38 @@ class ReelsDetector(
         fromIndex: Int,
         toIndex: Int,
         scrollX: Int,
-        scrollY: Int
+        scrollY: Int,
+        scrollDeltaX: Int = 0,
+        scrollDeltaY: Int = 0
     ): Boolean {
         val cls = eventClassName?.lowercase().orEmpty()
         val isPagerOrList = cls.contains("viewpager") ||
             cls.contains("recyclerview") ||
             cls.contains("vertical") ||
+            cls.contains("pager") ||
+            cls.contains("reel") ||
+            cls.contains("short") ||
             cls.isEmpty()
 
         if (!isPagerOrList) return false
 
         // Ignore strictly horizontal carousel swipes even when ViewPager / adapter indices change
-        if (scrollX != 0 && scrollY == 0) {
+        val verticalDisplacement = if (scrollY != 0) scrollY else scrollDeltaY
+        val horizontalDisplacement = if (scrollX != 0) scrollX else scrollDeltaX
+        if (horizontalDisplacement != 0 && verticalDisplacement == 0) {
             return false
         }
 
         return (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) ||
             scrollY > 0 ||
-            cls.contains("viewpager")
+            scrollDeltaY > 0 ||
+            cls.contains("viewpager") ||
+            cls.contains("pager")
     }
 
     companion object {
         const val DEFAULT_DEBOUNCE_MS = 1_500L
-        const val CONTEXT_STICKINESS_MS = 15_000L
+        const val CONTEXT_STICKINESS_MS = 45_000L
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L
         const val DEFAULT_BURST_THRESHOLD = 20
         const val DEFAULT_BURST_COOLDOWN_MS = 15 * 60_000L
