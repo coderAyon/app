@@ -16,6 +16,8 @@ import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.PinLockoutPolicy
+import com.example.app.domain.model.PinPreCheck
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
@@ -61,6 +63,9 @@ data class ParentUiState(
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
     val pinError: String? = null,
+    val pinLockoutRemainingSeconds: Int = 0,
+    val pinLockoutStage: Int = 0,
+    val requiresBiometricUnlock: Boolean = false,
     val isPinUnlockAnimating: Boolean = false,
     val isResettingPin: Boolean = false,
     val pinResetError: String? = null,
@@ -114,6 +119,7 @@ class ParentViewModel(
     private var authJob: Job? = null
     private var pinVerifyJob: Job? = null
     private var pinUnlockJob: Job? = null
+    private var pinLockoutTickerJob: Job? = null
 
     @Volatile
     private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
@@ -123,12 +129,6 @@ class ParentViewModel(
 
     @Volatile
     private var pairSheetOpenedAtMs: Long = 0L
-
-    @Volatile
-    private var failedPinAttempts: Int = 0
-
-    @Volatile
-    private var pinLockedUntilElapsedMs: Long = 0L
 
     private val remoteDevicesBaseFlow: Flow<List<ChildDeviceDashboardState>> =
         parentIdFlow.flatMapLatest { pid ->
@@ -324,6 +324,10 @@ class ParentViewModel(
     )
 
     init {
+        val initSnap = _localState.value
+        if (initSnap.authStage == ParentAuthStage.PIN_GATE && initSnap.pinLockoutRemainingSeconds > 0) {
+            startPinLockoutTicker(initSnap.parentId)
+        }
         // Trigger live Android-style heads-up notification banner inside Parent Console when new requests arrive.
         viewModelScope.launch {
             var seededForPid = ""
@@ -576,13 +580,31 @@ class ParentViewModel(
             pinHash.isBlank() -> ParentAuthStage.CREATE_PIN
             else -> ParentAuthStage.PIN_GATE
         }
+        val lockout = if (stage == ParentAuthStage.PIN_GATE && uid.isNotBlank()) {
+            preferences.getParentPinLockoutState(uid)
+        } else {
+            PinLockoutPolicy.reset()
+        }
+        val preCheck = if (stage == ParentAuthStage.PIN_GATE && uid.isNotBlank()) {
+            PinLockoutPolicy.checkPreAttempt(lockout, System.currentTimeMillis())
+        } else {
+            PinPreCheck.Allowed
+        }
         return ParentUiState(
             authStage = stage,
             parentId = uid,
             parentEmail = email,
             parentNickname = preferences.getEffectiveParentDisplayName(),
             parentAvatarBase64 = preferences.getParentAvatarBase64(),
-            selectedChildId = preferences.getSelectedChildId()
+            selectedChildId = preferences.getSelectedChildId(),
+            pinLockoutStage = lockout.lockoutStage,
+            pinLockoutRemainingSeconds = (preCheck as? PinPreCheck.Locked)?.remainingSeconds ?: 0,
+            requiresBiometricUnlock = preCheck is PinPreCheck.BiometricRequired,
+            pinError = when (preCheck) {
+                is PinPreCheck.Locked -> preCheck.message
+                is PinPreCheck.BiometricRequired -> preCheck.message
+                PinPreCheck.Allowed -> null
+            }
         )
     }
 
@@ -596,6 +618,8 @@ class ParentViewModel(
             _localState.update { it.copy(isAuthLoading = true, authError = null) }
             firebaseRepository.signInParent(email, password)
                 .onSuccess { (uid, pinHash) ->
+                    preferences.clearParentPinLockoutState(uid)
+                    pinLockoutTickerJob?.cancel()
                     parentIdFlow.value = uid
                     _localState.update {
                         it.copy(
@@ -605,7 +629,11 @@ class ParentViewModel(
                             parentNickname = preferences.getEffectiveParentDisplayName(),
                             parentAvatarBase64 = preferences.getParentAvatarBase64(),
                             authStage = if (pinHash.isBlank()) ParentAuthStage.CREATE_PIN else ParentAuthStage.AUTHENTICATED,
-                            authError = null
+                            authError = null,
+                            pinError = null,
+                            pinLockoutRemainingSeconds = 0,
+                            pinLockoutStage = 0,
+                            requiresBiometricUnlock = false
                         )
                     }
                 }
@@ -640,6 +668,8 @@ class ParentViewModel(
             _localState.update { it.copy(isAuthLoading = true, authError = null) }
             firebaseRepository.registerParent(email, password, pin, nickname, avatarBase64)
                 .onSuccess { uid ->
+                    preferences.clearParentPinLockoutState(uid)
+                    pinLockoutTickerJob?.cancel()
                     parentIdFlow.value = uid
                     _localState.update {
                         it.copy(
@@ -649,7 +679,11 @@ class ParentViewModel(
                             parentNickname = preferences.getEffectiveParentDisplayName(),
                             parentAvatarBase64 = preferences.getParentAvatarBase64(),
                             authStage = ParentAuthStage.AUTHENTICATED,
-                            authError = null
+                            authError = null,
+                            pinError = null,
+                            pinLockoutRemainingSeconds = 0,
+                            pinLockoutStage = 0,
+                            requiresBiometricUnlock = false
                         )
                     }
                 }
@@ -756,11 +790,16 @@ class ParentViewModel(
             _localState.update { it.copy(isAuthLoading = true, pinError = null) }
             firebaseRepository.saveParentPin(pid, pin)
                 .onSuccess {
+                    preferences.clearParentPinLockoutState(pid)
+                    pinLockoutTickerJob?.cancel()
                     _localState.update {
                         it.copy(
                             isAuthLoading = false,
                             authStage = ParentAuthStage.AUTHENTICATED,
-                            pinError = null
+                            pinError = null,
+                            pinLockoutRemainingSeconds = 0,
+                            pinLockoutStage = 0,
+                            requiresBiometricUnlock = false
                         )
                     }
                 }
@@ -775,20 +814,87 @@ class ParentViewModel(
         }
     }
 
+    private fun startPinLockoutTicker(pid: String) {
+        pinLockoutTickerJob?.cancel()
+        if (pid.isBlank()) return
+        pinLockoutTickerJob = viewModelScope.launch {
+            while (true) {
+                val state = preferences.getParentPinLockoutState(pid)
+                val check = PinLockoutPolicy.checkPreAttempt(state, System.currentTimeMillis())
+                when (check) {
+                    is PinPreCheck.Locked -> {
+                        _localState.update {
+                            it.copy(
+                                pinLockoutRemainingSeconds = check.remainingSeconds,
+                                pinLockoutStage = check.stage,
+                                requiresBiometricUnlock = false,
+                                pinError = check.message
+                            )
+                        }
+                        delay(450L)
+                    }
+                    is PinPreCheck.BiometricRequired -> {
+                        _localState.update {
+                            it.copy(
+                                pinLockoutRemainingSeconds = 0,
+                                pinLockoutStage = state.lockoutStage,
+                                requiresBiometricUnlock = true,
+                                pinError = check.message
+                            )
+                        }
+                        break
+                    }
+                    PinPreCheck.Allowed -> {
+                        _localState.update {
+                            it.copy(
+                                pinLockoutRemainingSeconds = 0,
+                                pinLockoutStage = state.lockoutStage,
+                                requiresBiometricUnlock = false,
+                                pinError = null
+                            )
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
+
     fun verifyParentPin(pin: String) {
         if (_localState.value.isAuthLoading || _localState.value.isPinUnlockAnimating) return
-        val nowElapsed = android.os.SystemClock.elapsedRealtime()
-        if (nowElapsed < pinLockedUntilElapsedMs) {
-            val secs = ((pinLockedUntilElapsedMs - nowElapsed + 999L) / 1000L).coerceAtLeast(1L)
-            _localState.update { it.copy(pinError = "Too many attempts. Try again in ${secs}s") }
-            return
-        }
         val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
+        val currentLockState = preferences.getParentPinLockoutState(pid)
+        val preCheck = PinLockoutPolicy.checkPreAttempt(currentLockState, System.currentTimeMillis())
+        when (preCheck) {
+            is PinPreCheck.Locked -> {
+                _localState.update {
+                    it.copy(
+                        pinLockoutRemainingSeconds = preCheck.remainingSeconds,
+                        pinLockoutStage = preCheck.stage,
+                        requiresBiometricUnlock = false,
+                        pinError = preCheck.message
+                    )
+                }
+                startPinLockoutTicker(pid)
+                return
+            }
+            is PinPreCheck.BiometricRequired -> {
+                _localState.update {
+                    it.copy(
+                        pinLockoutRemainingSeconds = 0,
+                        pinLockoutStage = currentLockState.lockoutStage,
+                        requiresBiometricUnlock = true,
+                        pinError = preCheck.message
+                    )
+                }
+                return
+            }
+            PinPreCheck.Allowed -> Unit
+        }
+
         val expected = preferences.getParentPinHash()
         if (PinHasher.verifyPin(pin, pid, expected)) {
-            failedPinAttempts = 0
-            pinLockedUntilElapsedMs = 0L
-            triggerPinUnlockTransition()
+            clearLockoutAndUnlock(pid)
             return
         }
 
@@ -798,37 +904,64 @@ class ParentViewModel(
             _localState.update { it.copy(isAuthLoading = true, pinError = null) }
             val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
             if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
-                failedPinAttempts = 0
-                pinLockedUntilElapsedMs = 0L
                 preferences.setParentPinHash(remoteHash)
-                triggerPinUnlockTransition()
+                clearLockoutAndUnlock(pid)
             } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
-                failedPinAttempts = 0
-                pinLockedUntilElapsedMs = 0L
+                preferences.clearParentPinLockoutState(pid)
+                pinLockoutTickerJob?.cancel()
                 _localState.update {
                     it.copy(
                         isAuthLoading = false,
                         authStage = ParentAuthStage.CREATE_PIN,
-                        pinError = null
+                        pinError = null,
+                        pinLockoutRemainingSeconds = 0,
+                        pinLockoutStage = 0,
+                        requiresBiometricUnlock = false
                     )
                 }
             } else {
-                failedPinAttempts++
-                val lockedMsg = if (failedPinAttempts >= 5) {
-                    pinLockedUntilElapsedMs = android.os.SystemClock.elapsedRealtime() + 30_000L
-                    failedPinAttempts = 0
-                    "Too many wrong PINs. Wait 30s"
-                } else {
-                    "Incorrect 4-digit Parent PIN"
-                }
+                val latestState = preferences.getParentPinLockoutState(pid)
+                val failure = PinLockoutPolicy.recordWrongPin(latestState, System.currentTimeMillis())
+                preferences.setParentPinLockoutState(pid, failure.nextState)
                 _localState.update {
                     it.copy(
                         isAuthLoading = false,
-                        pinError = lockedMsg
+                        pinError = failure.message,
+                        pinLockoutRemainingSeconds = failure.lockedSeconds,
+                        pinLockoutStage = failure.nextState.lockoutStage,
+                        requiresBiometricUnlock = failure.requiresBiometric
                     )
+                }
+                if (failure.lockedSeconds > 0) {
+                    startPinLockoutTicker(pid)
                 }
             }
         }
+    }
+
+    private fun clearLockoutAndUnlock(pid: String) {
+        if (pid.isNotBlank()) {
+            preferences.clearParentPinLockoutState(pid)
+        }
+        pinLockoutTickerJob?.cancel()
+        _localState.update {
+            it.copy(
+                pinLockoutRemainingSeconds = 0,
+                pinLockoutStage = 0,
+                requiresBiometricUnlock = false,
+                pinError = null
+            )
+        }
+        triggerPinUnlockTransition()
+    }
+
+    fun onBiometricUnlockSucceeded() {
+        val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
+        clearLockoutAndUnlock(pid)
+    }
+
+    fun onBiometricUnlockFailed(errorMessage: String) {
+        _localState.update { it.copy(pinError = errorMessage) }
     }
 
     private fun triggerPinUnlockTransition() {
@@ -853,6 +986,9 @@ class ParentViewModel(
     }
 
     fun clearPinError() {
+        if (_localState.value.pinLockoutRemainingSeconds > 0 || _localState.value.requiresBiometricUnlock) {
+            return
+        }
         _localState.update { it.copy(pinError = null) }
     }
 
@@ -934,12 +1070,17 @@ class ParentViewModel(
             _localState.update { it.copy(isResettingPin = true, pinResetError = null) }
             firebaseRepository.verifyPasswordAndResetParentPin(email, password, newPin)
                 .onSuccess { (uid, _) ->
+                    preferences.clearParentPinLockoutState(uid)
+                    pinLockoutTickerJob?.cancel()
                     parentIdFlow.value = uid
                     _localState.update {
                         it.copy(
                             isResettingPin = false,
                             pinResetError = null,
                             pinError = null,
+                            pinLockoutRemainingSeconds = 0,
+                            pinLockoutStage = 0,
+                            requiresBiometricUnlock = false,
                             parentId = uid,
                             parentEmail = preferences.getParentEmail(),
                             parentNickname = preferences.getEffectiveParentDisplayName(),
@@ -1446,6 +1587,7 @@ class ParentViewModel(
         authJob?.cancel()
         pinVerifyJob?.cancel()
         pinUnlockJob?.cancel()
+        pinLockoutTickerJob?.cancel()
         cloudProfileLoadedForPidFlow.value = ""
         firebaseRepository.signOutParent()
         parentIdFlow.value = ""
@@ -1457,15 +1599,26 @@ class ParentViewModel(
         val fresh = initialState()
         _localState.value = fresh
         parentIdFlow.value = fresh.parentId
+        if (fresh.authStage == ParentAuthStage.PIN_GATE && fresh.pinLockoutRemainingSeconds > 0) {
+            startPinLockoutTicker(fresh.parentId)
+        } else {
+            pinLockoutTickerJob?.cancel()
+        }
     }
 
     fun switchRoleWithoutSignOut() {
         authJob?.cancel()
         pinVerifyJob?.cancel()
         pinUnlockJob?.cancel()
+        pinLockoutTickerJob?.cancel()
         parentIdFlow.value = ""
         _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        pinLockoutTickerJob?.cancel()
     }
 
     private fun showBanner(message: String) {

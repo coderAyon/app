@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Person
@@ -94,6 +96,8 @@ fun ParentAuthScreen(
     onRegister: (email: String, password: String, pin: String, nickname: String, avatarBase64: String) -> Unit,
     onCreatePin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
+    onBiometricVerified: () -> Unit = {},
+    onBiometricError: (String) -> Unit = {},
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
     onClearPinError: () -> Unit = {},
     onClearPinResetError: () -> Unit = {},
@@ -416,6 +420,37 @@ fun ParentAuthScreen(
                 ParentAuthStage.PIN_GATE -> {
                     var showForgotPinDialog by rememberSaveable { mutableStateOf(false) }
                     val gateInteractive = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating
+                    val canEnterPin = gateInteractive &&
+                        uiState.pinLockoutRemainingSeconds <= 0 &&
+                        !uiState.requiresBiometricUnlock
+                    val credentialConfirmLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) { result ->
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            onBiometricVerified()
+                        } else {
+                            onBiometricError("Fingerprint verification cancelled. Tap Verify Fingerprint to try again.")
+                        }
+                    }
+                    val launchBiometricPrompt = {
+                        BiometricAuthHelper.authenticateDeviceFingerprint(
+                            context = context,
+                            onSuccess = onBiometricVerified,
+                            onError = onBiometricError,
+                            onFallbackCredentialIntent = { credentialIntent ->
+                                runCatching {
+                                    credentialConfirmLauncher.launch(credentialIntent)
+                                }.onFailure {
+                                    onBiometricError("Unable to open device verification prompt.")
+                                }
+                            }
+                        )
+                    }
+                    LaunchedEffect(uiState.requiresBiometricUnlock, uiState.parentId) {
+                        if (uiState.requiresBiometricUnlock && gateInteractive) {
+                            launchBiometricPrompt()
+                        }
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -496,19 +531,95 @@ fun ParentAuthScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    PinEntryPanel(
-                        title = "Enter Parent PIN",
-                        subtitle = "4-digit security code",
-                        errorMessage = uiState.pinError,
-                        modifier = if (useFixedPinGateLayout) Modifier.weight(1f) else Modifier,
-                        enabled = gateInteractive,
-                        onPinInputChanged = onClearPinError,
-                        onPinComplete = onVerifyPin,
-                        requireManualSubmit = true,
-                        isUnlocked = uiState.isPinUnlockAnimating,
-                        expandVertically = useFixedPinGateLayout,
-                        submitButtonText = "Slide to Unlock"
-                    )
+                    if (uiState.requiresBiometricUnlock) {
+                        GuardianCard(
+                            borderColor = ElectricIndigo.copy(alpha = 0.6f),
+                            modifier = if (useFixedPinGateLayout) Modifier.weight(1f) else Modifier
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = ElectricIndigo.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.5.dp, IndigoSoft.copy(alpha = 0.6f)),
+                                    modifier = Modifier.size(72.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Fingerprint,
+                                            contentDescription = "Device Fingerprint",
+                                            tint = IndigoSoft,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Fingerprint Verification Required",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "PIN attempts locked after repeated failures. Verify your device fingerprint to unlock Parent Mode.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                                if (!uiState.pinError.isNullOrBlank()) {
+                                    Text(
+                                        text = uiState.pinError,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = CrimsonAlert,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Button(
+                                    onClick = { launchBiometricPrompt() },
+                                    enabled = gateInteractive,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fingerprint,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text("Verify Fingerprint", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        PinEntryPanel(
+                            title = "Enter Parent PIN",
+                            subtitle = if (uiState.pinLockoutRemainingSeconds > 0) {
+                                "Security cooldown active"
+                            } else {
+                                "4-digit security code"
+                            },
+                            errorMessage = uiState.pinError,
+                            modifier = if (useFixedPinGateLayout) Modifier.weight(1f) else Modifier,
+                            enabled = canEnterPin,
+                            onPinInputChanged = onClearPinError,
+                            onPinComplete = onVerifyPin,
+                            requireManualSubmit = true,
+                            isUnlocked = uiState.isPinUnlockAnimating,
+                            expandVertically = useFixedPinGateLayout,
+                            submitButtonText = if (uiState.pinLockoutRemainingSeconds > 0) {
+                                "Locked (${com.example.app.domain.model.PinLockoutPolicy.formatDurationMmSs(uiState.pinLockoutRemainingSeconds)})"
+                            } else {
+                                "Slide to Unlock"
+                            }
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(8.dp))
 

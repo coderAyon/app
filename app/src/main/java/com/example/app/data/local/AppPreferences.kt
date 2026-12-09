@@ -12,6 +12,8 @@ import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.IntMapCodec
+import com.example.app.domain.model.PinLockoutPolicy
+import com.example.app.domain.model.PinLockoutState
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
@@ -926,6 +928,43 @@ class AppPreferences(context: Context) {
         _dismissedAlertsVersionFlow.value = System.nanoTime()
     }
 
+    fun getParentPinLockoutState(parentId: String): PinLockoutState = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return@synchronized PinLockoutState()
+        val wrong = prefs.getInt("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId", 0)
+        val stage = prefs.getInt("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId", 0)
+        val until = prefs.getLong("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId", 0L)
+        val bio = prefs.getBoolean("$KEY_PIN_LOCKOUT_BIO_PREFIX$parentId", false)
+        return@synchronized PinLockoutPolicy.normalizeLoadedState(
+            PinLockoutState(
+                wrongAttemptsInStage = wrong,
+                lockoutStage = stage,
+                lockedUntilEpochMs = until,
+                requiresBiometric = bio
+            ),
+            nowEpochMs = System.currentTimeMillis()
+        )
+    }
+
+    fun setParentPinLockoutState(parentId: String, state: PinLockoutState) = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return@synchronized
+        prefs.edit()
+            .putInt("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId", state.wrongAttemptsInStage)
+            .putInt("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId", state.lockoutStage)
+            .putLong("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId", state.lockedUntilEpochMs)
+            .putBoolean("$KEY_PIN_LOCKOUT_BIO_PREFIX$parentId", state.requiresBiometric)
+            .commit()
+    }
+
+    fun clearParentPinLockoutState(parentId: String) = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return@synchronized
+        prefs.edit()
+            .remove("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId")
+            .remove("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId")
+            .remove("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId")
+            .remove("$KEY_PIN_LOCKOUT_BIO_PREFIX$parentId")
+            .commit()
+    }
+
     private fun decodeCsvSet(csv: String): Set<String> =
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -973,6 +1012,10 @@ class AppPreferences(context: Context) {
         private const val KEY_DISMISSED_ALERT_KEYS_PREFIX = "dismissed_alert_keys_"
         private const val KEY_ALERTS_CLEARED_AT_PREFIX = "alerts_cleared_at_"
         private const val KEY_ALERTS_SEEN_AT_PREFIX = "alerts_seen_at_"
+        private const val KEY_PIN_LOCKOUT_WRONG_PREFIX = "pin_lockout_wrong_"
+        private const val KEY_PIN_LOCKOUT_STAGE_PREFIX = "pin_lockout_stage_"
+        private const val KEY_PIN_LOCKOUT_UNTIL_PREFIX = "pin_lockout_until_"
+        private const val KEY_PIN_LOCKOUT_BIO_PREFIX = "pin_lockout_bio_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

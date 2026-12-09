@@ -255,6 +255,8 @@ private fun ShieldGuardAppRoot(
                             onRegister = parentVm::register,
                             onCreatePin = parentVm::createParentPin,
                             onVerifyPin = parentVm::verifyParentPin,
+                            onBiometricVerified = parentVm::onBiometricUnlockSucceeded,
+                            onBiometricError = parentVm::onBiometricUnlockFailed,
                             onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
                             onClearPinError = parentVm::clearPinError,
                             onClearPinResetError = parentVm::clearPinResetError,
