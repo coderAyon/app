@@ -39,6 +39,16 @@ object Formatters {
         }
     }
 
+    fun formatExactTime(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        if (timestampMs <= 0L) return "Unknown time"
+        val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val tsCal = java.util.Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val sameDay = nowCal.get(java.util.Calendar.YEAR) == tsCal.get(java.util.Calendar.YEAR) &&
+            nowCal.get(java.util.Calendar.DAY_OF_YEAR) == tsCal.get(java.util.Calendar.DAY_OF_YEAR)
+        val pattern = if (sameDay) "hh:mm a" else "MMM d, hh:mm a"
+        return SimpleDateFormat(pattern, Locale.US).format(Date(timestampMs))
+    }
+
     fun formatCountdownMs(remainingMs: Long): String {
         val sec = (remainingMs.coerceAtLeast(0L) / 1_000L)
         val min = sec / 60L

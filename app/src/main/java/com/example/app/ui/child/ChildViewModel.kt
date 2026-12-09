@@ -20,12 +20,15 @@ import com.example.app.data.local.PolicyEntity
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.data.remote.UsageStatsCollector
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPermissionType
 import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PermissionCheckItem
 import com.example.app.domain.model.PinHasher
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
@@ -77,6 +80,7 @@ data class ChildUiState(
     val wellbeingScore: Int = 100,
     val isVpnActive: Boolean = false,
     val bonusRequestMessage: String? = null,
+    val latestBonusStatus: BonusRequestStatus? = null,
     val pinDialogError: String? = null,
     val justPairedRevealPending: Boolean = false
 ) {
@@ -179,6 +183,48 @@ class ChildViewModel(
                     }
                 }
         }
+        viewModelScope.launch {
+            var lastSubmittedAt = 0L
+            preferences.childPairedFlow
+                .flatMapLatest { paired ->
+                    if (!paired) {
+                        flowOf(null)
+                    } else {
+                        firebaseRepository.observeChildLatestBonusRequest(
+                            preferences.getOrCreateChildDeviceId()
+                        )
+                    }
+                }
+                .collect { req ->
+                    if (req == null) return@collect
+                    if (req.status == BonusRequestStatus.PENDING) {
+                        lastSubmittedAt = maxOf(lastSubmittedAt, req.createdAt)
+                        _transientState.update {
+                            it.copy(
+                                latestBonusStatus = BonusRequestStatus.PENDING,
+                                bonusRequestMessage = "Request sent to Parent!"
+                            )
+                        }
+                    } else if (req.resolvedAt >= lastSubmittedAt || req.createdAt >= lastSubmittedAt) {
+                        val statusMsg = if (req.status == BonusRequestStatus.APPROVED) {
+                            if (req.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+                                "Approved! +${req.requestedMinutes} min access granted."
+                            } else {
+                                "Approved! +${req.requestedReels} extra Reels granted."
+                            }
+                        } else {
+                            "Parent rejected your request."
+                        }
+                        _transientState.update {
+                            it.copy(
+                                isRequestingBonus = false,
+                                latestBonusStatus = req.status,
+                                bonusRequestMessage = statusMsg
+                            )
+                        }
+                    }
+                }
+        }
     }
 
     private val bindingAndPolicyFlow = combine(
@@ -241,6 +287,7 @@ class ChildViewModel(
             wellbeingScore = wellbeing,
             isVpnActive = vpnActive,
             bonusRequestMessage = transient.bonusRequestMessage,
+            latestBonusStatus = transient.latestBonusStatus,
             pinDialogError = transient.pinDialogError,
             justPairedRevealPending = transient.justPairedRevealPending
         )
@@ -374,35 +421,73 @@ class ChildViewModel(
         preferences.setRole(AppRole.UNASSIGNED)
     }
 
-    fun requestBonusReelsFromParent() {
+    fun requestBonusReelsFromParent(requestedReels: Int = 15, customReason: String = "") {
         if (_transientState.value.isRequestingBonus) return
         val childId = preferences.getOrCreateChildDeviceId()
         if (!preferences.isChildPaired() || childId.isBlank()) return
+        val boundedReels = requestedReels.coerceIn(1, 200)
         val snapshotState = uiState.value
-        val targetPackage = snapshotState.policy
+        val policy = snapshotState.policy
+        val targetPackage = policy
             ?.firstExceededCustomPackage(snapshotState.perAppReelsCount)
             .orEmpty()
+        val canonicalPkg = if (targetPackage.isNotBlank()) {
+            SocialAppCatalog.canonicalPackageFor(targetPackage)
+        } else {
+            ""
+        }
+        val watchedCount = if (canonicalPkg.isNotBlank()) {
+            policy?.currentReelsCountForApp(canonicalPkg, snapshotState.dailyReelsCount, snapshotState.perAppReelsCount)
+                ?: snapshotState.dailyReelsCount
+        } else {
+            snapshotState.dailyReelsCount
+        }
+        val limitValue = if (canonicalPkg.isNotBlank()) {
+            policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 100
+        } else {
+            policy?.reelsLimit ?: 100
+        }
+        val targetLabel = if (canonicalPkg.isNotBlank()) {
+            usageStatsCollector.resolveAppLabel(canonicalPkg)
+        } else {
+            "Daily Reels"
+        }
+        val cleanReason = customReason.trim().ifBlank {
+            "Requested +$boundedReels extra Reels for $targetLabel ($watchedCount/$limitValue used)"
+        }
+
         viewModelScope.launch {
             _transientState.update { it.copy(isRequestingBonus = true) }
+            val screenSnapshot = runCatching {
+                withContext(Dispatchers.IO) { usageStatsCollector.collectTodayScreenTime() }
+            }.getOrNull()
+            val totalScreenMs = maxOf(snapshotState.totalScreenTimeMs, screenSnapshot?.totalScreenTimeMs ?: 0L)
+            val appUsageMs = if (canonicalPkg.isNotBlank()) {
+                screenSnapshot?.packageUsageMs?.get(canonicalPkg) ?: 0L
+            } else {
+                0L
+            }
+
             firebaseRepository.submitBonusRequest(
                 childDeviceId = childId,
-                requestedReels = 15,
-                reason = "Requested +15 extra Reels from device screen",
-                targetPackage = targetPackage
+                requestedReels = boundedReels,
+                requestedMinutes = 0,
+                requestType = BonusRequestType.REELS_EXTENSION,
+                reason = cleanReason,
+                targetPackage = canonicalPkg,
+                deviceName = snapshotState.deviceName.ifBlank { preferences.getChildDeviceName() },
+                targetAppName = targetLabel,
+                usedTodayScreenTimeMs = totalScreenMs,
+                targetAppUsageMs = appUsageMs,
+                watchedReelsCount = watchedCount,
+                currentLimitValue = limitValue
             ).onSuccess {
                 _transientState.update {
                     it.copy(
                         isRequestingBonus = false,
+                        latestBonusStatus = BonusRequestStatus.PENDING,
                         bonusRequestMessage = "Request sent to Parent!"
                     )
-                }
-                delay(10_000L)
-                _transientState.update {
-                    if (it.bonusRequestMessage == "Request sent to Parent!") {
-                        it.copy(bonusRequestMessage = null)
-                    } else {
-                        it
-                    }
                 }
             }.onFailure { err ->
                 _transientState.update {
@@ -495,6 +580,7 @@ class ChildViewModel(
         val inSetupReview: Boolean = false,
         val isRequestingBonus: Boolean = false,
         val bonusRequestMessage: String? = null,
+        val latestBonusStatus: BonusRequestStatus? = null,
         val pinDialogError: String? = null,
         val justPairedRevealPending: Boolean = false
     )

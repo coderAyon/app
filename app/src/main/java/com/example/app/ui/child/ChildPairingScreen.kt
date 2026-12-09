@@ -1,5 +1,7 @@
 package com.example.app.ui.child
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -35,6 +38,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,10 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
@@ -61,11 +67,27 @@ import com.example.app.ui.theme.TextSecondary
 @Composable
 fun ChildPairingScreen(
     uiState: ChildUiState,
+    initialInviteUrl: String = "",
     onPairSubmitted: (String) -> Unit,
     onBackToRoles: () -> Unit
 ) {
+    val context = LocalContext.current
     var pairingCode by rememberSaveable { mutableStateOf("") }
+    var inviteUrl by rememberSaveable(initialInviteUrl) { mutableStateOf(initialInviteUrl) }
     var showFullScannerDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(initialInviteUrl) {
+        if (initialInviteUrl.isNotBlank()) {
+            inviteUrl = initialInviteUrl
+        }
+    }
+
+    val urlExtractedCode = PairingPayloadParser.extractPairingCode(inviteUrl)
+    val effectivePayload = when {
+        urlExtractedCode != null -> inviteUrl.trim()
+        pairingCode.length == 6 -> pairingCode
+        else -> ""
+    }
 
     Box(
         modifier = Modifier
@@ -191,11 +213,58 @@ fun ChildPairingScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     HorizontalDivider(modifier = Modifier.weight(1f), color = SlateBorder)
-                    Text("OR ENTER CODE", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    Text("OR CODE / INVITE URL", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     HorizontalDivider(modifier = Modifier.weight(1f), color = SlateBorder)
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = inviteUrl,
+                    onValueChange = { raw -> inviteUrl = raw },
+                    label = { Text("Invite URL (from Parent)") },
+                    placeholder = { Text("https://shieldguard.app/pair?code=...") },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    inviteUrl = pasted.trim()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "Paste Invite URL",
+                                tint = EmeraldSafe
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EmeraldSafe,
+                        unfocusedBorderColor = SlateBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (inviteUrl.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (urlExtractedCode != null) {
+                            "Valid invite link • Code $urlExtractedCode"
+                        } else {
+                            "Invite URL must include ?code=123456"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (urlExtractedCode != null) EmeraldSafe else Color(0xFFF59E0B)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
                     value = pairingCode,
@@ -203,7 +272,7 @@ fun ChildPairingScreen(
                         val digits = raw.filter { it.isDigit() }.take(6)
                         pairingCode = digits
                     },
-                    label = { Text("6-Digit Pairing Code") },
+                    label = { Text("Or 6-Digit Pairing Code") },
                     placeholder = { Text("e.g. 482910") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -240,8 +309,8 @@ fun ChildPairingScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = { onPairSubmitted(pairingCode) },
-                    enabled = pairingCode.length == 6 && !uiState.isPairingLoading,
+                    onClick = { onPairSubmitted(effectivePayload) },
+                    enabled = effectivePayload.isNotBlank() && !uiState.isPairingLoading,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
                     modifier = Modifier
@@ -257,7 +326,10 @@ fun ChildPairingScreen(
                     } else {
                         Icon(Icons.Rounded.Link, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Bind Child Device with Code", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (urlExtractedCode != null) "Bind Device via Invite URL" else "Bind Child Device with Code",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

@@ -12,6 +12,9 @@ import java.util.Locale
 
 class ShieldNotificationHiderService : NotificationListenerService() {
 
+    @Volatile
+    private var lastSweepElapsedMs: Long = 0L
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         sweepAndHideMatchingNotifications()
@@ -29,6 +32,9 @@ class ShieldNotificationHiderService : NotificationListenerService() {
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         super.onNotificationRankingUpdate(rankingMap)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastSweepElapsedMs < 1_000L) return
+        lastSweepElapsedMs = now
         sweepAndHideMatchingNotifications()
     }
 

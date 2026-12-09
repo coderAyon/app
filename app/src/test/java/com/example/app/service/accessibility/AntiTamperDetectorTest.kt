@@ -257,4 +257,37 @@ class AntiTamperDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `does not falsely lock on OTA notification inside shade or generic Turn off dialogs`() {
+        assertFalse(
+            AntiTamperDetector.isPowerMenuTamperAttempt(
+                packageName = "com.android.systemui",
+                screenTexts = listOf("Internet", "Bluetooth", "Software update ready", "Tap to restart your phone"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                blockPowerMenuEnabled = true
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Turn off Wi-Fi hotspot?", "Cancel", "Turn off"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 15_000L
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Turn off ShieldGuard?", "Stop service", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 15_000L
+            )
+        )
+    }
 }

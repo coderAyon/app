@@ -49,6 +49,8 @@ class AppContainer(context: Context) {
             context = appContext,
             preferences = preferences,
             policyDao = policyDao,
+            dailyUsageDao = dailyUsageDao,
+            usageStatsCollector = usageStatsCollector,
             firebaseRepository = firebaseRepository,
             overlayLockManager = overlayLockManager
         )

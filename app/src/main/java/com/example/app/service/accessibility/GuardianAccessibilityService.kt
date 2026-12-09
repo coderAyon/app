@@ -99,6 +99,15 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastLivePresenceName: String = ""
 
+    @Volatile
+    private var lastEvictionElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastEvictedPkg: String = ""
+
+    @Volatile
+    private var lastPipDismissElapsedMs: Long = 0L
+
     private val reelsAlertLock = Any()
 
     private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
@@ -140,7 +149,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val prefs = container.preferences
-        if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) return
+        if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired() || !prefs.isChildSetupComplete()) return
 
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -164,6 +173,11 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         if (AntiTamperDetector.isPowerMenuPackage(eventPkg)) {
             if (!protectionPaused) {
+                if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                    eventPkg == "com.android.systemui"
+                ) {
+                    handlePipControlInteractionAsync(nowElapsed)
+                }
                 handlePowerMenuGuardEvent(event, eventPkg, nowElapsed)
             }
             return
@@ -181,17 +195,12 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (eventPkg == packageName) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 currentForegroundPackage = ""
+                lastShieldGuardContextElapsedMs = 0L
                 val idleName = if (protectionPaused) "Protection Paused" else "Protected Idle"
                 updateSharedLiveForeground("", idleName, nowElapsed)
                 scheduleIdlePresencePush(idleName)
             }
             return
-        }
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
-            !protectionPaused &&
-            eventPkg == "com.android.systemui"
-        ) {
-            handlePipControlInteractionAsync(nowElapsed)
         }
         if (isSystemOverlayOrInputPackage(eventPkg)) return
 
@@ -201,12 +210,19 @@ class GuardianAccessibilityService : AccessibilityService() {
                     eventPkg == "com.google.android.intentresolver" ||
                     eventPkg == "com.samsung.android.app.cocktailbarservice" ||
                     eventPkg == "com.samsung.android.app.aodservice"
-                if (eventPkg != "android" && !isTransientResolver) {
+                if (!isTransientResolver) {
                     if (currentForegroundPackage != eventPkg) {
                         reelsDetector.clearContextIfPackageChanged(eventPkg)
                     }
                     currentForegroundPackage = eventPkg
                     publishForegroundAppToPresence(eventPkg, protectionPaused, nowElapsed)
+                    if (!AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) &&
+                        !AntiTamperDetector.isPlayStorePackage(eventPkg) &&
+                        !eventPkg.contains("launcher") &&
+                        eventPkg != "com.miui.home"
+                    ) {
+                        lastShieldGuardContextElapsedMs = 0L
+                    }
                 }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                 val reelsUiContext = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
@@ -406,21 +422,27 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
-            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
             if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
-                stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                 mainHandler.post {
-                    if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
+                    val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                    if (currentForegroundPackage != pkg && activeRootPkg != pkg) return@post
+                    if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
+                    stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
+                        targetPackage = SocialAppCatalog.canonicalPackageFor(pkg),
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                         onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
-                        onRequestBonusReels = {
-                            container.policyEnforcementCoordinator.requestBonusReels(
+                        onRequestBonusReels = { customAmount, customReason ->
+                            container.policyEnforcementCoordinator.requestCustomExtension(
                                 childDeviceId = policy.childDeviceId,
-                                requestedReels = 15,
-                                reason = "Requested access to $appName"
+                                requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
+                                requestedReels = 0,
+                                requestedMinutes = customAmount,
+                                reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
+                                targetPackage = pkg
                             )
                         },
                         onParentOverride = {
@@ -458,7 +480,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun checkForegroundAppLockedOrBlockedAsync(pkg: String) {
-        if (pkg.isBlank() || pkg == packageName) return
+        if (pkg.isBlank() || pkg == packageName || pkg != currentForegroundPackage) return
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             if (!policy.protectionEnabled) return@launch
@@ -468,21 +490,27 @@ class GuardianAccessibilityService : AccessibilityService() {
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
                 return@launch
             }
-            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
             if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
-                stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                 mainHandler.post {
-                    if (currentForegroundPackage.isNotBlank() && currentForegroundPackage != pkg) return@post
+                    val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                    if (currentForegroundPackage != pkg && activeRootPkg != pkg) return@post
+                    if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
+                    stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
+                        targetPackage = SocialAppCatalog.canonicalPackageFor(pkg),
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                         onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
-                        onRequestBonusReels = {
-                            container.policyEnforcementCoordinator.requestBonusReels(
+                        onRequestBonusReels = { customAmount, customReason ->
+                            container.policyEnforcementCoordinator.requestCustomExtension(
                                 childDeviceId = policy.childDeviceId,
-                                requestedReels = 15,
-                                reason = "Requested access to $appName"
+                                requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
+                                requestedReels = 0,
+                                requestedMinutes = customAmount,
+                                reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
+                                targetPackage = pkg
                             )
                         },
                         onParentOverride = {
@@ -675,7 +703,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
         lastPowerMenuScanElapsedMs = nowElapsed
 
-        val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+        val uiContext = extractPowerMenuOnlyContext(event, pkg)
         val isPowerTamper = AntiTamperDetector.isPowerMenuTamperAttempt(
             packageName = pkg,
             screenTexts = uiContext.textsAndDescriptions,
@@ -891,18 +919,27 @@ class GuardianAccessibilityService : AccessibilityService() {
         } else {
             ""
         }
-        stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
         mainHandler.post {
+            val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+            val canActivelyEvict = canonicalPkg.isNotBlank() &&
+                (currentForegroundPackage == canonicalPkg ||
+                    SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) == canonicalPkg ||
+                    SocialAppCatalog.canonicalPackageFor(activeRootPkg) == canonicalPkg)
+            if (canActivelyEvict) {
+                stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
+            }
             container.policyEnforcementCoordinator.overlayLockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,
                 targetPackage = canonicalPkg,
                 onReturnHome = { stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = false) },
-                onRequestBonusReels = {
-                    container.policyEnforcementCoordinator.requestBonusReels(
+                onRequestBonusReels = { customAmount, customReason ->
+                    container.policyEnforcementCoordinator.requestCustomExtension(
                         childDeviceId = childDeviceId,
-                        requestedReels = 15,
-                        reason = "Completed $currentCount/$reelsLimit Reels",
+                        requestType = com.example.app.domain.model.BonusRequestType.REELS_EXTENSION,
+                        requestedReels = customAmount,
+                        requestedMinutes = 0,
+                        reason = customReason.ifBlank { "Completed $currentCount/$reelsLimit Reels" },
                         targetPackage = canonicalPkg
                     )
                 },
@@ -952,6 +989,15 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun stopMediaAndExitToHome(targetPackage: String, sendBackFirst: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (targetPackage.isNotBlank() &&
+            lastEvictedPkg == targetPackage &&
+            nowElapsed - lastEvictionElapsedMs < 1_000L
+        ) {
+            return
+        }
+        lastEvictedPkg = targetPackage
+        lastEvictionElapsedMs = nowElapsed
         stopActiveMediaPlayback()
         mainHandler.post {
             if (sendBackFirst) {
@@ -962,10 +1008,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                 mainHandler.post {
                     performGlobalAction(GLOBAL_ACTION_HOME)
                 }
-                delay(180L)
-                mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage).filter { it.isNotBlank() }.toSet()) }
-                delay(220L)
-                mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage).filter { it.isNotBlank() }.toSet()) }
+                if (targetPackage.isNotBlank()) {
+                    delay(200L)
+                    mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage)) }
+                }
             }
         }
     }
@@ -979,23 +1025,36 @@ class GuardianAccessibilityService : AccessibilityService() {
             val totalReels = today?.dailyReelsCount ?: 0
             val perAppMap = today?.perAppReelsMap().orEmpty()
             val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
-            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+            val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
 
             mainHandler.post {
                 val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap, explicitPkg)
                 if (offendingPkg.isNotBlank()) {
                     stopActiveMediaPlayback()
                     dismissPipWindowsForPackages(setOf(offendingPkg))
-                    if (offendingPkg in blockedSet) {
+                    if (offendingPkg in blockedSet && !container.policyEnforcementCoordinator.overlayLockManager.isShowing()) {
                         val appName = container.usageStatsCollector.resolveAppLabel(offendingPkg)
                         container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                             appName = appName,
+                            targetPackage = offendingPkg,
                             studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                             onReturnHome = { stopMediaAndExitToHome(offendingPkg, sendBackFirst = false) },
-                            onRequestBonusReels = {},
+                            onRequestBonusReels = { customAmount, customReason ->
+                                container.policyEnforcementCoordinator.requestCustomExtension(
+                                    childDeviceId = policy.childDeviceId,
+                                    requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
+                                    requestedReels = 0,
+                                    requestedMinutes = customAmount,
+                                    reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
+                                    targetPackage = offendingPkg
+                                )
+                            },
                             onParentOverride = { container.policyEnforcementCoordinator.grantShortOverrideBypass() }
                         )
-                    } else if (nowElapsed > 0L) {
+                    } else if (nowElapsed > 0L &&
+                        explicitPkg.isNotBlank() &&
+                        !container.policyEnforcementCoordinator.overlayLockManager.isShowing()
+                    ) {
                         val effLimit = policy.effectiveReelsLimitForPackage(offendingPkg)
                         val effCount = policy.currentReelsCountForApp(offendingPkg, totalReels, perAppMap)
                         enforceReelsLimitExceeded(policy.childDeviceId, effLimit, effCount, offendingPkg)
@@ -1011,7 +1070,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         val totalReels = today?.dailyReelsCount ?: 0
         val perAppMap = today?.perAppReelsMap().orEmpty()
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
-        val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive)
+        val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
 
         mainHandler.post {
             val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap)
@@ -1023,22 +1082,21 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun isMiniFloatingPipWindow(win: AccessibilityWindowInfo): Boolean {
+        if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return win.isInPictureInPictureMode
+        }
+        if (win.isFocused || win.isActive) return false
         val bounds = Rect()
         win.getBoundsInScreen(bounds)
         val metrics = resources.displayMetrics
         val sw = metrics.widthPixels.coerceAtLeast(1)
         val sh = metrics.heightPixels.coerceAtLeast(1)
-        val isPipModeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            win.isInPictureInPictureMode
-        } else {
-            false
-        }
-        val isSmallBox = bounds.width() in 100..(sw * 0.80f).toInt() &&
-            bounds.height() in 100..(sh * 0.65f).toInt()
-        // Exclude top status bar & bottom navigation bar
+        val isCompactPipSize = bounds.width() in (sw * 0.18f).toInt()..(sw * 0.65f).toInt() &&
+            bounds.height() in (sh * 0.08f).toInt()..(sh * 0.36f).toInt()
         val isNotSystemBar = !(bounds.top == 0 && bounds.height() < (sh * 0.12f).toInt()) &&
             !(bounds.bottom >= (sh * 0.92f).toInt() && bounds.width() >= (sw * 0.80f).toInt())
-        return isPipModeFlag || (isSmallBox && isNotSystemBar)
+        return isCompactPipSize && isNotSystemBar
     }
 
     private fun findOffendingPipPackage(
@@ -1052,7 +1110,6 @@ class GuardianAccessibilityService : AccessibilityService() {
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         var found = ""
         for (win in appWindows) {
-            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             if (!isMiniFloatingPipWindow(win)) continue
             val root = win.root ?: continue
             val winPkg = root.packageName?.toString().orEmpty()
@@ -1070,12 +1127,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 break
             }
         }
-        if (found.isBlank() && fallbackPkg.isNotBlank()) {
+        if (found.isBlank() && fallbackPkg.isNotBlank() && appWindows.any { isMiniFloatingPipWindow(it) }) {
             val canonical = SocialAppCatalog.canonicalPackageFor(fallbackPkg)
             val isBlocked = fallbackPkg in blockedSet || canonical in blockedSet
             val isReelsExhausted = SocialAppCatalog.isShortFormCapablePackage(canonical) &&
                 policy.isReelsLimitExceededForApp(canonical, totalReels, perAppMap)
-            if ((isBlocked || isReelsExhausted) && appWindows.any { isMiniFloatingPipWindow(it) }) {
+            if (isBlocked || isReelsExhausted) {
                 found = canonical
             }
         }
@@ -1083,79 +1140,60 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun dismissPipWindowsForPackages(targetPackages: Set<String>) {
-        val canonicalTargets = targetPackages.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+        val canonicalTargets = targetPackages
+            .filter { it.isNotBlank() }
+            .map { SocialAppCatalog.canonicalPackageFor(it) }
+            .toSet()
+        if (canonicalTargets.isEmpty()) return
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed - lastPipDismissElapsedMs < 1_500L) return
+
         val appWindows = runCatching { windows }.getOrNull().orEmpty()
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        var clickedClose = false
-        var revealedTargetRoot = false
 
-        // 1. Look for explicit Close / Dismiss buttons in any small floating PiP overlay (app or systemui)
+        var verifiedMatchingPipVisible = false
         for (win in appWindows) {
             if (!isMiniFloatingPipWindow(win)) continue
             val root = win.root ?: continue
             val winPkg = root.packageName?.toString().orEmpty()
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            if (SocialAppCatalog.canonicalPackageFor(winPkg) in canonicalTargets) {
+                verifiedMatchingPipVisible = true
+                break
+            }
+        }
+        if (!verifiedMatchingPipVisible) return
+
+        for (win in appWindows) {
+            val root = win.root ?: continue
+            val winPkg = root.packageName?.toString().orEmpty()
             val canonicalWinPkg = SocialAppCatalog.canonicalPackageFor(winPkg)
-            val isRelevantWin = winPkg == "com.android.systemui" ||
-                canonicalTargets.isEmpty() ||
-                canonicalWinPkg in canonicalTargets
-            if (isRelevantWin && clickPipCloseNodeInTree(root)) {
-                clickedClose = true
+            val isPipOwnerWindow = isMiniFloatingPipWindow(win) && canonicalWinPkg in canonicalTargets
+            val isSystemUiOverlay = winPkg == "com.android.systemui" &&
+                win.type == AccessibilityWindowInfo.TYPE_SYSTEM
+            val clicked = if (isPipOwnerWindow) {
+                clickPipCloseNodeInTree(root, requirePipNamespace = false)
+            } else if (isSystemUiOverlay) {
+                clickPipCloseNodeInTree(root, requirePipNamespace = true)
+            } else {
+                false
             }
             if (shouldRecycle) {
                 @Suppress("DEPRECATION")
                 runCatching { root.recycle() }
             }
-            if (clickedClose) break
-        }
-
-        // 2. If SystemUI hasn't expanded the PiP controls yet, tap the PiP mini-window root to reveal "Close" (X)
-        if (!clickedClose) {
-            for (win in appWindows) {
-                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || !isMiniFloatingPipWindow(win)) continue
-                val root = win.root ?: continue
-                val winPkg = root.packageName?.toString().orEmpty()
-                val canonicalWinPkg = SocialAppCatalog.canonicalPackageFor(winPkg)
-                if (canonicalTargets.isEmpty() || canonicalWinPkg in canonicalTargets) {
-                    if (clickSafelyWithoutMediaControl(root)) {
-                        revealedTargetRoot = true
-                    }
-                }
-                if (shouldRecycle) {
-                    @Suppress("DEPRECATION")
-                    runCatching { root.recycle() }
-                }
-                if (revealedTargetRoot) break
-            }
-            if (revealedTargetRoot) {
-                serviceScope.launch {
-                    delay(140L)
-                    mainHandler.post {
-                        val retryWindows = runCatching { windows }.getOrNull().orEmpty()
-                        for (w in retryWindows) {
-                            if (!isMiniFloatingPipWindow(w)) continue
-                            val r = w.root ?: continue
-                            val wp = r.packageName?.toString().orEmpty()
-                            if (wp == "com.android.systemui" || SocialAppCatalog.canonicalPackageFor(wp) in canonicalTargets) {
-                                if (clickPipCloseNodeInTree(r)) {
-                                    if (shouldRecycle) {
-                                        @Suppress("DEPRECATION")
-                                        runCatching { r.recycle() }
-                                    }
-                                    break
-                                }
-                            }
-                            if (shouldRecycle) {
-                                @Suppress("DEPRECATION")
-                                runCatching { r.recycle() }
-                            }
-                        }
-                    }
-                }
+            if (clicked) {
+                lastPipDismissElapsedMs = nowElapsed
+                break
             }
         }
     }
 
-    private fun clickPipCloseNodeInTree(root: AccessibilityNodeInfo): Boolean {
+    private fun clickPipCloseNodeInTree(root: AccessibilityNodeInfo, requirePipNamespace: Boolean): Boolean {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -1168,14 +1206,17 @@ class GuardianAccessibilityService : AccessibilityService() {
             val resId = node.viewIdResourceName?.lowercase().orEmpty()
             val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
             val txt = node.text?.toString()?.lowercase().orEmpty()
-            val isCloseControl = resId.contains("dismiss") ||
+            val isExplicitDismiss = resId.contains("dismiss") ||
                 resId.contains("close") ||
                 desc == "close" ||
-                desc.contains("close") ||
-                desc.contains("dismiss") ||
+                desc == "dismiss" ||
+                desc.contains("close picture") ||
                 txt == "close" ||
                 txt == "dismiss"
-            if (isCloseControl && node.isClickable) {
+            val matchesNamespace = !requirePipNamespace ||
+                resId.contains("pip") ||
+                desc.contains("picture")
+            if (isExplicitDismiss && matchesNamespace && node.isClickable) {
                 foundClicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             if (!foundClicked) {
@@ -1199,30 +1240,6 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
         return foundClicked
-    }
-
-    private fun clickSafelyWithoutMediaControl(root: AccessibilityNodeInfo): Boolean {
-        val desc = root.contentDescription?.toString()?.lowercase().orEmpty()
-        val isPlaybackButton = desc.contains("next") || desc.contains("previous") || desc.contains("play") || desc.contains("pause")
-        if (!isPlaybackButton && root.isClickable) {
-            return root.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        }
-        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        var clicked = false
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            val cDesc = child.contentDescription?.toString()?.lowercase().orEmpty()
-            val isBtn = cDesc.contains("next") || cDesc.contains("previous") || cDesc.contains("play") || cDesc.contains("pause")
-            if (!clicked && !isBtn && child.isClickable) {
-                clicked = child.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }
-            if (shouldRecycle) {
-                @Suppress("DEPRECATION")
-                runCatching { child.recycle() }
-            }
-            if (clicked) break
-        }
-        return clicked
     }
 
     private fun enforceMindfulBreak(untilMs: Long) {
@@ -1249,6 +1266,46 @@ class GuardianAccessibilityService : AccessibilityService() {
             list.add(it)
         }
         return list
+    }
+
+    private fun extractPowerMenuOnlyContext(
+        event: AccessibilityEvent,
+        expectedPkg: String
+    ): ScreenUiContext {
+        val viewIds = ArrayList<String>(24)
+        val texts = ArrayList<String>(36)
+        val classes = ArrayList<String>(16)
+        val inputs = ArrayList<String>(8)
+
+        event.className?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
+        extractEventTexts(event).forEach {
+            texts.add(it)
+            inputs.add(it)
+        }
+
+        val eventSource = runCatching { event.source }.getOrNull()
+        val sourcePkg = eventSource?.packageName?.toString().orEmpty()
+        if (eventSource != null && (sourcePkg.isBlank() || AntiTamperDetector.isPowerMenuPackage(sourcePkg))) {
+            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 64, maxDepth = 10, recycleRoot = true)
+        } else if (eventSource != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            runCatching { eventSource.recycle() }
+        }
+
+        runCatching {
+            val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            windows?.forEach { win ->
+                val winRoot = win.root ?: return@forEach
+                val winPkg = winRoot.packageName?.toString().orEmpty()
+                if (winPkg == expectedPkg || AntiTamperDetector.isPowerMenuPackage(winPkg)) {
+                    collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = 64, maxDepth = 10, recycleRoot = true)
+                } else if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { winRoot.recycle() }
+                }
+            }
+        }
+        return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 
     private fun extractCombinedUiContext(

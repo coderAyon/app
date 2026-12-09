@@ -4,11 +4,13 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PublicOff
@@ -35,23 +39,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.BonusRequestType
+import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
@@ -66,10 +77,14 @@ import com.example.app.ui.theme.TextSecondary
 @Composable
 fun AlertsAndRequestsSheet(
     childName: String,
+    pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
     alerts: List<SecurityAlert>,
     bonusRequests: List<BonusRequest>,
     processingBonusRequestIds: Set<String> = emptySet(),
     onRespondToRequest: (BonusRequest, Boolean) -> Unit,
+    onInspectRequest: (BonusRequest) -> Unit = {},
+    onDismissAlert: (SecurityAlert) -> Unit = {},
+    onClearAllAlerts: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val pendingRequests = bonusRequests.filter { it.status == BonusRequestStatus.PENDING }
@@ -81,7 +96,7 @@ fun AlertsAndRequestsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 540.dp)
+                .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
                 .animateContentSize(animationSpec = tween(220))
                 .padding(horizontal = 20.dp)
@@ -89,14 +104,14 @@ fun AlertsAndRequestsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Activity & Security Feed",
+                text = "Notification Panel",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
                 text = if (childName.isNotBlank()) {
-                    "Device link events, tamper alerts & requests from $childName"
+                    "Live requests & swipeable alerts across your linked phones ($childName selected)"
                 } else {
-                    "Device link/unlink updates & account notifications"
+                    "Device link/unlink updates, limit requests & notifications"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
@@ -104,30 +119,71 @@ fun AlertsAndRequestsSheet(
 
             if (pendingRequests.isNotEmpty()) {
                 Text(
-                    text = "Pending Requests",
+                    text = "Limit Extend Requests",
                     style = MaterialTheme.typography.titleMedium,
                     color = EmeraldSafe
                 )
                 pendingRequests.forEach { req ->
                     key(req.id) {
                         val isProcessing = req.id in processingBonusRequestIds
+                        val resolvedDeviceName = req.deviceName.ifBlank {
+                            pairedDevices.firstOrNull { it.policy.childDeviceId == req.childDeviceId }
+                                ?.policy?.deviceName
+                                ?: childName.ifBlank { "Child Device" }
+                        }
+                        val amountText = if (req.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+                            "+${req.requestedMinutes} Min Access"
+                        } else {
+                            "+${req.requestedReels} Extra Reels"
+                        }
+                        val appLabel = req.targetAppName.ifBlank { "Daily Reels" }
+
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = EmeraldBg.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onInspectRequest(req) }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$resolvedDeviceName • $amountText",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "View details",
+                                        tint = EmeraldSafe,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Requesting +${req.requestedReels} Bonus Reels",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary
+                                    text = "$appLabel • ${Formatters.formatExactTime(req.createdAt)} (${Formatters.formatLastSeen(req.createdAt)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IndigoSoft
                                 )
-                                Text(
-                                    text = "${req.reason.ifBlank { "Extra time requested" }} • ${Formatters.formatLastSeen(req.createdAt)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary
-                                )
+                                if (req.reason.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = req.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedButton(
@@ -136,7 +192,7 @@ fun AlertsAndRequestsSheet(
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Decline", color = CrimsonAlert)
+                                        Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
                                     }
                                     Button(
                                         onClick = { onRespondToRequest(req, true) },
@@ -145,7 +201,7 @@ fun AlertsAndRequestsSheet(
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Approve", fontWeight = FontWeight.Bold)
+                                        Text("Accept", fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -154,11 +210,23 @@ fun AlertsAndRequestsSheet(
                 }
             }
 
-            Text(
-                text = "Recent Security Events",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recent Notifications",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (alerts.isNotEmpty()) {
+                    TextButton(onClick = onClearAllAlerts) {
+                        Text("Clear All", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
 
             if (alerts.isEmpty()) {
                 Surface(
@@ -179,11 +247,11 @@ fun AlertsAndRequestsSheet(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "No security alerts yet",
+                            text = "No notifications yet",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Tamper attempts, blocked sites & doomscrolling alerts appear here live.",
+                            text = "Swipe notifications left or right anytime to dismiss them cleanly.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -191,71 +259,119 @@ fun AlertsAndRequestsSheet(
                 }
             } else {
                 alerts.forEach { alert ->
-                    key(alert.id.ifBlank { "${alert.timestamp}_${alert.title}" }) {
-                    val (icon, tint) = when (alert.type) {
-                        SecurityAlertType.TAMPER_ATTEMPT -> Icons.Rounded.Security to CrimsonAlert
-                        SecurityAlertType.WEBSITE_BLOCKED -> Icons.Rounded.PublicOff to AmberWarn
-                        SecurityAlertType.DOOMSCROLL_BURST -> Icons.Rounded.Speed to IndigoSoft
-                        SecurityAlertType.REELS_LIMIT_REACHED -> Icons.Rounded.WarningAmber to CrimsonAlert
-                        SecurityAlertType.SCHEDULE_TRIGGERED -> Icons.Rounded.Schedule to ElectricIndigo
-                        SecurityAlertType.OFFLINE_DISCONNECT -> Icons.Rounded.WarningAmber to AmberWarn
-                        SecurityAlertType.DEVICE_LINKED -> Icons.Rounded.AddLink to EmeraldSafe
-                        SecurityAlertType.DEVICE_UNLINKED -> Icons.Rounded.LinkOff to CrimsonAlert
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MidnightSlate,
-                        border = BorderStroke(1.dp, SlateBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(tint.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
+                    val uniqueKey = alert.id.ifBlank { "${alert.type.name}_${alert.timestamp}_${alert.title}" }
+                    key(uniqueKey) {
+                        val dismissState = rememberSwipeToDismissBoxState()
+                        LaunchedEffect(dismissState.currentValue) {
+                            if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
+                                dismissState.currentValue == SwipeToDismissBoxValue.EndToStart
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                onDismissAlert(alert)
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Top
+                        }
+
+                        val (icon, tint) = when (alert.type) {
+                            SecurityAlertType.TAMPER_ATTEMPT -> Icons.Rounded.Security to CrimsonAlert
+                            SecurityAlertType.WEBSITE_BLOCKED -> Icons.Rounded.PublicOff to AmberWarn
+                            SecurityAlertType.DOOMSCROLL_BURST -> Icons.Rounded.Speed to IndigoSoft
+                            SecurityAlertType.REELS_LIMIT_REACHED -> Icons.Rounded.WarningAmber to CrimsonAlert
+                            SecurityAlertType.SCHEDULE_TRIGGERED -> Icons.Rounded.Schedule to ElectricIndigo
+                            SecurityAlertType.OFFLINE_DISCONNECT -> Icons.Rounded.WarningAmber to AmberWarn
+                            SecurityAlertType.DEVICE_LINKED -> Icons.Rounded.AddLink to EmeraldSafe
+                            SecurityAlertType.DEVICE_UNLINKED -> Icons.Rounded.LinkOff to CrimsonAlert
+                        }
+
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = true,
+                            enableDismissFromEndToStart = true,
+                            backgroundContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(CrimsonBg.copy(alpha = 0.85f))
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+                                        Alignment.CenterStart
+                                    } else {
+                                        Alignment.CenterEnd
+                                    }
                                 ) {
-                                    Text(
-                                        text = alert.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = Formatters.formatLastSeen(alert.timestamp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Dismiss notification",
+                                            tint = CrimsonAlert
+                                        )
+                                        Text(
+                                            text = "Dismiss",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = CrimsonAlert,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
-                                if (alert.detail.isNotBlank()) {
-                                    Text(
-                                        text = alert.detail,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary
-                                    )
+                            }
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MidnightSlate,
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(tint.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = tint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Text(
+                                                text = alert.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = Formatters.formatLastSeen(alert.timestamp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        if (alert.detail.isNotBlank()) {
+                                            Text(
+                                                text = alert.detail,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                     }
                 }
             }

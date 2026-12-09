@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.HorizontalDivider
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
+import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.WellbeingScorer
@@ -105,6 +106,7 @@ fun OverviewTab(
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
+    onInspectBonusRequest: (BonusRequest) -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
@@ -205,18 +207,28 @@ fun OverviewTab(
         ) {
             val latestReq = pendingBonusRequests.firstOrNull()
             if (latestReq != null) {
+                val reqDeviceName = latestReq.deviceName.ifBlank {
+                    allDevices.firstOrNull { it.policy.childDeviceId == latestReq.childDeviceId }
+                        ?.policy?.deviceName ?: policy.deviceName
+                }
+                val reqAmountLabel = if (latestReq.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+                    "+${latestReq.requestedMinutes} Min Access"
+                } else {
+                    "+${latestReq.requestedReels} Bonus Reels"
+                }
                 GuardianCard(
+                    modifier = Modifier.clickable { onInspectBonusRequest(latestReq) },
                     borderColor = EmeraldSafe.copy(alpha = 0.6f),
                     containerColor = EmeraldBg.copy(alpha = 0.35f)
                 ) {
                     Text(
-                        text = "${policy.deviceName} asks for +${latestReq.requestedReels} Bonus Reels",
+                        text = "$reqDeviceName asks for $reqAmountLabel",
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = latestReq.reason.ifBlank { "Extra Reels requested" },
+                        text = "${latestReq.reason.ifBlank { "Extend limit requested" }} • Tap for details",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -229,7 +241,7 @@ fun OverviewTab(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Decline", color = CrimsonAlert)
+                            Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = { onRespondToBonusRequest(latestReq, true) },
@@ -238,7 +250,7 @@ fun OverviewTab(
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Approve", fontWeight = FontWeight.Bold)
+                            Text("Accept", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

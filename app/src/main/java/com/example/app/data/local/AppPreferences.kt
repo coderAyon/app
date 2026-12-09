@@ -45,6 +45,7 @@ class AppPreferences(context: Context) {
     val childHideAppModeFlow: StateFlow<HideAppMode> = _childHideAppModeFlow.asStateFlow()
 
     private val _parentActivityVersionFlow = MutableStateFlow(0L)
+    private val _dismissedAlertsVersionFlow = MutableStateFlow(0L)
 
     fun getRole(): AppRole = _roleFlow.value
 
@@ -701,6 +702,96 @@ class AppPreferences(context: Context) {
         _parentActivityVersionFlow.value = System.nanoTime()
     }
 
+    fun removeParentActivityAlert(parentId: String, alertKeyOrId: String) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank() || alertKeyOrId.isBlank()) return
+            val existing = getParentActivityAlerts(parentId)
+            val remaining = existing.filterNot { alert ->
+                val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+                alert.id == alertKeyOrId || stableKey == alertKeyOrId
+            }
+            val arr = JSONArray()
+            remaining.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("type", item.type.name)
+                        put("title", item.title)
+                        put("detail", item.detail)
+                        put("timestamp", item.timestamp)
+                    }
+                )
+            }
+            prefs.edit()
+                .putString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", arr.toString())
+                .apply()
+        }
+        _parentActivityVersionFlow.value = System.nanoTime()
+    }
+
+    fun clearParentActivityAlerts(parentId: String) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank()) return
+            prefs.edit().remove("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId").apply()
+        }
+        _parentActivityVersionFlow.value = System.nanoTime()
+    }
+
+    fun observeDismissedAlertKeys(parentId: String): Flow<Set<String>> {
+        if (parentId.isBlank()) return _dismissedAlertsVersionFlow.map { emptySet() }
+        return _dismissedAlertsVersionFlow.map { getDismissedAlertKeys(parentId) }
+    }
+
+    fun getDismissedAlertKeys(parentId: String): Set<String> = synchronized(PREFS_LOCK) {
+        if (parentId.isBlank()) return emptySet()
+        val raw = prefs.getString("$KEY_DISMISSED_ALERT_KEYS_PREFIX$parentId", null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun addDismissedAlertKey(parentId: String, alertKey: String) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank() || alertKey.isBlank()) return
+            val current = getDismissedAlertKeys(parentId).toMutableList()
+            current.remove(alertKey)
+            current.add(0, alertKey)
+            val trimmed = current.take(120)
+            val arr = JSONArray()
+            trimmed.forEach { arr.put(it) }
+            prefs.edit()
+                .putString("$KEY_DISMISSED_ALERT_KEYS_PREFIX$parentId", arr.toString())
+                .apply()
+        }
+        _dismissedAlertsVersionFlow.value = System.nanoTime()
+    }
+
+    fun getAlertsClearedAtMs(parentId: String): Long {
+        if (parentId.isBlank()) return 0L
+        return prefs.getLong("$KEY_ALERTS_CLEARED_AT_PREFIX$parentId", 0L)
+    }
+
+    fun observeAlertsClearedAtMs(parentId: String): Flow<Long> {
+        if (parentId.isBlank()) return _dismissedAlertsVersionFlow.map { 0L }
+        return _dismissedAlertsVersionFlow.map { getAlertsClearedAtMs(parentId) }
+    }
+
+    fun setAlertsClearedAtMs(parentId: String, clearedAtMs: Long) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank()) return
+            prefs.edit()
+                .putLong("$KEY_ALERTS_CLEARED_AT_PREFIX$parentId", clearedAtMs)
+                .apply()
+        }
+        _dismissedAlertsVersionFlow.value = System.nanoTime()
+    }
+
     private fun decodeCsvSet(csv: String): Set<String> =
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -739,6 +830,8 @@ class AppPreferences(context: Context) {
         private const val KEY_KNOWN_DEVICE_NAMES_PREFIX = "known_device_names_"
         private const val KEY_KNOWN_DEVICES_INIT_PREFIX = "known_devices_init_"
         private const val KEY_PARENT_ACTIVITY_ALERTS_PREFIX = "parent_activity_alerts_"
+        private const val KEY_DISMISSED_ALERT_KEYS_PREFIX = "dismissed_alert_keys_"
+        private const val KEY_ALERTS_CLEARED_AT_PREFIX = "alerts_cleared_at_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

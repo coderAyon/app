@@ -48,6 +48,7 @@ class GuardianForegroundService : Service() {
     private val telemetryMutex = Mutex()
     private val currentDateKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var policyObserverJob: Job? = null
+    private var bonusObserverJob: Job? = null
     private var localEnforcementJob: Job? = null
     private var telemetryLoopJob: Job? = null
     private var networkCallbackRegistered = false
@@ -213,6 +214,16 @@ class GuardianForegroundService : Service() {
                 activeAppName = liveForeground?.second ?: "Protected Idle"
             )
 
+            if (bonusObserverJob?.isActive != true) {
+                bonusObserverJob = serviceScope.launch {
+                    container.firebaseRepository.observeChildLatestBonusRequest(childId).collect { latestReq ->
+                        if (container.preferences.isChildPaired()) {
+                            container.policyEnforcementCoordinator.onLatestBonusRequestUpdated(latestReq)
+                        }
+                    }
+                }
+            }
+
             if (policyObserverJob?.isActive == true) return
             policyObserverJob = serviceScope.launch {
                 container.firebaseRepository.observeChildPolicyEvents(childId).collect { event ->
@@ -252,6 +263,8 @@ class GuardianForegroundService : Service() {
         synchronized(listenerLock) {
             policyObserverJob?.cancel()
             policyObserverJob = null
+            bonusObserverJob?.cancel()
+            bonusObserverJob = null
         }
         localEnforcementJob?.cancel()
         telemetryLoopJob?.cancel()

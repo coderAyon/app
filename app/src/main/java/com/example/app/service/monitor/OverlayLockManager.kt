@@ -12,11 +12,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.InputFilter
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -24,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.example.app.R
 import com.example.app.data.local.AppPreferences
+import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.SocialAppCatalog
 
@@ -68,6 +72,15 @@ class OverlayLockManager(
     private var pinLockedUntilElapsedMs: Long = 0L
 
     @Volatile
+    private var lastBonusSubmittedAtMs: Long = 0L
+
+    @Volatile
+    private var bonusStatusLabel: TextView? = null
+
+    @Volatile
+    private var bonusActionBtn: TextView? = null
+
+    @Volatile
     var onPinBruteForceAttempt: ((Int) -> Unit)? = null
 
     fun isShowing(): Boolean = synchronized(stateLock) {
@@ -95,7 +108,7 @@ class OverlayLockManager(
             showReturnHomeButton = false,
             showBonusRequestButton = false,
             onReturnHome = {},
-            onRequestBonusReels = {},
+            onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onEmergencyUnlocked
         )
     }
@@ -110,7 +123,7 @@ class OverlayLockManager(
             showBonusRequestButton = false,
             expandPinByDefault = true,
             onReturnHome = {},
-            onRequestBonusReels = {},
+            onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onPinVerified
         )
     }
@@ -120,7 +133,7 @@ class OverlayLockManager(
         dailyCount: Int,
         targetPackage: String = "",
         onReturnHome: () -> Unit,
-        onRequestBonusReels: () -> Unit,
+        onRequestBonusReels: (Int, String) -> Unit,
         onParentOverride: () -> Unit
     ) {
         val canonicalPkg = if (targetPackage.isNotBlank()) {
@@ -132,9 +145,10 @@ class OverlayLockManager(
             mode = LockOverlayMode.REELS_LIMIT_REACHED,
             badgeText = "DAILY WELLBEING LIMIT",
             headline = "Daily Limit of $reelsLimit Reels Reached",
-            subtitle = "You watched $dailyCount of $reelsLimit short videos today. Take a break or ask your parent for extra Reels.",
+            subtitle = "You watched $dailyCount of $reelsLimit short videos today. Request a custom extension or verify Parent PIN.",
             showReturnHomeButton = true,
             showBonusRequestButton = true,
+            bonusUnitIsMinutes = false,
             targetKey = canonicalPkg.ifBlank { LockOverlayMode.REELS_LIMIT_REACHED.name },
             onReturnHome = onReturnHome,
             onRequestBonusReels = onRequestBonusReels,
@@ -159,31 +173,38 @@ class OverlayLockManager(
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             onReturnHome = onReturnHome,
-            onRequestBonusReels = {},
+            onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onParentOverride
         )
     }
 
     fun showAppBlocked(
         appName: String,
+        targetPackage: String = "",
         studyModeActive: Boolean,
         onReturnHome: () -> Unit,
-        onRequestBonusReels: () -> Unit,
+        onRequestBonusReels: (Int, String) -> Unit,
         onParentOverride: () -> Unit
     ) {
         val reason = if (studyModeActive) {
-            "Study Mode is active. Social media apps are paused until Study Mode is turned off."
+            "Study Mode is active. Request temporary access below or wait until Study Mode ends."
         } else {
-            "Your parent has temporarily locked access to $appName."
+            "Your parent has locked access to $appName. You can request custom access time below."
+        }
+        val canonicalPkg = if (targetPackage.isNotBlank()) {
+            SocialAppCatalog.canonicalPackageFor(targetPackage)
+        } else {
+            ""
         }
         showInternal(
             mode = LockOverlayMode.APP_BLOCKED,
-            targetKey = "APP_BLOCKED:$appName:$studyModeActive",
+            targetKey = canonicalPkg.ifBlank { "APP_BLOCKED:$appName:$studyModeActive" },
             badgeText = if (studyModeActive) "STUDY MODE ACTIVE" else "APP LOCKED",
             headline = "$appName Locked by Parent",
             subtitle = reason,
             showReturnHomeButton = true,
-            showBonusRequestButton = false,
+            showBonusRequestButton = true,
+            bonusUnitIsMinutes = true,
             expandPinByDefault = false,
             returnHomeLabel = "Return to Home",
             onReturnHome = onReturnHome,
@@ -208,7 +229,7 @@ class OverlayLockManager(
             expandPinByDefault = true,
             returnHomeLabel = "Cancel & Return Home",
             onReturnHome = onReturnHome,
-            onRequestBonusReels = {},
+            onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onPinVerified
         )
     }
@@ -235,9 +256,33 @@ class OverlayLockManager(
             expandPinByDefault = false,
             returnHomeLabel = "Close & Return Home",
             onReturnHome = onReturnHome,
-            onRequestBonusReels = {},
+            onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onParentOverride
         )
+    }
+
+    fun updateBonusRequestDecision(status: BonusRequestStatus, decisionTimestampMs: Long) {
+        if (lastBonusSubmittedAtMs <= 0L || decisionTimestampMs < lastBonusSubmittedAtMs - 5_000L) return
+        mainHandler.post {
+            val statusTv = bonusStatusLabel ?: return@post
+            val actionBtn = bonusActionBtn ?: return@post
+            when (status) {
+                BonusRequestStatus.DECLINED -> {
+                    statusTv.text = "Parent rejected your request. You can try another amount."
+                    statusTv.setTextColor(Color.parseColor("#EF4444"))
+                    statusTv.visibility = View.VISIBLE
+                    actionBtn.isEnabled = true
+                    actionBtn.alpha = 1f
+                    actionBtn.text = "Send New Request"
+                }
+                BonusRequestStatus.APPROVED -> {
+                    statusTv.text = "Approved by Parent!"
+                    statusTv.setTextColor(Color.parseColor("#10B981"))
+                    statusTv.visibility = View.VISIBLE
+                }
+                BonusRequestStatus.PENDING -> Unit
+            }
+        }
     }
 
     fun hideOverlay() {
@@ -251,6 +296,8 @@ class OverlayLockManager(
                 activeMode = null
                 pendingMode = null
                 activeOverlayTargetKey = ""
+                bonusStatusLabel = null
+                bonusActionBtn = null
                 existing
             } ?: return@post
             runCatching { windowManager.removeViewImmediate(view) }
@@ -264,11 +311,12 @@ class OverlayLockManager(
         subtitle: String,
         showReturnHomeButton: Boolean,
         showBonusRequestButton: Boolean,
+        bonusUnitIsMinutes: Boolean = false,
         expandPinByDefault: Boolean = false,
         returnHomeLabel: String = "Return to Home",
         targetKey: String = mode.name,
         onReturnHome: () -> Unit,
-        onRequestBonusReels: () -> Unit,
+        onRequestBonusReels: (Int, String) -> Unit,
         onPinUnlocked: () -> Unit
     ) {
         synchronized(stateLock) {
@@ -310,7 +358,11 @@ class OverlayLockManager(
                 rootOverlayView?.let { old ->
                     runCatching { windowManager.removeViewImmediate(old) }
                     rootOverlayView = null
+                    activeMode = null
+                    activeOverlayTargetKey = ""
                 }
+                bonusStatusLabel = null
+                bonusActionBtn = null
             }
 
             val view = buildOverlayView(
@@ -320,6 +372,7 @@ class OverlayLockManager(
                 subtitle = subtitle,
                 showReturnHomeButton = showReturnHomeButton,
                 showBonusRequestButton = showBonusRequestButton,
+                bonusUnitIsMinutes = bonusUnitIsMinutes,
                 expandPinByDefault = expandPinByDefault,
                 returnHomeLabel = returnHomeLabel,
                 onReturnHome = {
@@ -353,6 +406,8 @@ class OverlayLockManager(
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.CENTER
+                @Suppress("DEPRECATION")
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
 
             runCatching {
@@ -364,7 +419,11 @@ class OverlayLockManager(
                     activeOverlayTargetKey = targetKey
                 }
             }.onFailure {
-                synchronized(stateLock) { pendingMode = null }
+                synchronized(stateLock) {
+                    pendingMode = null
+                    activeMode = null
+                    activeOverlayTargetKey = ""
+                }
             }
         }
     }
@@ -384,10 +443,11 @@ class OverlayLockManager(
         subtitle: String,
         showReturnHomeButton: Boolean,
         showBonusRequestButton: Boolean,
+        bonusUnitIsMinutes: Boolean,
         expandPinByDefault: Boolean,
         returnHomeLabel: String,
         onReturnHome: () -> Unit,
-        onRequestBonusReels: () -> Unit,
+        onRequestBonusReels: (Int, String) -> Unit,
         onPinUnlocked: () -> Unit
     ): View {
         val accentHex = when (mode) {
@@ -522,35 +582,166 @@ class OverlayLockManager(
         }
 
         if (showBonusRequestButton) {
-            var alreadySent = false
-            val requestBtn = TextView(appContext).apply {
-                text = "Request +15 Extra Reels"
-                setTextColor(Color.parseColor("#34D399"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                gravity = Gravity.CENTER
+            val unitLabel = if (bonusUnitIsMinutes) "Min" else "Reels"
+            val maxAmount = if (bonusUnitIsMinutes) 180 else 200
+            val defaultAmount = if (bonusUnitIsMinutes) 15 else 15
+
+            val requestBox = LinearLayout(appContext).apply {
+                orientation = LinearLayout.VERTICAL
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0B2E26"),
+                    fillColor = Color.parseColor("#0B201C"),
                     strokeColor = Color.parseColor("#10B981"),
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(16).toFloat()
                 )
-                setPadding(dp(18), dp(12), dp(18), dp(12))
-                setOnClickListener {
-                    if (!alreadySent) {
-                        alreadySent = true
-                        text = "Request Sent to Parent"
-                        onRequestBonusReels()
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+
+            val reqTitle = TextView(appContext).apply {
+                text = if (bonusUnitIsMinutes) "Request Custom Access Time ($unitLabel)" else "Request Extra Reels (Custom)"
+                setTextColor(Color.parseColor("#34D399"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            requestBox.addView(reqTitle)
+
+            val amountInput = EditText(appContext).apply {
+                setText(defaultAmount.toString())
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setHintTextColor(Color.parseColor("#64748B"))
+                hint = if (bonusUnitIsMinutes) "Minutes (1-$maxAmount)" else "Reels (1-$maxAmount)"
+                inputType = InputType.TYPE_CLASS_NUMBER
+                filters = arrayOf(InputFilter.LengthFilter(3))
+                textSize = 15f
+                gravity = Gravity.CENTER
+                background = roundedDrawable(
+                    fillColor = Color.parseColor("#0F172A"),
+                    strokeColor = Color.parseColor("#334155"),
+                    strokeWidthPx = dp(1),
+                    cornerRadiusPx = dp(10).toFloat()
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            }
+
+            val chipsRow = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
+            }
+            listOf(10, 15, 30).forEach { preset ->
+                val chip = TextView(appContext).apply {
+                    text = "+$preset$unitLabel"
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = roundedDrawable(
+                        fillColor = Color.parseColor("#132D29"),
+                        strokeColor = Color.parseColor("#10B981"),
+                        strokeWidthPx = dp(1),
+                        cornerRadiusPx = dp(10).toFloat()
+                    )
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setOnClickListener {
+                        amountInput.setText(preset.toString())
                     }
                 }
+                chipsRow.addView(
+                    chip,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                )
             }
+            chipsRow.addView(
+                amountInput,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            requestBox.addView(chipsRow)
+
+            val noteInput = EditText(appContext).apply {
+                hint = "Note for parent (optional)"
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setHintTextColor(Color.parseColor("#64748B"))
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                filters = arrayOf(InputFilter.LengthFilter(80))
+                textSize = 13f
+                background = roundedDrawable(
+                    fillColor = Color.parseColor("#0F172A"),
+                    strokeColor = Color.parseColor("#334155"),
+                    strokeWidthPx = dp(1),
+                    cornerRadiusPx = dp(10).toFloat()
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            }
+            requestBox.addView(
+                noteInput,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            )
+
+            val statusTv = TextView(appContext).apply {
+                text = ""
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                setPadding(0, 0, 0, dp(6))
+            }
+            bonusStatusLabel = statusTv
+            requestBox.addView(statusTv)
+
+            val requestBtn = TextView(appContext).apply {
+                text = "Send Extend Request"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = roundedDrawable(
+                    fillColor = Color.parseColor("#10B981"),
+                    strokeColor = Color.parseColor("#34D399"),
+                    strokeWidthPx = dp(1),
+                    cornerRadiusPx = dp(12).toFloat()
+                )
+                setPadding(dp(16), dp(11), dp(16), dp(11))
+                setOnClickListener {
+                    val parsed = amountInput.text?.toString()?.trim()?.toIntOrNull()
+                    if (parsed == null || parsed <= 0) {
+                        statusTv.text = "Enter a valid number (1-$maxAmount)"
+                        statusTv.setTextColor(Color.parseColor("#F59E0B"))
+                        statusTv.visibility = View.VISIBLE
+                        return@setOnClickListener
+                    }
+                    val bounded = parsed.coerceIn(1, maxAmount)
+                    val customReason = noteInput.text?.toString()?.trim().orEmpty()
+                    lastBonusSubmittedAtMs = System.currentTimeMillis()
+                    isEnabled = false
+                    alpha = 0.72f
+                    text = "Waiting for Parent..."
+                    statusTv.text = "Sent (+$bounded $unitLabel) to Parent notification panel"
+                    statusTv.setTextColor(Color.parseColor("#34D399"))
+                    statusTv.visibility = View.VISIBLE
+                    onRequestBonusReels(bounded, customReason)
+                }
+            }
+            bonusActionBtn = requestBtn
+            requestBox.addView(
+                requestBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+
             val reqParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 bottomMargin = dp(10)
             }
-            card.addView(requestBtn, reqParams)
+            card.addView(requestBox, reqParams)
         }
 
         val pinContainer = LinearLayout(appContext).apply {

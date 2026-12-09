@@ -4,13 +4,19 @@ import android.content.Context
 import android.net.VpnService
 import android.provider.Settings
 import com.example.app.data.local.AppPreferences
+import com.example.app.data.local.DailyUsageDao
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.remote.FirebaseRepository
+import com.example.app.data.remote.UsageStatsCollector
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.BonusRequest
+import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +28,8 @@ class PolicyEnforcementCoordinator(
     private val context: Context,
     private val preferences: AppPreferences,
     private val policyDao: PolicyDao,
+    private val dailyUsageDao: DailyUsageDao,
+    private val usageStatsCollector: UsageStatsCollector,
     private val firebaseRepository: FirebaseRepository,
     val overlayLockManager: OverlayLockManager
 ) {
@@ -146,6 +154,19 @@ class PolicyEnforcementCoordinator(
             }
         }
 
+        if (overlayLockManager.currentMode() == LockOverlayMode.APP_BLOCKED) {
+            val lockedTarget = overlayLockManager.currentTargetKey()
+            val canonicalPkg = if (lockedTarget.contains('.')) {
+                SocialAppCatalog.canonicalPackageFor(lockedTarget)
+            } else {
+                ""
+            }
+            val blockedNow = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
+            if (canonicalPkg.isNotBlank() && canonicalPkg !in blockedNow) {
+                overlayLockManager.hideOverlay()
+            }
+        }
+
         if (overlayLockManager.currentMode() == LockOverlayMode.MINDFUL_BREAK &&
             !policy.isMindfulBreakActive(now)
         ) {
@@ -156,7 +177,8 @@ class PolicyEnforcementCoordinator(
         val blockedDomains = policy.effectiveBlockedDomains(
             dailyReelsCount = dailyReelsCount,
             scheduleStudyActive = scheduleState.isStudyModeActive,
-            perAppReelsCount = perAppReelsCount
+            perAppReelsCount = perAppReelsCount,
+            nowMs = now
         )
         if ((internetBlocked.isNotEmpty() || blockedDomains.isNotEmpty()) &&
             VpnService.prepare(appContext) == null
@@ -314,21 +336,90 @@ class PolicyEnforcementCoordinator(
         }
     }
 
+    fun requestCustomExtension(
+        childDeviceId: String,
+        requestType: BonusRequestType = BonusRequestType.REELS_EXTENSION,
+        requestedReels: Int = 15,
+        requestedMinutes: Int = 0,
+        reason: String = "Limit reached",
+        targetPackage: String = ""
+    ) {
+        if (childDeviceId.isBlank()) return
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val canonicalPkg = if (targetPackage.isNotBlank()) {
+                SocialAppCatalog.canonicalPackageFor(targetPackage)
+            } else {
+                ""
+            }
+            val policy = policyDao.getPolicy()?.toDomain()
+            val today = dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+            val screenSnapshot = runCatching { usageStatsCollector.collectTodayScreenTime(now) }.getOrNull()
+            val totalScreenTimeMs = maxOf(today?.totalScreenTimeMs ?: 0L, screenSnapshot?.totalScreenTimeMs ?: 0L)
+            val appUsageMs = if (canonicalPkg.isNotBlank()) {
+                screenSnapshot?.packageUsageMs?.get(canonicalPkg) ?: 0L
+            } else {
+                0L
+            }
+            val perAppMap = today?.perAppReelsMap().orEmpty()
+            val totalReels = today?.dailyReelsCount ?: 0
+            val watchedCount = if (canonicalPkg.isNotBlank()) {
+                policy?.currentReelsCountForApp(canonicalPkg, totalReels, perAppMap) ?: totalReels
+            } else {
+                totalReels
+            }
+            val limitValue = if (requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+                0
+            } else if (canonicalPkg.isNotBlank()) {
+                policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 100
+            } else {
+                policy?.reelsLimit ?: 100
+            }
+            val resolvedDeviceName = policy?.deviceName?.takeIf { it.isNotBlank() }
+                ?: preferences.getChildDeviceName()
+            val resolvedAppName = if (canonicalPkg.isNotBlank()) {
+                usageStatsCollector.resolveAppLabel(canonicalPkg)
+            } else {
+                "Daily Reels"
+            }
+
+            firebaseRepository.submitBonusRequest(
+                childDeviceId = childDeviceId,
+                requestedReels = requestedReels,
+                requestedMinutes = requestedMinutes,
+                requestType = requestType,
+                reason = reason,
+                targetPackage = canonicalPkg,
+                deviceName = resolvedDeviceName,
+                targetAppName = resolvedAppName,
+                usedTodayScreenTimeMs = totalScreenTimeMs,
+                targetAppUsageMs = appUsageMs,
+                watchedReelsCount = watchedCount,
+                currentLimitValue = limitValue
+            )
+        }
+    }
+
+    fun onLatestBonusRequestUpdated(request: BonusRequest?) {
+        request ?: return
+        if (request.status == BonusRequestStatus.PENDING) return
+        overlayLockManager.updateBonusRequestDecision(request.status, request.resolvedAt.takeIf { it > 0L } ?: request.createdAt)
+    }
+
     fun requestBonusReels(
         childDeviceId: String,
         requestedReels: Int = 15,
         reason: String = "Limit reached",
         targetPackage: String = ""
     ) {
-        if (childDeviceId.isBlank()) return
-        scope.launch {
-            firebaseRepository.submitBonusRequest(
-                childDeviceId = childDeviceId,
-                requestedReels = requestedReels,
-                reason = reason,
-                targetPackage = targetPackage
-            )
-        }
+        requestCustomExtension(
+            childDeviceId = childDeviceId,
+            requestType = BonusRequestType.REELS_EXTENSION,
+            requestedReels = requestedReels,
+            requestedMinutes = 0,
+            reason = reason,
+            targetPackage = targetPackage
+        )
     }
 
     companion object {

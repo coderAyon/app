@@ -106,7 +106,9 @@ object AntiTamperDetector {
         "erase all data",
         "force stop?",
         "if you force stop",
-        "turn off",
+        "turn off shieldguard",
+        "turn off service",
+        "turn off accessibility",
         "stop service",
         "deactivate admin",
         "disconnect vpn",
@@ -305,11 +307,11 @@ object AntiTamperDetector {
                 text.contains("restart in safe mode")
         }
 
+        if (looksLikeNotificationShade && !hasGlobalActionsMeta) return false
         if (hasExplicitConfirmation) return true
         if (hasGlobalActionsMeta && (hasPowerOffLabel || hasRestartLabel || hasEmergencyOrLockdownLabel)) {
             return true
         }
-        if (looksLikeNotificationShade) return false
         if (hasPowerOffLabel && hasRestartLabel) return true
         if ((hasPowerOffLabel || hasRestartLabel) && hasEmergencyOrLockdownLabel) return true
         return false

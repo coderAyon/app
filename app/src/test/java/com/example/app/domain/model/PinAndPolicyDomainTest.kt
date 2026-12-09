@@ -388,4 +388,39 @@ class PinAndPolicyDomainTest {
         assertEquals("{\"com.facebook.katana\":50}", dedupEncoded)
         assertEquals(mapOf("com.facebook.katana" to 50), IntMapCodec.decode(dedupEncoded))
     }
+
+    @Test
+    fun `pairing parser builds and extracts HTTPS invite URL and rejects invalid URL codes`() {
+        val url = PairingPayloadParser.buildInviteUrl("482910", "parent_uid_99")
+        assertTrue(url.startsWith("https://shieldguard.app/pair?"))
+        assertEquals("482910", PairingPayloadParser.extractPairingCode(url))
+        assertEquals("parent_uid_99", PairingPayloadParser.extractParentId(url))
+        assertEquals("482910", PairingPayloadParser.extractPairingCode("482 910"))
+        assertNull(PairingPayloadParser.extractPairingCode("https://shieldguard.app/pair?code=1234567"))
+        assertNull(PairingPayloadParser.extractPairingCode("https://shieldguard.app/pair?pid=123456"))
+    }
+
+    @Test
+    fun `temporary app access unlock overrides blockedPackages only until expiration and round-trips LongMapCodec`() {
+        val unlockMap = mapOf("com.facebook.lite" to 5_000L)
+        val encoded = LongMapCodec.encode(unlockMap)
+        val decoded = LongMapCodec.decode(encoded)
+        assertEquals(mapOf("com.facebook.katana" to 5_000L), decoded)
+
+        val policy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            blockedPackages = setOf("com.facebook.katana", "com.instagram.android"),
+            perAppTempUnlockUntilMs = decoded
+        )
+
+        val activeAt3s = policy.effectiveBlockedPackages(nowMs = 3_000L)
+        assertFalse("com.facebook.katana" in activeAt3s)
+        assertFalse("com.facebook.lite" in activeAt3s)
+        assertTrue("com.instagram.android" in activeAt3s)
+
+        val expiredAt6s = policy.effectiveBlockedPackages(nowMs = 6_000L)
+        assertTrue("com.facebook.katana" in expiredAt6s)
+        assertTrue("com.instagram.android" in expiredAt6s)
+    }
 }

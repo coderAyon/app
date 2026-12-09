@@ -1,5 +1,6 @@
 package com.example.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -33,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.service.monitor.AppIconManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.ui.child.ChildPairingScreen
@@ -50,6 +52,10 @@ import com.example.app.ui.parent.ParentViewModel
 import com.example.app.ui.theme.ShieldGuardTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var pendingInviteUrlState by mutableStateOf("")
+    private var launchedFromStealthState by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -58,10 +64,16 @@ class MainActivity : ComponentActivity() {
         )
         val container = (application as GuardianApplication).container
         GuardianForegroundService.clearAllAppNotifications(this)
-        val launchedFromStealth = AppIconManager.isLaunchedFromStealthAlias(intent)
+        launchedFromStealthState = AppIconManager.isLaunchedFromStealthAlias(intent)
+        extractInviteUrlFromIntent(intent)?.let { url ->
+            pendingInviteUrlState = url
+            if (container.preferences.getRole() == AppRole.UNASSIGNED) {
+                container.preferences.setRole(AppRole.CHILD)
+            }
+        }
         setContent {
             ShieldGuardTheme {
-                var splashComplete by rememberSaveable { mutableStateOf(launchedFromStealth) }
+                var splashComplete by rememberSaveable { mutableStateOf(launchedFromStealthState) }
 
                 Crossfade(
                     targetState = splashComplete,
@@ -74,12 +86,33 @@ class MainActivity : ComponentActivity() {
                         ShieldGuardAppRoot(
                             container = container,
                             activityContext = this,
-                            launchedFromStealthAlias = launchedFromStealth
+                            launchedFromStealthAlias = launchedFromStealthState,
+                            initialInviteUrl = pendingInviteUrlState
                         )
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchedFromStealthState = AppIconManager.isLaunchedFromStealthAlias(intent)
+        val container = (application as GuardianApplication).container
+        extractInviteUrlFromIntent(intent)?.let { url ->
+            pendingInviteUrlState = url
+            if (container.preferences.getRole() == AppRole.UNASSIGNED) {
+                container.preferences.setRole(AppRole.CHILD)
+            }
+        }
+    }
+
+    private fun extractInviteUrlFromIntent(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val dataStr = intent.dataString?.trim().orEmpty()
+        if (dataStr.isBlank()) return null
+        return if (PairingPayloadParser.extractPairingCode(dataStr) != null) dataStr else null
     }
 }
 
@@ -87,7 +120,8 @@ class MainActivity : ComponentActivity() {
 private fun ShieldGuardAppRoot(
     container: AppContainer,
     activityContext: ComponentActivity,
-    launchedFromStealthAlias: Boolean = false
+    launchedFromStealthAlias: Boolean = false,
+    initialInviteUrl: String = ""
 ) {
     val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
     val savedHideMode by container.preferences.childHideAppModeFlow.collectAsStateWithLifecycle()
@@ -178,6 +212,11 @@ private fun ShieldGuardAppRoot(
                             onOpenAllDevicesSheet = parentVm::openAllDevicesSheet,
                             onCloseAllDevicesSheet = parentVm::closeAllDevicesSheet,
                             onRespondToBonusRequest = parentVm::respondToBonusRequest,
+                            onInspectExtendRequest = parentVm::openExtendRequestPopup,
+                            onCloseExtendRequestPopup = parentVm::closeExtendRequestPopup,
+                            onDismissLiveNotification = parentVm::dismissLiveNotification,
+                            onDismissAlert = parentVm::dismissAlert,
+                            onClearAllAlerts = parentVm::clearAllAlerts,
                             onToggleDeviceLock = parentVm::setDeviceLocked,
                             onToggleStudyMode = parentVm::setStudyMode,
                             onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
@@ -236,6 +275,7 @@ private fun ShieldGuardAppRoot(
                             }
                             ChildPairingScreen(
                                 uiState = uiState,
+                                initialInviteUrl = initialInviteUrl,
                                 onPairSubmitted = childVm::pairWithCodeOrQr,
                                 onBackToRoles = childVm::switchRoleBeforePairing
                             )
@@ -272,6 +312,7 @@ private fun ShieldGuardAppRoot(
                             }
                             val effectiveHideMode = uiState.policy?.effectiveHideAppMode() ?: savedHideMode
                             val showCalculatorDecoy = !stealthUnlocked &&
+                                effectiveHideMode != HideAppMode.VISIBLE &&
                                 (effectiveHideMode == HideAppMode.STEALTH_CALCULATOR || launchedFromStealthAlias)
 
                             if (showCalculatorDecoy) {

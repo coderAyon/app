@@ -10,7 +10,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,10 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -52,15 +57,19 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +78,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -76,13 +86,17 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,10 +114,16 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.app.domain.model.BonusRequest
+import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
@@ -112,10 +132,12 @@ import com.example.app.ui.components.PhoneMiniatureThumbnail
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
+import kotlinx.coroutines.delay
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
@@ -142,6 +164,11 @@ fun ParentDashboardScreen(
     onOpenAllDevicesSheet: () -> Unit,
     onCloseAllDevicesSheet: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
+    onInspectExtendRequest: (BonusRequest) -> Unit = {},
+    onCloseExtendRequestPopup: () -> Unit = {},
+    onDismissLiveNotification: () -> Unit = {},
+    onDismissAlert: (SecurityAlert) -> Unit = {},
+    onClearAllAlerts: () -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
@@ -518,6 +545,7 @@ fun ParentDashboardScreen(
                                 onEditDevice = onOpenEditDevice,
                                 onOpenAllDevices = onOpenAllDevicesSheet,
                                 onRespondToBonusRequest = onRespondToBonusRequest,
+                                onInspectBonusRequest = onInspectExtendRequest,
                                 onToggleDeviceLock = onToggleDeviceLock,
                                 onToggleStudyMode = onToggleStudyMode,
                                 onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
@@ -551,6 +579,40 @@ fun ParentDashboardScreen(
                         }
                     }
                 }
+
+                // Floating live Android-style heads-up notification (swipe left/right to dismiss)
+                val liveNotice = uiState.activeLiveNotification
+                LaunchedEffect(liveNotice) {
+                    if (liveNotice is ParentLiveNotification.AlertNotice) {
+                        delay(5_000L)
+                        onDismissLiveNotification()
+                    }
+                }
+                AnimatedVisibility(
+                    visible = liveNotice != null,
+                    enter = slideInVertically { -it } + fadeIn(tween(200)),
+                    exit = slideOutVertically { -it } + fadeOut(tween(180)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    if (liveNotice != null) {
+                        val noticeKey = when (liveNotice) {
+                            is ParentLiveNotification.ExtendRequest -> "req_${liveNotice.request.id}"
+                            is ParentLiveNotification.AlertNotice -> "alert_${liveNotice.alert.timestamp}_${liveNotice.alert.title}"
+                        }
+                        key(noticeKey) {
+                            ParentLiveHeadsUpBanner(
+                                notification = liveNotice,
+                                processingBonusRequestIds = uiState.processingBonusRequestIds,
+                                onInspectRequest = onInspectExtendRequest,
+                                onRespondRequest = onRespondToBonusRequest,
+                                onOpenAlerts = onOpenAlertsSheet,
+                                onDismiss = onDismissLiveNotification
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -579,11 +641,29 @@ fun ParentDashboardScreen(
     if (uiState.showAlertsSheet) {
         AlertsAndRequestsSheet(
             childName = uiState.selectedChild?.policy?.deviceName.orEmpty(),
+            pairedDevices = uiState.pairedDevices,
             alerts = uiState.securityAlerts,
             bonusRequests = uiState.bonusRequests,
             processingBonusRequestIds = uiState.processingBonusRequestIds,
             onRespondToRequest = onRespondToBonusRequest,
+            onInspectRequest = onInspectExtendRequest,
+            onDismissAlert = onDismissAlert,
+            onClearAllAlerts = onClearAllAlerts,
             onDismiss = onCloseAlertsSheet
+        )
+    }
+
+    val popupRequest = uiState.selectedExtendRequestForPopup
+    if (popupRequest != null) {
+        val targetDevice = uiState.pairedDevices
+            .firstOrNull { it.policy.childDeviceId == popupRequest.childDeviceId }
+            ?: uiState.selectedChild
+        ExtendRequestDetailDialog(
+            request = popupRequest,
+            deviceState = targetDevice,
+            isProcessing = popupRequest.id in uiState.processingBonusRequestIds,
+            onRespond = { approved -> onRespondToBonusRequest(popupRequest, approved) },
+            onDismiss = onCloseExtendRequestPopup
         )
     }
 
@@ -948,6 +1028,430 @@ private fun ChangeOrResetParentPinDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ParentLiveHeadsUpBanner(
+    notification: ParentLiveNotification,
+    processingBonusRequestIds: Set<String>,
+    onInspectRequest: (BonusRequest) -> Unit,
+    onRespondRequest: (BonusRequest, Boolean) -> Unit,
+    onOpenAlerts: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
+            dismissState.currentValue == SwipeToDismissBoxValue.EndToStart
+        ) {
+            onDismiss()
+        }
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        backgroundContent = { Box(modifier = Modifier.fillMaxSize()) }
+    ) {
+        when (notification) {
+            is ParentLiveNotification.ExtendRequest -> {
+                val req = notification.request
+                val isProcessing = req.id in processingBonusRequestIds
+                val amountText = if (req.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+                    "+${req.requestedMinutes} Min Access"
+                } else {
+                    "+${req.requestedReels} Extra Reels"
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SlateCard,
+                    border = BorderStroke(1.2.dp, EmeraldSafe.copy(alpha = 0.85f)),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onInspectRequest(req) }
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldBg.copy(alpha = 0.7f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = null,
+                                    tint = EmeraldSafe,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${notification.deviceName} • Extend Request",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$amountText • Tap for details or swipe to hide",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSafe
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close banner",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onRespondRequest(req, false) },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = { onRespondRequest(req, true) },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Accept", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            is ParentLiveNotification.AlertNotice -> {
+                val alert = notification.alert
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SlateCard,
+                    border = BorderStroke(1.2.dp, AmberWarn.copy(alpha = 0.8f)),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenAlerts)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = AmberWarn,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = alert.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = alert.detail.ifBlank { "${notification.deviceName} • Swipe to dismiss" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss notification",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtendRequestDetailDialog(
+    request: BonusRequest,
+    deviceState: ChildDeviceDashboardState?,
+    isProcessing: Boolean,
+    onRespond: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val deviceName = request.deviceName.ifBlank {
+        deviceState?.policy?.deviceName ?: "Child Device"
+    }
+    val deviceProfile = deviceState?.policy?.resolvePhoneProfile()
+    val modelInfo = listOfNotNull(
+        deviceProfile?.productName?.takeIf { it.isNotBlank() },
+        deviceProfile?.modelName?.takeIf { it.isNotBlank() }
+    ).distinct().joinToString(" • ")
+
+    val canonicalTarget = if (request.targetPackage.isNotBlank()) {
+        SocialAppCatalog.canonicalPackageFor(request.targetPackage)
+    } else {
+        ""
+    }
+    val appLabel = request.targetAppName.ifBlank {
+        when {
+            canonicalTarget.isNotBlank() ->
+                SocialAppCatalog.findByPackage(canonicalTarget)?.displayName
+                    ?: deviceState?.installedApps?.get(canonicalTarget)
+                    ?: canonicalTarget.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+            else -> "Daily Reels Limit"
+        }
+    }
+
+    val liveScreenTimeMs = deviceState?.totalScreenTimeMs ?: 0L
+    val totalScreenTimeMs = maxOf(request.usedTodayScreenTimeMs, liveScreenTimeMs)
+
+    val liveAppUsageMs = if (canonicalTarget.isNotBlank()) {
+        deviceState?.socialAppUsageMs?.get(canonicalTarget) ?: 0L
+    } else {
+        0L
+    }
+    val appUsageMs = maxOf(request.targetAppUsageMs, liveAppUsageMs)
+
+    val watchedReels = if (canonicalTarget.isNotBlank()) {
+        maxOf(request.watchedReelsCount, deviceState?.perAppReelsCount?.get(canonicalTarget) ?: 0)
+    } else {
+        maxOf(request.watchedReelsCount, deviceState?.dailyReelsCount ?: 0)
+    }
+    val limitCount = if (request.currentLimitValue > 0) {
+        request.currentLimitValue
+    } else if (canonicalTarget.isNotBlank()) {
+        deviceState?.policy?.effectiveReelsLimitForPackage(canonicalTarget) ?: 100
+    } else {
+        deviceState?.policy?.reelsLimit ?: 100
+    }
+
+    val requestedLabel = if (request.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
+        "+${request.requestedMinutes} Minutes Access"
+    } else {
+        "+${request.requestedReels} Extra Reels"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SlateCard,
+            border = BorderStroke(1.2.dp, SlateBorder),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .widthIn(max = 390.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header with top-right Cross (X) close icon button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldBg.copy(alpha = 0.7f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = EmeraldSafe,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Extend Limit Request",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = requestedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldSafe,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close popup",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MidnightSlate,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExtendInfoRow(
+                            icon = Icons.Rounded.Smartphone,
+                            label = "Device",
+                            value = if (modelInfo.isNotBlank()) "$deviceName ($modelInfo)" else deviceName
+                        )
+                        ExtendInfoRow(
+                            icon = Icons.Rounded.PlayCircle,
+                            label = "App / Limit Scope",
+                            value = appLabel
+                        )
+                        ExtendInfoRow(
+                            icon = Icons.Rounded.Timer,
+                            label = "Already Watched Today",
+                            value = buildString {
+                                append("Screen: ${Formatters.formatDurationMs(totalScreenTimeMs)}")
+                                if (canonicalTarget.isNotBlank() && appUsageMs > 0L) {
+                                    append(" • App: ${Formatters.formatDurationMs(appUsageMs)}")
+                                }
+                                if (request.requestType == BonusRequestType.REELS_EXTENSION) {
+                                    append(" • $watchedReels/$limitCount Reels")
+                                }
+                            }
+                        )
+                        ExtendInfoRow(
+                            icon = Icons.Rounded.AccessTime,
+                            label = "Request Sent Time",
+                            value = "${Formatters.formatExactTime(request.createdAt)} (${Formatters.formatLastSeen(request.createdAt)})"
+                        )
+                    }
+                }
+
+                if (request.reason.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MidnightDeep,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Note: ${request.reason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (request.status == BonusRequestStatus.PENDING) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRespond(false) },
+                            enabled = !isProcessing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = { onRespond(true) },
+                            enabled = !isProcessing,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Accept", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtendInfoRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = IndigoSoft,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(18.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
 }
 
 @Composable

@@ -15,6 +15,7 @@ import com.example.app.data.local.ScheduleCodec
 import com.example.app.domain.model.AppNetworkStats
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPolicySyncEvent
@@ -535,6 +536,7 @@ class FirebaseRepository(
             "parentPinHash" to policy.parentPinHash,
             "reelsLimit" to policy.reelsLimit,
             "perAppReelsLimits" to policy.perAppReelsLimits,
+            "perAppTempUnlockUntilMs" to policy.perAppTempUnlockUntilMs,
             "perAppReelsCount" to emptyMap<String, Int>(),
             "installedMonitoredApps" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
@@ -1088,20 +1090,7 @@ class FirebaseRepository(
                         if (snapshots == null) return@addSnapshotListener
                         retryDelayMs = 4_000L
                         val list = snapshots.documents.mapNotNull { doc ->
-                            runCatching {
-                                val status = runCatching {
-                                    BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
-                                }.getOrDefault(BonusRequestStatus.PENDING)
-                                BonusRequest(
-                                    id = doc.id,
-                                    childDeviceId = doc.getString("childDeviceId") ?: childDeviceId,
-                                    requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt(),
-                                    reason = doc.getString("reason").orEmpty(),
-                                    targetPackage = doc.getString("targetPackage").orEmpty(),
-                                    status = status,
-                                    createdAt = doc.getLong("createdAt") ?: 0L
-                                )
-                            }.getOrNull()
+                            parseBonusRequestDoc(doc, childDeviceId)
                         }
                         trySend(list)
                     }
@@ -1116,11 +1105,100 @@ class FirebaseRepository(
         }
     }
 
+    fun observeChildLatestBonusRequest(childDeviceId: String): Flow<BonusRequest?> = callbackFlow {
+        trySend(null)
+        val db = firestore()
+        if (db == null || childDeviceId.isBlank()) {
+            awaitClose {}
+            return@callbackFlow
+        }
+        var reg: ListenerRegistration? = null
+        val regLock = Any()
+        var retryDelayMs = 4_000L
+
+        fun attach() {
+            synchronized(regLock) {
+                if (!isActive) return
+                reg?.remove()
+                reg = db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_BONUS_REQUESTS)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(1)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                reg?.remove()
+                                reg = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attach()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val latest = snapshots.documents.firstOrNull()?.let { doc ->
+                            parseBonusRequestDoc(doc, childDeviceId)
+                        }
+                        trySend(latest)
+                    }
+            }
+        }
+        attach()
+        awaitClose {
+            synchronized(regLock) {
+                reg?.remove()
+                reg = null
+            }
+        }
+    }
+
+    private fun parseBonusRequestDoc(doc: DocumentSnapshot, fallbackChildId: String): BonusRequest? {
+        return runCatching {
+            val status = runCatching {
+                BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
+            }.getOrDefault(BonusRequestStatus.PENDING)
+            val requestType = runCatching {
+                BonusRequestType.valueOf(doc.getString("requestType") ?: BonusRequestType.REELS_EXTENSION.name)
+            }.getOrDefault(BonusRequestType.REELS_EXTENSION)
+            BonusRequest(
+                id = doc.id,
+                childDeviceId = doc.getString("childDeviceId") ?: fallbackChildId,
+                requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt().coerceAtLeast(0),
+                requestedMinutes = (doc.getLong("requestedMinutes") ?: 0L).toInt().coerceAtLeast(0),
+                requestType = requestType,
+                reason = doc.getString("reason").orEmpty(),
+                targetPackage = doc.getString("targetPackage").orEmpty(),
+                deviceName = doc.getString("deviceName").orEmpty(),
+                targetAppName = doc.getString("targetAppName").orEmpty(),
+                usedTodayScreenTimeMs = (doc.getLong("usedTodayScreenTimeMs") ?: 0L).coerceAtLeast(0L),
+                targetAppUsageMs = (doc.getLong("targetAppUsageMs") ?: 0L).coerceAtLeast(0L),
+                watchedReelsCount = (doc.getLong("watchedReelsCount") ?: 0L).toInt().coerceAtLeast(0),
+                currentLimitValue = (doc.getLong("currentLimitValue") ?: 0L).toInt().coerceAtLeast(0),
+                status = status,
+                createdAt = doc.getLong("createdAt") ?: 0L,
+                resolvedAt = doc.getLong("resolvedAt") ?: 0L
+            )
+        }.getOrNull()
+    }
+
     suspend fun submitBonusRequest(
         childDeviceId: String,
         requestedReels: Int = 15,
+        requestedMinutes: Int = 0,
+        requestType: BonusRequestType = BonusRequestType.REELS_EXTENSION,
         reason: String = "Extra Reels requested",
-        targetPackage: String = ""
+        targetPackage: String = "",
+        deviceName: String = "",
+        targetAppName: String = "",
+        usedTodayScreenTimeMs: Long = 0L,
+        targetAppUsageMs: Long = 0L,
+        watchedReelsCount: Int = 0,
+        currentLimitValue: Int = 0
     ): Result<Unit> = runCatching {
         if (!preferences.isChildPaired()) return@runCatching
         val db = firestore() ?: error("Cloud Firestore is not initialized")
@@ -1130,6 +1208,8 @@ class FirebaseRepository(
         } else {
             ""
         }
+        val cleanReels = if (requestType == BonusRequestType.REELS_EXTENSION) requestedReels.coerceIn(1, 200) else 0
+        val cleanMinutes = if (requestType == BonusRequestType.APP_ACCESS_MINUTES) requestedMinutes.coerceIn(1, 180) else 0
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.collection(COLLECTION_DEVICES)
                 .document(childDeviceId)
@@ -1137,11 +1217,20 @@ class FirebaseRepository(
                 .add(
                     mapOf(
                         "childDeviceId" to childDeviceId,
-                        "requestedReels" to requestedReels,
+                        "requestedReels" to cleanReels,
+                        "requestedMinutes" to cleanMinutes,
+                        "requestType" to requestType.name,
                         "reason" to reason,
                         "targetPackage" to canonicalTarget,
+                        "deviceName" to deviceName,
+                        "targetAppName" to targetAppName,
+                        "usedTodayScreenTimeMs" to usedTodayScreenTimeMs.coerceAtLeast(0L),
+                        "targetAppUsageMs" to targetAppUsageMs.coerceAtLeast(0L),
+                        "watchedReelsCount" to watchedReelsCount.coerceAtLeast(0),
+                        "currentLimitValue" to currentLimitValue.coerceAtLeast(0),
                         "status" to BonusRequestStatus.PENDING.name,
-                        "createdAt" to now
+                        "createdAt" to now,
+                        "resolvedAt" to 0L
                     )
                 )
                 .await()
@@ -1175,6 +1264,12 @@ class FirebaseRepository(
                 } else {
                     ""
                 }
+                val resolvedType = runCatching {
+                    BonusRequestType.valueOf(reqSnap.getString("requestType") ?: request.requestType.name)
+                }.getOrDefault(request.requestType)
+                val reqReels = (reqSnap.getLong("requestedReels")?.toInt() ?: request.requestedReels).coerceAtLeast(1)
+                val reqMins = (reqSnap.getLong("requestedMinutes")?.toInt() ?: request.requestedMinutes).coerceAtLeast(1)
+
                 tx.update(
                     reqRef,
                     mapOf(
@@ -1183,40 +1278,92 @@ class FirebaseRepository(
                     )
                 )
                 if (approved && deviceSnap != null && deviceSnap.exists()) {
-                    val rawLimits = deviceSnap.get("perAppReelsLimits") as? Map<*, *>
-                    val customLimits = LinkedHashMap<String, Int>()
-                    if (rawLimits != null) {
-                        for ((k, v) in rawLimits) {
-                            val key = (k as? String)?.trim().orEmpty()
-                            val num = (v as? Number)?.toInt() ?: continue
-                            if (key.isNotBlank() && num > 0) {
-                                customLimits[SocialAppCatalog.canonicalPackageFor(key)] = num.coerceIn(1, 500)
+                    if (resolvedType == BonusRequestType.APP_ACCESS_MINUTES && canonicalTarget.isNotBlank()) {
+                        val rawUnlocks = deviceSnap.get("perAppTempUnlockUntilMs") as? Map<*, *>
+                        val updatedUnlocks = LinkedHashMap<String, Long>()
+                        if (rawUnlocks != null) {
+                            for ((k, v) in rawUnlocks) {
+                                val key = (k as? String)?.trim().orEmpty()
+                                val until = (v as? Number)?.toLong() ?: continue
+                                if (key.isNotBlank() && until > now) {
+                                    updatedUnlocks[SocialAppCatalog.canonicalPackageFor(key)] = until
+                                }
                             }
                         }
-                    }
-                    val currentCustom = if (canonicalTarget.isNotBlank()) customLimits[canonicalTarget] else null
-                    if (currentCustom != null) {
-                        customLimits[canonicalTarget] = (currentCustom + request.requestedReels).coerceIn(1, 500)
+                        updatedUnlocks[canonicalTarget] = now + reqMins * 60_000L
                         tx.update(
                             deviceRef,
                             mapOf(
-                                "perAppReelsLimits" to customLimits,
+                                "perAppTempUnlockUntilMs" to updatedUnlocks,
                                 "updatedAt" to now
                             )
                         )
                     } else {
-                        val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
-                        val newLimit = (serverLimit + request.requestedReels).coerceIn(1, 500)
-                        tx.update(
-                            deviceRef,
-                            mapOf(
-                                "reelsLimit" to newLimit,
-                                "updatedAt" to now
+                        val rawLimits = deviceSnap.get("perAppReelsLimits") as? Map<*, *>
+                        val customLimits = LinkedHashMap<String, Int>()
+                        if (rawLimits != null) {
+                            for ((k, v) in rawLimits) {
+                                val key = (k as? String)?.trim().orEmpty()
+                                val num = (v as? Number)?.toInt() ?: continue
+                                if (key.isNotBlank() && num > 0) {
+                                    customLimits[SocialAppCatalog.canonicalPackageFor(key)] = num.coerceIn(1, 500)
+                                }
+                            }
+                        }
+                        val currentCustom = if (canonicalTarget.isNotBlank()) customLimits[canonicalTarget] else null
+                        if (currentCustom != null) {
+                            customLimits[canonicalTarget] = (currentCustom + reqReels).coerceIn(1, 500)
+                            tx.update(
+                                deviceRef,
+                                mapOf(
+                                    "perAppReelsLimits" to customLimits,
+                                    "updatedAt" to now
+                                )
                             )
-                        )
+                        } else {
+                            val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
+                            val newLimit = (serverLimit + reqReels).coerceIn(1, 500)
+                            tx.update(
+                                deviceRef,
+                                mapOf(
+                                    "reelsLimit" to newLimit,
+                                    "updatedAt" to now
+                                )
+                            )
+                        }
                     }
                 }
             }.await()
+        }
+    }
+
+    suspend fun deleteSecurityAlert(childDeviceId: String, alertId: String): Result<Unit> = runCatching {
+        if (childDeviceId.isBlank() || alertId.isBlank()) return@runCatching
+        val db = firestore() ?: return@runCatching
+        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+            db.collection(COLLECTION_DEVICES)
+                .document(childDeviceId)
+                .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                .document(alertId)
+                .delete()
+                .await()
+        }
+    }
+
+    suspend fun clearSecurityAlerts(childDeviceId: String): Result<Unit> = runCatching {
+        if (childDeviceId.isBlank()) return@runCatching
+        val db = firestore() ?: return@runCatching
+        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+            val snaps = db.collection(COLLECTION_DEVICES)
+                .document(childDeviceId)
+                .collection(SUBCOLLECTION_SECURITY_ALERTS)
+                .limit(50)
+                .get()
+                .await()
+            if (snaps.isEmpty) return@withTimeout
+            val batch = db.batch()
+            snaps.documents.forEach { batch.delete(it.reference) }
+            batch.commit().await()
         }
     }
 
@@ -1656,6 +1803,7 @@ class FirebaseRepository(
         val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits")
+        val perAppTempUnlockUntilMs = parseLongMapField(doc, "perAppTempUnlockUntilMs")
         val schedulesJson = doc.getString("schedulesJson").orEmpty()
 
         return ChildDevicePolicy(
@@ -1673,6 +1821,7 @@ class FirebaseRepository(
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 100L).toInt().coerceIn(1, 500),
             perAppReelsLimits = perAppReelsLimits,
+            perAppTempUnlockUntilMs = perAppTempUnlockUntilMs,
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
             cutAllSocialInternet = doc.getBoolean("cutAllSocialInternet") ?: false,
@@ -1790,6 +1939,20 @@ class FirebaseRepository(
             if (key.isNotBlank() && value > 0) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(key)
                 out[canonical] = maxOf(out[canonical] ?: 0, value)
+            }
+        }
+        return out
+    }
+
+    private fun parseLongMapField(doc: DocumentSnapshot, field: String): Map<String, Long> {
+        val raw = doc.get(field) as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, Long>()
+        for ((k, v) in raw) {
+            val key = (k as? String)?.trim().orEmpty()
+            val value = (v as? Number)?.toLong() ?: continue
+            if (key.isNotBlank() && value > 0L) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(key)
+                out[canonical] = maxOf(out[canonical] ?: 0L, value)
             }
         }
         return out

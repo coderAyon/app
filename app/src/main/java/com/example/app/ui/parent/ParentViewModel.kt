@@ -47,6 +47,11 @@ enum class ParentAuthStage {
     AUTHENTICATED
 }
 
+sealed class ParentLiveNotification {
+    data class ExtendRequest(val request: BonusRequest, val deviceName: String) : ParentLiveNotification()
+    data class AlertNotice(val alert: SecurityAlert, val deviceName: String) : ParentLiveNotification()
+}
+
 data class ParentUiState(
     val authStage: ParentAuthStage = ParentAuthStage.LOGIN_OR_REGISTER,
     val parentId: String = "",
@@ -77,6 +82,8 @@ data class ParentUiState(
     val securityAlerts: List<SecurityAlert> = emptyList(),
     val bonusRequests: List<BonusRequest> = emptyList(),
     val sevenDayLogs: List<DailyLogPoint> = emptyList(),
+    val activeLiveNotification: ParentLiveNotification? = null,
+    val selectedExtendRequestForPopup: BonusRequest? = null,
     val statusBanner: String? = null
 ) {
     val selectedChild: ChildDeviceDashboardState?
@@ -173,26 +180,59 @@ class ParentViewModel(
         .distinctUntilChanged()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
-    private val deviceAlertsFlow: Flow<List<SecurityAlert>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
-        if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSecurityAlerts(cid)
+    private val allPairedChildIdsFlow: Flow<List<String>> = remoteDevicesBaseFlow
+        .map { devices -> devices.map { it.policy.childDeviceId }.filter { it.isNotBlank() }.distinct().sorted() }
+        .distinctUntilChanged()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
+
+    private val deviceAlertsFlow: Flow<List<SecurityAlert>> = allPairedChildIdsFlow.flatMapLatest { ids ->
+        if (ids.isEmpty()) {
+            flowOf(emptyList())
+        } else {
+            combine(ids.map { cid -> firebaseRepository.observeSecurityAlerts(cid) }) { lists ->
+                lists.flatMap { it }
+            }
+        }
     }.onStart { emit(emptyList()) }
 
     private val parentActivityAlertsFlow: Flow<List<SecurityAlert>> = parentIdFlow.flatMapLatest { pid ->
         if (pid.isBlank()) flowOf(emptyList()) else preferences.observeParentActivityAlerts(pid)
     }.onStart { emit(emptyList()) }
 
+    private val dismissedAlertKeysFlow: Flow<Set<String>> = parentIdFlow.flatMapLatest { pid ->
+        if (pid.isBlank()) flowOf(emptySet()) else preferences.observeDismissedAlertKeys(pid)
+    }.onStart { emit(emptySet()) }
+
+    private val alertsClearedAtFlow: Flow<Long> = parentIdFlow.flatMapLatest { pid ->
+        if (pid.isBlank()) flowOf(0L) else preferences.observeAlertsClearedAtMs(pid)
+    }.onStart { emit(0L) }
+
     private val alertsFlow: Flow<List<SecurityAlert>> = combine(
         deviceAlertsFlow,
-        parentActivityAlertsFlow
-    ) { deviceAlerts, activityAlerts ->
+        parentActivityAlertsFlow,
+        dismissedAlertKeysFlow,
+        alertsClearedAtFlow
+    ) { deviceAlerts, activityAlerts, dismissedKeys, clearedAt ->
         (activityAlerts + deviceAlerts)
+            .filter { alert ->
+                val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+                (clearedAt <= 0L || alert.timestamp > clearedAt) &&
+                    alert.id !in dismissedKeys &&
+                    stableKey !in dismissedKeys
+            }
             .sortedByDescending { it.timestamp }
             .distinctBy { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" }
             .take(40)
     }.onStart { emit(emptyList()) }
 
-    private val bonusRequestsFlow: Flow<List<BonusRequest>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
-        if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeBonusRequests(cid)
+    private val bonusRequestsFlow: Flow<List<BonusRequest>> = allPairedChildIdsFlow.flatMapLatest { ids ->
+        if (ids.isEmpty()) {
+            flowOf(emptyList())
+        } else {
+            combine(ids.map { cid -> firebaseRepository.observeBonusRequests(cid) }) { lists ->
+                lists.flatMap { it }.sortedByDescending { it.createdAt }
+            }
+        }
     }.onStart { emit(emptyList()) }
 
     private val sevenDayLogsFlow: Flow<List<DailyLogPoint>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
@@ -241,6 +281,60 @@ class ParentViewModel(
     )
 
     init {
+        // Trigger live Android-style heads-up notification banner inside Parent Console when new requests arrive.
+        viewModelScope.launch {
+            var seededForPid = ""
+            val seenPendingRequestIds = LinkedHashSet<String>()
+            val seenAlertKeys = LinkedHashSet<String>()
+            combine(parentIdFlow, bonusRequestsFlow, alertsFlow) { pid, requests, alerts ->
+                Triple(pid, requests, alerts)
+            }.collect { (pid, requests, alerts) ->
+                if (pid.isBlank()) {
+                    seededForPid = ""
+                    seenPendingRequestIds.clear()
+                    seenAlertKeys.clear()
+                    return@collect
+                }
+                val currentPending = requests.filter { it.status == BonusRequestStatus.PENDING }
+                val currentAlertKeys = alerts.map { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" }
+
+                if (pid != seededForPid) {
+                    seededForPid = pid
+                    currentPending.forEach { seenPendingRequestIds.add(it.id) }
+                    currentAlertKeys.forEach { seenAlertKeys.add(it) }
+                    return@collect
+                }
+
+                val newPending = currentPending.firstOrNull { it.id !in seenPendingRequestIds }
+                currentPending.forEach { seenPendingRequestIds.add(it.id) }
+
+                val now = System.currentTimeMillis()
+                val newAlert = alerts.firstOrNull { alert ->
+                    val k = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+                    k !in seenAlertKeys && (now - alert.timestamp) < 120_000L
+                }
+                currentAlertKeys.forEach { seenAlertKeys.add(it) }
+
+                if (newPending != null) {
+                    val deviceLabel = newPending.deviceName.ifBlank {
+                        _localState.value.let { st ->
+                            uiState.value.pairedDevices
+                                .firstOrNull { it.policy.childDeviceId == newPending.childDeviceId }
+                                ?.policy?.deviceName
+                        } ?: "Child Device"
+                    }
+                    _localState.update {
+                        it.copy(activeLiveNotification = ParentLiveNotification.ExtendRequest(newPending, deviceLabel))
+                    }
+                } else if (newAlert != null && _localState.value.activeLiveNotification !is ParentLiveNotification.ExtendRequest) {
+                    val deviceLabel = uiState.value.selectedChild?.policy?.deviceName ?: "Child Device"
+                    _localState.update {
+                        it.copy(activeLiveNotification = ParentLiveNotification.AlertNotice(newAlert, deviceLabel))
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             pairAutoCloseFlow.collect { devices ->
                 if (!_localState.value.showPairSheet || devices.isEmpty()) return@collect
@@ -1025,11 +1119,78 @@ class ParentViewModel(
     }
 
     fun openAlertsSheet() {
-        _localState.update { it.copy(showAlertsSheet = true) }
+        _localState.update { it.copy(showAlertsSheet = true, activeLiveNotification = null) }
     }
 
     fun closeAlertsSheet() {
         _localState.update { it.copy(showAlertsSheet = false) }
+    }
+
+    fun openExtendRequestPopup(request: BonusRequest) {
+        _localState.update {
+            it.copy(
+                selectedExtendRequestForPopup = request,
+                activeLiveNotification = null
+            )
+        }
+    }
+
+    fun closeExtendRequestPopup() {
+        _localState.update { it.copy(selectedExtendRequestForPopup = null) }
+    }
+
+    fun dismissLiveNotification() {
+        val current = _localState.value.activeLiveNotification
+        if (current is ParentLiveNotification.AlertNotice) {
+            dismissAlert(current.alert)
+        } else {
+            _localState.update { it.copy(activeLiveNotification = null) }
+        }
+    }
+
+    fun dismissAlert(alert: SecurityAlert) {
+        val pid = _localState.value.parentId
+        if (pid.isBlank()) return
+        val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+        preferences.addDismissedAlertKey(pid, stableKey)
+        if (alert.id.isNotBlank()) {
+            preferences.addDismissedAlertKey(pid, alert.id)
+            preferences.removeParentActivityAlert(pid, alert.id)
+        } else {
+            preferences.removeParentActivityAlert(pid, stableKey)
+        }
+        _localState.update { state ->
+            val clearBanner = (state.activeLiveNotification as? ParentLiveNotification.AlertNotice)
+                ?.alert?.let { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" == stableKey } == true
+            if (clearBanner) state.copy(activeLiveNotification = null) else state
+        }
+        if (alert.id.isNotBlank() && !alert.id.startsWith("link_") && !alert.id.startsWith("unlink_")) {
+            val childIds = uiState.value.pairedDevices.map { it.policy.childDeviceId }.filter { it.isNotBlank() }
+            viewModelScope.launch {
+                childIds.forEach { cid ->
+                    firebaseRepository.deleteSecurityAlert(cid, alert.id)
+                }
+            }
+        }
+    }
+
+    fun clearAllAlerts() {
+        val pid = _localState.value.parentId
+        if (pid.isBlank()) return
+        val now = System.currentTimeMillis()
+        preferences.setAlertsClearedAtMs(pid, now)
+        preferences.clearParentActivityAlerts(pid)
+        _localState.update {
+            it.copy(
+                activeLiveNotification = if (it.activeLiveNotification is ParentLiveNotification.AlertNotice) null else it.activeLiveNotification
+            )
+        }
+        val childIds = uiState.value.pairedDevices.map { it.policy.childDeviceId }.filter { it.isNotBlank() }
+        viewModelScope.launch {
+            childIds.forEach { cid ->
+                firebaseRepository.clearSecurityAlerts(cid)
+            }
+        }
     }
 
     fun openSchedulesSheet() {
@@ -1078,13 +1239,20 @@ class ParentViewModel(
             selectedChild?.policy?.childDeviceId.orEmpty()
         }
         if (targetChildId.isBlank()) return
-        val currentLimit = uiState.value.pairedDevices
+        val targetDevice = uiState.value.pairedDevices
             .firstOrNull { it.policy.childDeviceId == targetChildId }
-            ?.policy?.reelsLimit ?: selectedChild?.policy?.reelsLimit ?: 100
+        val currentLimit = targetDevice?.policy?.reelsLimit ?: selectedChild?.policy?.reelsLimit ?: 100
+        val deviceLabel = request.deviceName.ifBlank { targetDevice?.policy?.deviceName ?: "Child Device" }
 
         viewModelScope.launch {
-            _localState.update {
-                it.copy(processingBonusRequestIds = it.processingBonusRequestIds + request.id)
+            _localState.update { state ->
+                val clearLive = (state.activeLiveNotification as? ParentLiveNotification.ExtendRequest)?.request?.id == request.id
+                val clearPopup = state.selectedExtendRequestForPopup?.id == request.id
+                state.copy(
+                    processingBonusRequestIds = state.processingBonusRequestIds + request.id,
+                    activeLiveNotification = if (clearLive) null else state.activeLiveNotification,
+                    selectedExtendRequestForPopup = if (clearPopup) null else state.selectedExtendRequestForPopup
+                )
             }
             firebaseRepository.respondToBonusRequest(
                 childDeviceId = targetChildId,
@@ -1092,10 +1260,16 @@ class ParentViewModel(
                 approved = approved,
                 currentReelsLimit = currentLimit
             ).onSuccess {
-                showBanner(
-                    if (approved) "Approved +${request.requestedReels} bonus Reels"
-                    else "Bonus request declined"
-                )
+                val msg = if (approved) {
+                    if (request.requestType == com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES) {
+                        "Accepted +${request.requestedMinutes} min access for $deviceLabel"
+                    } else {
+                        "Accepted +${request.requestedReels} bonus Reels for $deviceLabel"
+                    }
+                } else {
+                    "Rejected extend request from $deviceLabel"
+                }
+                showBanner(msg)
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to respond to request") }
             _localState.update {
                 it.copy(processingBonusRequestIds = it.processingBonusRequestIds - request.id)

@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,12 +44,15 @@ import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.domain.model.PairingCodeSession
+import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.QrCodeView
 import com.example.app.ui.theme.CrimsonAlert
@@ -196,10 +200,89 @@ fun PairChildSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val inviteUrl = PairingPayloadParser.buildInviteUrl(session.code, session.parentId)
+                var copiedUrlJustNow by remember { mutableStateOf(false) }
+                val copyScope = rememberCoroutineScope()
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MidnightSlate,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "INVITE LINK (URL)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IndigoSoft
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = inviteUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("ShieldGuard Invite URL", inviteUrl))
+                                    copiedUrlJustNow = true
+                                    copyScope.launch {
+                                        delay(2_000L)
+                                        copiedUrlJustNow = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(5.dp))
+                                Text(if (copiedUrlJustNow) "Copied URL!" else "Copy URL")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "ShieldGuard Child Invite")
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Connect your phone with ShieldGuard Parent Console:\n$inviteUrl\n\nOr enter code: ${session.code}"
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Invite URL"))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(5.dp))
+                                Text("Share URL")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 var copiedJustNow by remember { mutableStateOf(false) }
-                val copyScope = rememberCoroutineScope()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

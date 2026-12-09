@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -44,9 +45,13 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,9 +71,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryDialog
@@ -96,7 +103,7 @@ private enum class ChildPinAction {
 @Composable
 fun ChildProtectedScreen(
     uiState: ChildUiState,
-    onRequestBonusReels: () -> Unit,
+    onRequestBonusReels: (Int, String) -> Unit,
     onVerifyAndOpenSettings: (String) -> Boolean,
     onVerifyAndUnlink: (String) -> Boolean,
     onClearPinError: () -> Unit
@@ -243,7 +250,13 @@ fun ChildProtectedScreen(
                     enter = fadeIn(tween(240)) + expandVertically(tween(240)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
-                    val bonusAlreadySent = uiState.bonusRequestMessage == "Request sent to Parent!"
+                    var customReelsText by rememberSaveable { mutableStateOf("15") }
+                    var customNoteText by rememberSaveable { mutableStateOf("") }
+                    val parsedReels = customReelsText.toIntOrNull()?.coerceIn(1, 200) ?: 0
+                    val isPendingWaiting = uiState.latestBonusStatus == BonusRequestStatus.PENDING &&
+                        uiState.bonusRequestMessage == "Request sent to Parent!"
+                    val isRejected = uiState.latestBonusStatus == BonusRequestStatus.DECLINED
+
                     GuardianCard(
                         borderColor = CrimsonAlert.copy(alpha = 0.65f),
                         containerColor = CrimsonBg.copy(alpha = 0.42f)
@@ -256,14 +269,88 @@ fun ChildProtectedScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Your daily limit is complete. Ask $parentName for +15 extra Reels.",
+                            text = "Choose or enter custom extra Reels to ask $parentName.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(10, 15, 30, 50).forEach { preset ->
+                                val selected = customReelsText == preset.toString()
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { customReelsText = preset.toString() },
+                                    enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                                    label = { Text("+$preset", fontWeight = FontWeight.SemiBold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ElectricIndigo,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = MidnightSlate,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = customReelsText,
+                            onValueChange = { raw ->
+                                customReelsText = raw.filter { it.isDigit() }.take(3)
+                            },
+                            label = { Text("Custom Extra Reels (1–200)") },
+                            singleLine = true,
+                            enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldSafe,
+                                unfocusedBorderColor = SlateBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = customNoteText,
+                            onValueChange = { if (it.length <= 80) customNoteText = it },
+                            label = { Text("Note for Parent (optional)") },
+                            singleLine = true,
+                            enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldSafe,
+                                unfocusedBorderColor = SlateBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (!uiState.bonusRequestMessage.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = uiState.bonusRequestMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    isRejected -> CrimsonAlert
+                                    uiState.latestBonusStatus == BonusRequestStatus.APPROVED -> EmeraldSafe
+                                    else -> AmberWarn
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = onRequestBonusReels,
-                            enabled = !bonusAlreadySent && !uiState.isRequestingBonus,
+                            onClick = { onRequestBonusReels(parsedReels, customNoteText) },
+                            enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                             modifier = Modifier
@@ -273,9 +360,14 @@ fun ChildProtectedScreen(
                             Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = uiState.bonusRequestMessage ?: "Request +15 Extra Reels",
+                                text = when {
+                                    uiState.isRequestingBonus -> "Sending..."
+                                    isPendingWaiting -> "Waiting for Parent Approval..."
+                                    parsedReels > 0 -> "Send Request (+$parsedReels Reels)"
+                                    else -> "Enter Custom Amount"
+                                },
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

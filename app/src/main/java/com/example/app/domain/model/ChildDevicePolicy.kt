@@ -66,14 +66,28 @@ enum class BonusRequestStatus {
     DECLINED
 }
 
+enum class BonusRequestType {
+    REELS_EXTENSION,
+    APP_ACCESS_MINUTES
+}
+
 data class BonusRequest(
     val id: String = "",
     val childDeviceId: String = "",
     val requestedReels: Int = 15,
+    val requestedMinutes: Int = 0,
+    val requestType: BonusRequestType = BonusRequestType.REELS_EXTENSION,
     val reason: String = "",
     val targetPackage: String = "",
+    val deviceName: String = "",
+    val targetAppName: String = "",
+    val usedTodayScreenTimeMs: Long = 0L,
+    val targetAppUsageMs: Long = 0L,
+    val watchedReelsCount: Int = 0,
+    val currentLimitValue: Int = 0,
     val status: BonusRequestStatus = BonusRequestStatus.PENDING,
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val resolvedAt: Long = 0L
 )
 
 data class DailyLogPoint(
@@ -131,6 +145,7 @@ data class ChildDevicePolicy(
     val lockUpdatedAt: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val perAppReelsLimits: Map<String, Int> = emptyMap(),
+    val perAppTempUnlockUntilMs: Map<String, Long> = emptyMap(),
     val pairedAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
@@ -195,13 +210,37 @@ data class ChildDevicePolicy(
         }
     }
 
-    fun effectiveBlockedPackages(scheduleStudyActive: Boolean = false): Set<String> {
+    fun isPackageTemporarilyUnlocked(
+        packageName: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return (perAppTempUnlockUntilMs[canonical] ?: 0L) > nowMs
+    }
+
+    fun activeTempUnlockedPackages(nowMs: Long = System.currentTimeMillis()): Set<String> {
+        if (perAppTempUnlockUntilMs.isEmpty()) return emptySet()
+        val unlockedCanonical = perAppTempUnlockUntilMs.entries
+            .filter { it.value > nowMs }
+            .map { SocialAppCatalog.canonicalPackageFor(it.key) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        return if (unlockedCanonical.isEmpty()) emptySet() else SocialAppCatalog.expandWithAliases(unlockedCanonical)
+    }
+
+    fun effectiveBlockedPackages(
+        scheduleStudyActive: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): Set<String> {
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
-        return if (studyModeEnabled || scheduleStudyActive) {
+        val combined = if (studyModeEnabled || scheduleStudyActive) {
             base + SocialAppCatalog.allTrackedPackagesIncludingAliases()
         } else {
             base
         }
+        val tempUnlocked = activeTempUnlockedPackages(nowMs)
+        return if (tempUnlocked.isEmpty()) combined else combined - tempUnlocked
     }
 
     fun effectiveInternetBlockedPackages(): Set<String> {
@@ -216,7 +255,8 @@ data class ChildDevicePolicy(
     fun effectiveBlockedDomains(
         dailyReelsCount: Int = 0,
         scheduleStudyActive: Boolean = false,
-        perAppReelsCount: Map<String, Int> = emptyMap()
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
     ): Set<String> {
         if (!dnsFilterEnabled) return emptySet()
 
@@ -243,7 +283,7 @@ data class ChildDevicePolicy(
         } else {
             val packagesToBlockWeb = LinkedHashSet<String>()
             packagesToBlockWeb.addAll(effectiveInternetBlockedPackages())
-            packagesToBlockWeb.addAll(effectiveBlockedPackages(scheduleStudyActive))
+            packagesToBlockWeb.addAll(effectiveBlockedPackages(scheduleStudyActive, nowMs))
             for ((rawPkg, rawCap) in perAppReelsLimits) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
                 if ((perAppReelsCount[canonical] ?: 0) >= rawCap.coerceIn(1, 500)) {
@@ -360,14 +400,15 @@ object AppListSortOrder {
     }
 }
 
-object IntMapCodec {
-    fun encode(map: Map<String, Int>): String {
+private object PackageNumberMapCodec {
+    fun <T : Number> encode(map: Map<String, T>, isPositive: (T) -> Boolean, maxValue: (T, T) -> T): String {
         if (map.isEmpty()) return "{}"
-        val deduped = LinkedHashMap<String, Int>()
+        val deduped = LinkedHashMap<String, T>()
         for ((rawKey, value) in map) {
             val cleanKey = SocialAppCatalog.canonicalPackageFor(rawKey.trim())
-            if (cleanKey.isBlank() || value <= 0) continue
-            deduped[cleanKey] = maxOf(deduped[cleanKey] ?: 0, value)
+            if (cleanKey.isBlank() || !isPositive(value)) continue
+            val existing = deduped[cleanKey]
+            deduped[cleanKey] = if (existing == null) value else maxValue(existing, value)
         }
         if (deduped.isEmpty()) return "{}"
         val sb = StringBuilder("{")
@@ -376,19 +417,24 @@ object IntMapCodec {
             if (!first) sb.append(',')
             first = false
             val escaped = cleanKey.replace("\\", "\\\\").replace("\"", "")
-            sb.append('"').append(escaped).append("\":").append(value)
+            sb.append('"').append(escaped).append("\":").append(value.toString())
         }
         sb.append('}')
         return sb.toString()
     }
 
-    fun decode(raw: String?): Map<String, Int> {
+    fun <T : Number> decode(
+        raw: String?,
+        parseValue: (String) -> T?,
+        isPositive: (T) -> Boolean,
+        maxValue: (T, T) -> T
+    ): Map<String, T> {
         if (raw.isNullOrBlank()) return emptyMap()
         val trimmed = raw.trim()
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return emptyMap()
         val body = trimmed.substring(1, trimmed.length - 1).trim()
         if (body.isEmpty()) return emptyMap()
-        val out = LinkedHashMap<String, Int>()
+        val out = LinkedHashMap<String, T>()
         for (pair in body.split(',')) {
             val colonIdx = pair.lastIndexOf(':')
             if (colonIdx <= 0) continue
@@ -397,13 +443,39 @@ object IntMapCodec {
                 .removeSurrounding("\"")
                 .replace("\\\\", "\\")
                 .trim()
-            val numStr = pair.substring(colonIdx + 1).trim()
-            val num = numStr.toIntOrNull() ?: numStr.toDoubleOrNull()?.toInt() ?: continue
-            if (key.isNotBlank() && num > 0) {
+            val num = parseValue(pair.substring(colonIdx + 1).trim()) ?: continue
+            if (key.isNotBlank() && isPositive(num)) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(key)
-                out[canonical] = maxOf(out[canonical] ?: 0, num)
+                val prev = out[canonical]
+                out[canonical] = if (prev == null) num else maxValue(prev, num)
             }
         }
         return out
     }
+}
+
+object IntMapCodec {
+    fun encode(map: Map<String, Int>): String =
+        PackageNumberMapCodec.encode(map, isPositive = { it > 0 }, maxValue = ::maxOf)
+
+    fun decode(raw: String?): Map<String, Int> =
+        PackageNumberMapCodec.decode(
+            raw = raw,
+            parseValue = { s -> s.toIntOrNull() ?: s.toDoubleOrNull()?.toInt() },
+            isPositive = { it > 0 },
+            maxValue = ::maxOf
+        )
+}
+
+object LongMapCodec {
+    fun encode(map: Map<String, Long>): String =
+        PackageNumberMapCodec.encode(map, isPositive = { it > 0L }, maxValue = ::maxOf)
+
+    fun decode(raw: String?): Map<String, Long> =
+        PackageNumberMapCodec.decode(
+            raw = raw,
+            parseValue = { s -> s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong() },
+            isPositive = { it > 0L },
+            maxValue = ::maxOf
+        )
 }
