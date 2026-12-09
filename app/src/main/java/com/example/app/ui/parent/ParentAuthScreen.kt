@@ -199,7 +199,8 @@ fun ParentAuthScreen(
                     }
                     Text(
                         text = "Switch Role",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
                     )
                 }
 
@@ -226,7 +227,8 @@ fun ParentAuthScreen(
                         Text(
                             text = "Parent Mode",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
                         )
                         Text(
                             text = "Secured by Firebase Account + 4-Digit PIN",
@@ -276,56 +278,6 @@ fun ParentAuthScreen(
                             focusedTextColor = TextPrimary,
                             unfocusedTextColor = TextPrimary
                         )
-
-                        if (selectedTab == 0) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        onClearAuthError()
-                                        onSendPasswordResetEmail(email)
-                                    },
-                                    enabled = !uiState.isAuthLoading && !uiState.isSendingResetEmail,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    if (uiState.isSendingResetEmail) {
-                                        CircularProgressIndicator(
-                                            color = IndigoSoft,
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(modifier = Modifier.size(6.dp))
-                                    }
-                                    Text(
-                                        text = "Forgot Password? Send Reset Email",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = IndigoSoft,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-
-                            if (!uiState.resetEmailMessage.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(EmeraldBg.copy(alpha = 0.7f))
-                                        .padding(12.dp)
-                                ) {
-                                    Text(
-                                        text = uiState.resetEmailMessage,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = EmeraldSafe
-                                    )
-                                }
-                            }
-                        }
 
                         if (selectedTab == 1) {
                             Row(
@@ -578,7 +530,8 @@ fun ParentAuthScreen(
                         Text(
                             text = "Parent Mode",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
                         )
                     }
 

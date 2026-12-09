@@ -330,6 +330,7 @@ object AntiTamperDetector {
         val clickedConfirmButton = normalizedClicked.any { text ->
             text == "ok" ||
                 text == "uninstall" ||
+                text == "uninstall app" ||
                 text == "delete" ||
                 text == "confirm" ||
                 text == "yes" ||
@@ -378,6 +379,7 @@ object AntiTamperDetector {
         val hasRemovalPrompt = normalizedScreen.any { text ->
             text.contains("do you want to uninstall") ||
                 text.contains("uninstall this app") ||
+                text.contains("uninstall app") ||
                 text.contains("want to uninstall") ||
                 text.contains("uninstall shieldguard") ||
                 text.contains("remove shieldguard") ||

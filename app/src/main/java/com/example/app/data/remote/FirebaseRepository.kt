@@ -16,6 +16,7 @@ import com.example.app.domain.model.AppNetworkStats
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
+import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPolicySyncEvent
@@ -355,7 +356,11 @@ class FirebaseRepository(
         preferences.clearParentSession()
     }
 
-    suspend fun generatePairingSession(parentId: String, pinHash: String): Result<PairingCodeSession> = runCatching {
+    suspend fun generatePairingSession(
+        parentId: String,
+        pinHash: String,
+        relinkTarget: ChildDeviceCatalogEntry? = null
+    ): Result<PairingCodeSession> = runCatching {
         require(parentId.isNotBlank()) { "Parent account required" }
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
@@ -386,8 +391,7 @@ class FirebaseRepository(
                         if (activeCollision) {
                             false
                         } else {
-                            tx.set(
-                                docRef,
+                            val payload = LinkedHashMap<String, Any>(
                                 mapOf(
                                     "code" to candidate,
                                     "parentId" to parentId,
@@ -400,6 +404,29 @@ class FirebaseRepository(
                                     "claimedByDeviceId" to ""
                                 )
                             )
+                            if (relinkTarget != null) {
+                                payload["relinkCatalogDeviceId"] = relinkTarget.childDeviceId
+                                payload["relinkDeviceName"] = relinkTarget.deviceName
+                                payload["relinkPhoneFinish"] = relinkTarget.phoneFinish
+                                payload["relinkDevicePhotoBase64"] = relinkTarget.devicePhotoBase64
+                                payload["relinkReelsLimit"] = relinkTarget.reelsLimit
+                                payload["relinkPerAppReelsLimits"] = relinkTarget.perAppReelsLimits
+                                payload["relinkBlockedPackages"] = relinkTarget.blockedPackages.toList()
+                                payload["relinkInternetBlockedPackages"] = relinkTarget.internetBlockedPackages.toList()
+                                payload["relinkBlockedDomains"] = relinkTarget.blockedDomains.toList()
+                                payload["relinkStudyModeBlockedPackages"] = relinkTarget.studyModeBlockedPackages.toList()
+                                payload["relinkDnsFilterEnabled"] = relinkTarget.dnsFilterEnabled
+                                payload["relinkBlockSocialWeb"] = relinkTarget.blockSocialWeb
+                                payload["relinkBlockAdultDomains"] = relinkTarget.blockAdultDomains
+                                payload["relinkHideAppMode"] = relinkTarget.hideAppMode.name
+                                payload["relinkDoomscrollGuardEnabled"] = relinkTarget.doomscrollGuardEnabled
+                                payload["relinkRequirePinAfterBoot"] = relinkTarget.requirePinAfterBoot
+                                payload["relinkBlockPowerMenu"] = relinkTarget.blockPowerMenu
+                                if (relinkTarget.schedules.isNotEmpty()) {
+                                    payload["relinkSchedulesJson"] = ScheduleCodec.encode(relinkTarget.schedules)
+                                }
+                            }
+                            tx.set(docRef, payload)
                             true
                         }
                     }.await()
@@ -424,7 +451,8 @@ class FirebaseRepository(
             parentPinHash = pinHash,
             qrPayload = PairingPayloadParser.buildQrPayload(finalCode, parentId),
             createdAt = now,
-            expiresAt = expiresAt
+            expiresAt = expiresAt,
+            relinkDeviceName = relinkTarget?.deviceName.orEmpty()
         )
     }
 
@@ -446,6 +474,7 @@ class FirebaseRepository(
         val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
         val hw = preferences.readDeviceHardwareSnapshot()
         val now = System.currentTimeMillis()
+        var consumedRelinkCatalogId = ""
 
         val initialPolicy = try {
             withTimeout(12_000L) {
@@ -470,30 +499,81 @@ class FirebaseRepository(
                     val parentNickname = snapshot.getString("parentNickname").orEmpty()
                     val parentAvatarBase64 = snapshot.getString("parentAvatarBase64").orEmpty()
 
+                    val relinkCatalogId = snapshot.getString("relinkCatalogDeviceId").orEmpty()
+                    consumedRelinkCatalogId = relinkCatalogId
+                    val hasRelinkTemplate = relinkCatalogId.isNotBlank()
+                    val resolvedName = if (hasRelinkTemplate) {
+                        snapshot.getString("relinkDeviceName")?.trim()?.takeIf { it.isNotBlank() } ?: deviceName
+                    } else {
+                        deviceName
+                    }
+                    val relinkSchedulesJson = snapshot.getString("relinkSchedulesJson").orEmpty()
+                    val relinkSchedules = if (hasRelinkTemplate && relinkSchedulesJson.isNotBlank()) {
+                        ScheduleCodec.decode(relinkSchedulesJson)
+                    } else {
+                        ScheduleRule.defaults()
+                    }
+                    val relinkHideMode = if (hasRelinkTemplate) {
+                        HideAppMode.fromRaw(snapshot.getString("relinkHideAppMode"), false)
+                    } else {
+                        HideAppMode.VISIBLE
+                    }
+
                     val policy = ChildDevicePolicy(
                         childDeviceId = childDeviceId,
                         parentId = parentId,
-                        deviceName = deviceName,
+                        deviceName = resolvedName,
                         deviceManufacturer = hw.manufacturer,
                         deviceModel = hw.model,
                         productName = hw.productName,
                         androidVersion = hw.androidVersion,
-                        phoneFinish = "",
-                        devicePhotoBase64 = "",
+                        phoneFinish = if (hasRelinkTemplate) snapshot.getString("relinkPhoneFinish").orEmpty() else "",
+                        devicePhotoBase64 = if (hasRelinkTemplate) snapshot.getString("relinkDevicePhotoBase64").orEmpty() else "",
                         parentNickname = parentNickname,
                         parentAvatarBase64 = parentAvatarBase64,
                         parentPinHash = parentPinHash,
-                        reelsLimit = 0,
+                        reelsLimit = if (hasRelinkTemplate) (snapshot.getLong("relinkReelsLimit") ?: 0L).toInt().coerceIn(0, 500) else 0,
+                        perAppReelsLimits = if (hasRelinkTemplate) parseIntMapField(snapshot, "relinkPerAppReelsLimits") else emptyMap(),
                         isDeviceLocked = false,
                         studyModeEnabled = false,
-                        studyModeBlockedPackages = emptySet(),
+                        studyModeBlockedPackages = if (hasRelinkTemplate) {
+                            (snapshot.get("relinkStudyModeBlockedPackages") as? List<*>)
+                                ?.mapNotNull { it as? String }?.toSet().orEmpty()
+                        } else {
+                            emptySet()
+                        },
                         cutAllSocialInternet = false,
-                        blockedPackages = emptySet(),
-                        internetBlockedPackages = emptySet(),
+                        blockedPackages = if (hasRelinkTemplate) {
+                            (snapshot.get("relinkBlockedPackages") as? List<*>)
+                                ?.mapNotNull { it as? String }?.toSet().orEmpty()
+                        } else {
+                            emptySet()
+                        },
+                        internetBlockedPackages = if (hasRelinkTemplate) {
+                            (snapshot.get("relinkInternetBlockedPackages") as? List<*>)
+                                ?.mapNotNull { it as? String }?.toSet().orEmpty()
+                        } else {
+                            emptySet()
+                        },
                         emergencyUnlockedUntilMs = 0L,
-                        blockSocialWeb = false,
+                        dnsFilterEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkDnsFilterEnabled") ?: true) else true,
+                        blockSocialWeb = if (hasRelinkTemplate) (snapshot.getBoolean("relinkBlockSocialWeb") ?: false) else false,
+                        blockAdultDomains = if (hasRelinkTemplate) (snapshot.getBoolean("relinkBlockAdultDomains") ?: true) else true,
+                        blockedDomains = if (hasRelinkTemplate) {
+                            (snapshot.get("relinkBlockedDomains") as? List<*>)
+                                ?.mapNotNull { it as? String }?.toSet().orEmpty()
+                        } else {
+                            emptySet()
+                        },
+                        doomscrollGuardEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkDoomscrollGuardEnabled") ?: true) else true,
+                        hideAppIcon = relinkHideMode != HideAppMode.VISIBLE,
+                        hideAppMode = relinkHideMode,
                         protectionEnabled = false,
                         childSetupComplete = false,
+                        requirePinAfterBoot = if (hasRelinkTemplate) (snapshot.getBoolean("relinkRequirePinAfterBoot") ?: true) else true,
+                        blockPowerMenu = if (hasRelinkTemplate) (snapshot.getBoolean("relinkBlockPowerMenu") ?: true) else true,
+                        schedules = relinkSchedules,
+                        pairedAt = now,
                         updatedAt = now
                     )
 
@@ -521,6 +601,14 @@ class FirebaseRepository(
                     ?.let { doc -> if (doc.exists()) parsePolicy(doc) else null }
             }
             committed ?: throw t
+        }
+
+        if (consumedRelinkCatalogId.isNotBlank() && consumedRelinkCatalogId != childDeviceId) {
+            runCatching {
+                withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+                    db.collection(COLLECTION_DEVICES).document(consumedRelinkCatalogId).delete().await()
+                }
+            }
         }
 
         // Record link event in subcollection too so Parent feed shows it even if Parent app wasn't open
@@ -553,7 +641,7 @@ class FirebaseRepository(
         preferences.setChildParentId(initialPolicy.parentId)
         preferences.setChildParentPinHash(initialPolicy.parentPinHash)
         preferences.setChildParentProfile(initialPolicy.parentNickname, initialPolicy.parentAvatarBase64)
-        preferences.setChildDeviceName(deviceName)
+        preferences.setChildDeviceName(initialPolicy.deviceName)
         preferences.setProtectionEnabled(initialPolicy.protectionEnabled)
         preferences.setBootSecuritySettings(
             requirePinAfterBoot = initialPolicy.requirePinAfterBoot,
@@ -567,6 +655,9 @@ class FirebaseRepository(
         return mapOf(
             "childDeviceId" to policy.childDeviceId,
             "parentId" to policy.parentId,
+            "archivedParentId" to "",
+            "unlinkedAt" to 0L,
+            "unlinkedReason" to "",
             "deviceName" to policy.deviceName,
             "deviceManufacturer" to policy.deviceManufacturer,
             "deviceModel" to policy.deviceModel,
@@ -586,24 +677,24 @@ class FirebaseRepository(
             "studyModeEnabled" to false,
             "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
             "cutAllSocialInternet" to false,
-            "blockedPackages" to emptyList<String>(),
-            "internetBlockedPackages" to emptyList<String>(),
+            "blockedPackages" to policy.blockedPackages.toList(),
+            "internetBlockedPackages" to policy.internetBlockedPackages.toList(),
             "emergencyUnlockedUntilMs" to 0L,
             "dnsFilterEnabled" to policy.dnsFilterEnabled,
-            "blockSocialWeb" to false,
-            "blockSocialWebExplicit" to false,
+            "blockSocialWeb" to policy.blockSocialWeb,
+            "blockSocialWebExplicit" to policy.blockSocialWeb,
             "blockAdultDomains" to policy.blockAdultDomains,
-            "blockedDomains" to emptyList<String>(),
-            "doomscrollGuardEnabled" to true,
+            "blockedDomains" to policy.blockedDomains.toList(),
+            "doomscrollGuardEnabled" to policy.doomscrollGuardEnabled,
             "mindfulBreakUntilMs" to 0L,
-            "hideAppIcon" to false,
-            "hideAppMode" to HideAppMode.VISIBLE.name,
+            "hideAppIcon" to policy.hideAppIcon,
+            "hideAppMode" to policy.hideAppMode.name,
             "protectionEnabled" to policy.protectionEnabled,
             "childSetupComplete" to policy.childSetupComplete,
-            "requirePinAfterBoot" to true,
-            "blockPowerMenu" to true,
+            "requirePinAfterBoot" to policy.requirePinAfterBoot,
+            "blockPowerMenu" to policy.blockPowerMenu,
             "lockUpdatedAt" to 0L,
-            "schedulesJson" to ScheduleCodec.encode(ScheduleRule.defaults()),
+            "schedulesJson" to ScheduleCodec.encode(policy.schedules.ifEmpty { ScheduleRule.defaults() }),
             "wellbeingScore" to 100,
             "pairedAt" to now,
             "updatedAt" to now,
@@ -941,16 +1032,80 @@ class FirebaseRepository(
         )
     }
 
-    suspend fun unlinkChildDevice(childDeviceId: String): Result<Unit> = runCatching {
+    suspend fun unlinkChildDevice(
+        childDeviceId: String,
+        reason: String = "parent_unlink",
+        knownParentId: String = ""
+    ): Result<Unit> = runCatching {
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        archiveOrDeleteDeviceDocument(
+            db = db,
+            childDeviceId = childDeviceId,
+            knownParentId = knownParentId,
+            reason = reason
+        )
+    }
+
+    suspend fun removeCatalogDevice(childDeviceId: String): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.collection(COLLECTION_DEVICES).document(childDeviceId).delete().await()
         }
     }
 
+    fun observeDeviceCatalog(parentId: String): Flow<List<ChildDeviceCatalogEntry>> = callbackFlow {
+        val db = firestore()
+        if (db == null || parentId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        var registration: ListenerRegistration? = null
+        var retryDelayMs = 4_000L
+        val regLock = Any()
+
+        fun attachListener() {
+            synchronized(regLock) {
+                if (!isActive) return
+                registration?.remove()
+                registration = db.collection(COLLECTION_DEVICES)
+                    .whereEqualTo("archivedParentId", parentId)
+                    .addSnapshotListener { snapshots, error ->
+                        if (error != null) {
+                            synchronized(regLock) {
+                                registration?.remove()
+                                registration = null
+                            }
+                            val waitMs = retryDelayMs
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attachListener()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshots == null) return@addSnapshotListener
+                        retryDelayMs = 4_000L
+                        val catalog = snapshots.documents
+                            .mapNotNull { doc -> runCatching { parseCatalogEntry(doc) }.getOrNull() }
+                            .sortedByDescending { it.unlinkedAt }
+                        trySend(catalog)
+                    }
+            }
+        }
+        attachListener()
+        awaitClose {
+            synchronized(regLock) {
+                registration?.remove()
+                registration = null
+            }
+        }
+    }
+
     suspend fun unlinkAllDevicesForParent(
         parentId: String,
-        presenceManager: FirebasePresenceManager? = null
+        presenceManager: FirebasePresenceManager? = null,
+        reason: String = "parent_uninstall"
     ): Result<Int> = runCatching {
         val targetParentId = parentId.ifBlank { currentParentId() }
         require(targetParentId.isNotBlank()) { "Parent account is not identified" }
@@ -960,22 +1115,25 @@ class FirebaseRepository(
             .toSet()
 
         val db = firestore() ?: error("Cloud Firestore is not initialized")
-        val deletedIds = LinkedHashSet<String>()
+        val archivedIds = LinkedHashSet<String>()
 
         if (cachedIds.isNotEmpty()) {
             coroutineScope {
                 cachedIds.map { childId ->
                     async {
                         presenceManager?.setExplicitOffline(childId)
-                        val ok = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
-                            runCatching {
-                                db.collection(COLLECTION_DEVICES).document(childId).delete().await()
-                                true
-                            }.getOrDefault(false)
-                        } == true
+                        val ok = runCatching {
+                            archiveOrDeleteDeviceDocument(
+                                db = db,
+                                childDeviceId = childId,
+                                knownParentId = targetParentId,
+                                reason = reason
+                            )
+                            true
+                        }.getOrDefault(false)
                         if (ok) childId else null
                     }
-                }.mapNotNull { it.await() }.forEach { deletedIds.add(it) }
+                }.mapNotNull { it.await() }.forEach { archivedIds.add(it) }
             }
         }
 
@@ -988,7 +1146,7 @@ class FirebaseRepository(
             }.getOrNull()
         }
         val remainingIds = querySnapshot?.documents
-            ?.mapNotNull { doc -> doc.id.takeIf { it.isNotBlank() && it !in deletedIds } }
+            ?.mapNotNull { doc -> doc.id.takeIf { it.isNotBlank() && it !in archivedIds } }
             .orEmpty()
 
         if (remainingIds.isNotEmpty()) {
@@ -996,19 +1154,22 @@ class FirebaseRepository(
                 remainingIds.map { childId ->
                     async {
                         presenceManager?.setExplicitOffline(childId)
-                        val ok = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
-                            runCatching {
-                                db.collection(COLLECTION_DEVICES).document(childId).delete().await()
-                                true
-                            }.getOrDefault(false)
-                        } == true
+                        val ok = runCatching {
+                            archiveOrDeleteDeviceDocument(
+                                db = db,
+                                childDeviceId = childId,
+                                knownParentId = targetParentId,
+                                reason = reason
+                            )
+                            true
+                        }.getOrDefault(false)
                         if (ok) childId else null
                     }
-                }.mapNotNull { it.await() }.forEach { deletedIds.add(it) }
+                }.mapNotNull { it.await() }.forEach { archivedIds.add(it) }
             }
         }
 
-        val allHandledIds = cachedIds + remainingIds + deletedIds
+        val allHandledIds = cachedIds + remainingIds + archivedIds
         if (allHandledIds.isNotEmpty()) {
             val remainingKnown = preferences.getKnownDeviceNames(targetParentId).toMutableMap()
             allHandledIds.forEach { childId ->
@@ -1020,7 +1181,46 @@ class FirebaseRepository(
                 preferences.setSelectedChildId("")
             }
         }
-        deletedIds.size
+        archivedIds.size
+    }
+
+    private suspend fun archiveOrDeleteDeviceDocument(
+        db: FirebaseFirestore,
+        childDeviceId: String,
+        knownParentId: String,
+        reason: String
+    ) {
+        val docRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
+        val effectiveParentId = knownParentId.takeIf { it.isNotBlank() } ?: run {
+            val snap = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+                runCatching { docRef.get(Source.DEFAULT).await() }.getOrNull()
+            }
+            if (snap != null && !snap.exists()) return
+            snap?.getString("parentId").orEmpty()
+                .ifBlank { snap?.getString("archivedParentId").orEmpty() }
+        }
+        val now = System.currentTimeMillis()
+        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+            if (effectiveParentId.isNotBlank()) {
+                val archiveUpdate = mapOf(
+                    "parentId" to "",
+                    "archivedParentId" to effectiveParentId,
+                    "unlinkedAt" to now,
+                    "unlinkedReason" to reason,
+                    "protectionEnabled" to false,
+                    "isDeviceLocked" to false,
+                    "studyModeEnabled" to false,
+                    "mindfulBreakUntilMs" to 0L,
+                    "pendingBonusRequest" to false,
+                    "activeAppPackage" to "",
+                    "activeAppName" to "Unlinked",
+                    "updatedAt" to now
+                )
+                docRef.update(archiveUpdate).await()
+            } else {
+                docRef.delete().await()
+            }
+        }
     }
 
     suspend fun flushPendingRemoteUnlinks() {
@@ -2126,6 +2326,59 @@ class FirebaseRepository(
                 .update(fields)
                 .await()
         }
+    }
+
+    private fun parseCatalogEntry(doc: DocumentSnapshot): ChildDeviceCatalogEntry? {
+        val archivedParentId = doc.getString("archivedParentId")?.takeIf { it.isNotBlank() } ?: return null
+        val activeParentId = doc.getString("parentId")?.takeIf { it.isNotBlank() }
+        if (activeParentId != null) return null
+        val childId = doc.getString("childDeviceId") ?: doc.id
+        val blockedList = (doc.get("blockedPackages") as? List<*>)
+            ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val internetBlockedList = (doc.get("internetBlockedPackages") as? List<*>)
+            ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
+            ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val studyBlockedList = (doc.get("studyModeBlockedPackages") as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.map { SocialAppCatalog.canonicalPackageFor(it) }
+            ?.toSet() ?: emptySet()
+        val explicitSocialWeb = doc.getBoolean("blockSocialWebExplicit") ?: false
+        val schedulesJson = doc.getString("schedulesJson").orEmpty()
+
+        return ChildDeviceCatalogEntry(
+            childDeviceId = childId,
+            parentId = archivedParentId,
+            deviceName = doc.getString("deviceName") ?: "Child Device",
+            deviceManufacturer = doc.getString("deviceManufacturer").orEmpty(),
+            deviceModel = doc.getString("deviceModel").orEmpty(),
+            productName = doc.getString("productName").orEmpty(),
+            androidVersion = doc.getString("androidVersion").orEmpty(),
+            phoneFinish = doc.getString("phoneFinish").orEmpty(),
+            devicePhotoBase64 = doc.getString("devicePhotoBase64").orEmpty(),
+            pairedAt = doc.getLong("pairedAt") ?: 0L,
+            unlinkedAt = doc.getLong("unlinkedAt") ?: (doc.getLong("updatedAt") ?: 0L),
+            unlinkedReason = doc.getString("unlinkedReason").orEmpty(),
+            reelsLimit = (doc.getLong("reelsLimit") ?: 0L).toInt().coerceIn(0, 500),
+            perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits"),
+            blockedPackages = blockedList,
+            blockedDomains = blockedDomainsList,
+            internetBlockedPackages = internetBlockedList,
+            dnsFilterEnabled = doc.getBoolean("dnsFilterEnabled") ?: true,
+            blockSocialWeb = explicitSocialWeb && (doc.getBoolean("blockSocialWeb") ?: false),
+            blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
+            studyModeBlockedPackages = studyBlockedList,
+            hideAppMode = HideAppMode.fromRaw(
+                raw = doc.getString("hideAppMode"),
+                fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
+            ),
+            doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
+            requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
+            blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
+            schedules = ScheduleCodec.decode(schedulesJson)
+        )
     }
 
     private fun parsePolicy(doc: DocumentSnapshot): ChildDevicePolicy? {

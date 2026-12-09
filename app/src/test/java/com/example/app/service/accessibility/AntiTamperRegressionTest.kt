@@ -1,5 +1,10 @@
 package com.example.app.service.accessibility
 
+import com.example.app.domain.model.ChildDeviceCatalogEntry
+import com.example.app.domain.model.ChildPolicySyncEvent
+import com.example.app.domain.model.ChildRemoteSyncEvaluator
+import com.example.app.ui.parent.filterCatalogDevices
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -204,5 +209,44 @@ class AntiTamperRegressionTest {
                 nowElapsedMs = 60_000L
             )
         )
+        assertTrue(
+            "OEM Settings bottom sheet 'Uninstall app' confirmation triggers removal unlink",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.oplus.appdetail",
+                clickedTexts = listOf("Uninstall app"),
+                screenTexts = listOf("ShieldGuard", "Uninstall app", "Cancel"),
+                isTamperBypassActive = true
+            )
+        )
+    }
+
+    @Test
+    fun archivedDeviceUnlinksChildAndFiltersCatalogCleanly() {
+        val syncEvent = ChildRemoteSyncEvaluator.evaluateDocumentSnapshot(
+            exists = true,
+            isFromCache = false,
+            hasParentId = false,
+            parsedPolicy = null
+        )
+        assertEquals(ChildPolicySyncEvent.UnlinkedByParent, syncEvent)
+
+        val entries = listOf(
+            ChildDeviceCatalogEntry(
+                childDeviceId = "dev_1",
+                parentId = "p1",
+                deviceName = "Rafi's Galaxy A52",
+                productName = "Galaxy A52",
+                deviceManufacturer = "Samsung"
+            ),
+            ChildDeviceCatalogEntry(
+                childDeviceId = "dev_2",
+                parentId = "p1",
+                deviceName = "Mina's Pixel",
+                productName = "Pixel 7",
+                deviceManufacturer = "Google"
+            )
+        )
+        assertEquals(listOf("dev_1"), filterCatalogDevices(entries, "galaxy").map { it.childDeviceId })
+        assertEquals(2, filterCatalogDevices(entries, "").size)
     }
 }

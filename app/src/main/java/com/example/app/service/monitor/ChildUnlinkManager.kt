@@ -34,9 +34,13 @@ class ChildUnlinkManager(
     private val appContext = context.applicationContext
     private val mutex = Mutex()
 
-    suspend fun unlinkLocally(deleteRemoteDocument: Boolean) = mutex.withLock {
+    suspend fun unlinkLocally(
+        deleteRemoteDocument: Boolean,
+        reason: String = "child_unlink"
+    ) = mutex.withLock {
         withContext(NonCancellable) {
             val childId = preferences.getOrCreateChildDeviceId()
+            val cachedParentId = preferences.getChildParentId()
             val currentlyPaired = preferences.isChildPaired()
             val hasLocalPolicy = policyDao.getPolicy() != null
             if (!deleteRemoteDocument && !currentlyPaired && !hasLocalPolicy) {
@@ -45,20 +49,16 @@ class ChildUnlinkManager(
 
             preferences.clearChildBinding()
             overlayLockManager.hideOverlay()
-            AppIconManager.ensureLauncherVisible(appContext)
-            DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
             SmartControlVpnService.stop(appContext)
-            GuardianForegroundService.stop(appContext)
             presenceManager.setExplicitOffline(childId)
-            presenceManager.stopChildPresence()
-            policyDao.clearAll()
-            dailyUsageDao.clearAll()
-            networkUsageDao.clearAll()
-            pendingSyncEventDao.clearAll()
 
             if (deleteRemoteDocument && childId.isNotBlank()) {
                 val remoteResult = withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
-                    firebaseRepository.unlinkChildDevice(childId)
+                    firebaseRepository.unlinkChildDevice(
+                        childDeviceId = childId,
+                        reason = reason,
+                        knownParentId = cachedParentId
+                    )
                 }
                 if (remoteResult?.isSuccess != true) {
                     preferences.addPendingRemoteUnlink(childId)
@@ -66,6 +66,15 @@ class ChildUnlinkManager(
             } else if (childId.isNotBlank()) {
                 preferences.removePendingRemoteUnlink(childId)
             }
+
+            AppIconManager.ensureLauncherVisible(appContext)
+            DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
+            GuardianForegroundService.stop(appContext)
+            presenceManager.stopChildPresence()
+            policyDao.clearAll()
+            dailyUsageDao.clearAll()
+            networkUsageDao.clearAll()
+            pendingSyncEventDao.clearAll()
         }
     }
 

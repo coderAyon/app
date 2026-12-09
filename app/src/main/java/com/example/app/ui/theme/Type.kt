@@ -23,6 +23,13 @@ val GuardianTypography = Typography(
         letterSpacing = (-0.2).sp,
         color = TextPrimary
     ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        color = TextPrimary
+    ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,

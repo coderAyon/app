@@ -132,6 +132,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
+import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.ScheduleRule
@@ -201,6 +202,8 @@ fun ParentDashboardScreen(
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
     onUnlinkAllChildren: () -> Unit = {},
+    onRelinkCatalogDevice: (ChildDeviceCatalogEntry) -> Unit = {},
+    onRemoveCatalogDevice: (String) -> Unit = {},
     onChangePinWithCurrentPin: (currentPin: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _ -> },
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
     onResetPinWithFingerprint: (newPin: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
@@ -617,6 +620,30 @@ fun ParentDashboardScreen(
                                                         onOpenPairSheet()
                                                     }
                                                 )
+                                                if (uiState.deviceCatalog.isNotEmpty() || uiState.pairedDevices.isNotEmpty()) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                if (uiState.deviceCatalog.isNotEmpty()) {
+                                                                    "All & Saved Catalog (${uiState.deviceCatalog.size})"
+                                                                } else {
+                                                                    "All Paired Devices"
+                                                                }
+                                                            )
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Smartphone,
+                                                                contentDescription = null,
+                                                                tint = IndigoSoft
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showOverflowMenu = false
+                                                            onOpenAllDevicesSheet()
+                                                        }
+                                                    )
+                                                }
                                                 DropdownMenuItem(
                                                     text = { Text("Switch Role") },
                                                     leadingIcon = {
@@ -697,7 +724,10 @@ fun ParentDashboardScreen(
                 val activeChild = uiState.selectedChild
                 if (activeChild == null) {
                     EmptyPairedDevicesState(
+                        catalogDevices = uiState.deviceCatalog,
                         onPairNow = onOpenPairSheet,
+                        onRelinkCatalogDevice = onRelinkCatalogDevice,
+                        onRemoveCatalogDevice = onRemoveCatalogDevice,
                         isTamperGuardReady = isParentTamperGuardReady,
                         onOpenTamperGuard = {
                             refreshParentTamperPermissions()
@@ -818,12 +848,15 @@ fun ParentDashboardScreen(
     }
 
     if (uiState.showPairSheet) {
+        val relinkLabel = uiState.pairingSession?.relinkDeviceName?.takeIf { it.isNotBlank() }
+            ?: uiState.relinkTargetDevice?.deviceName.orEmpty()
         PairChildSheet(
             session = uiState.pairingSession,
             isGenerating = uiState.isGeneratingPairCode,
             errorMessage = uiState.pairingError,
             onRegenerate = onRegeneratePairCode,
-            onDismiss = onClosePairSheet
+            onDismiss = onClosePairSheet,
+            relinkDeviceName = relinkLabel
         )
     }
 
@@ -886,13 +919,16 @@ fun ParentDashboardScreen(
         )
     }
 
-    if (uiState.showAllDevicesSheet && uiState.pairedDevices.isNotEmpty()) {
+    if (uiState.showAllDevicesSheet && (uiState.pairedDevices.isNotEmpty() || uiState.deviceCatalog.isNotEmpty())) {
         AllDevicesSheet(
             devices = uiState.pairedDevices,
             selectedChildId = uiState.selectedChildId,
             onSelectChild = onSelectChild,
             onEditDevice = onOpenEditDevice,
-            onDismiss = onCloseAllDevicesSheet
+            onDismiss = onCloseAllDevicesSheet,
+            catalogDevices = uiState.deviceCatalog,
+            onRelinkCatalogDevice = onRelinkCatalogDevice,
+            onRemoveCatalogDevice = onRemoveCatalogDevice
         )
     }
 
@@ -1740,86 +1776,139 @@ private fun ExtendInfoRow(
 
 @Composable
 private fun EmptyPairedDevicesState(
+    catalogDevices: List<ChildDeviceCatalogEntry> = emptyList(),
     onPairNow: () -> Unit,
+    onRelinkCatalogDevice: (ChildDeviceCatalogEntry) -> Unit = {},
+    onRemoveCatalogDevice: (String) -> Unit = {},
     isTamperGuardReady: Boolean = false,
     onOpenTamperGuard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    GuardianCard(
+    Column(
         modifier = modifier
-            .widthIn(max = 460.dp)
-            .padding(24.dp),
-        borderColor = ElectricIndigo.copy(alpha = 0.45f)
+            .widthIn(max = 480.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
+        GuardianCard(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            borderColor = ElectricIndigo.copy(alpha = 0.45f)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(ElectricIndigo.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AddLink,
-                    contentDescription = null,
-                    tint = IndigoSoft,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "No Child Devices Paired Yet",
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Generate a QR code or 6-digit code, then open ShieldGuard in Child Mode on the child's phone to link permanently.",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            Button(
-                onClick = onPairNow,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Icon(Icons.Rounded.QrCode2, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Generate Pairing QR & Code", fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onOpenTamperGuard,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    1.dp,
-                    (if (isTamperGuardReady) EmeraldSafe else AmberWarn).copy(alpha = 0.5f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.VerifiedUser,
-                    contentDescription = null,
-                    tint = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(ElectricIndigo.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddLink,
+                        contentDescription = null,
+                        tint = IndigoSoft,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = if (isTamperGuardReady) {
-                        "Uninstall & Data PIN Guard Active"
+                    text = if (catalogDevices.isNotEmpty()) {
+                        "No Active Child Devices"
                     } else {
-                        "Enable Uninstall & Data PIN Guard"
+                        "No Child Devices Paired Yet"
                     },
-                    color = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (catalogDevices.isNotEmpty()) {
+                        "Previously connected devices are saved below. Tap Re-link on any phone below or pair a new device."
+                    } else {
+                        "Generate a QR code or 6-digit code, then open ShieldGuard in Child Mode on the child's phone to link permanently."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onPairNow,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Pair New Device (QR & Code)", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenTamperGuard,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (isTamperGuardReady) EmeraldSafe else AmberWarn).copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isTamperGuardReady) {
+                            "Uninstall & Data PIN Guard Active"
+                        } else {
+                            "Enable Uninstall & Data PIN Guard"
+                        },
+                        color = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (catalogDevices.isNotEmpty()) {
+            GuardianCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = SlateBorder
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Previously Linked Devices Catalog (${catalogDevices.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Re-link a previous phone to restore its device name, photo, and saved restrictions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    catalogDevices.forEach { entry ->
+                        CatalogDeviceCard(
+                            entry = entry,
+                            onRelink = { onRelinkCatalogDevice(entry) },
+                            onRemove = { onRemoveCatalogDevice(entry.childDeviceId) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }

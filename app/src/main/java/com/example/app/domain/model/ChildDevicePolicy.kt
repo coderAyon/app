@@ -436,8 +436,50 @@ data class PairingCodeSession(
     val parentPinHash: String,
     val qrPayload: String,
     val createdAt: Long,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val relinkDeviceName: String = ""
 )
+
+data class ChildDeviceCatalogEntry(
+    val childDeviceId: String = "",
+    val parentId: String = "",
+    val deviceName: String = "",
+    val deviceManufacturer: String = "",
+    val deviceModel: String = "",
+    val productName: String = "",
+    val androidVersion: String = "",
+    val phoneFinish: String = "",
+    val devicePhotoBase64: String = "",
+    val pairedAt: Long = 0L,
+    val unlinkedAt: Long = 0L,
+    val unlinkedReason: String = "",
+    val reelsLimit: Int = 0,
+    val perAppReelsLimits: Map<String, Int> = emptyMap(),
+    val blockedPackages: Set<String> = emptySet(),
+    val blockedDomains: Set<String> = emptySet(),
+    val internetBlockedPackages: Set<String> = emptySet(),
+    val dnsFilterEnabled: Boolean = true,
+    val blockSocialWeb: Boolean = false,
+    val blockAdultDomains: Boolean = true,
+    val studyModeBlockedPackages: Set<String> = emptySet(),
+    val hideAppMode: HideAppMode = HideAppMode.VISIBLE,
+    val doomscrollGuardEnabled: Boolean = true,
+    val requirePinAfterBoot: Boolean = true,
+    val blockPowerMenu: Boolean = true,
+    val schedules: List<ScheduleRule> = emptyList()
+) {
+    fun resolvePhoneProfile(): ResolvedPhoneProfile {
+        return DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = childDeviceId,
+            deviceName = deviceName,
+            manufacturer = deviceManufacturer,
+            model = deviceModel,
+            explicitProductName = productName,
+            explicitFinish = phoneFinish,
+            androidVersion = androidVersion
+        )
+    }
+}
 
 sealed class ChildPolicySyncEvent {
     data class Updated(val policy: ChildDevicePolicy) : ChildPolicySyncEvent()

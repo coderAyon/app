@@ -10,6 +10,7 @@ import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
+import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DailyLogPoint
@@ -72,8 +73,10 @@ data class ParentUiState(
     val pinResetError: String? = null,
     val resetEmailMessage: String? = null,
     val pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
+    val deviceCatalog: List<ChildDeviceCatalogEntry> = emptyList(),
     val selectedChildId: String = "",
     val pairingSession: PairingCodeSession? = null,
+    val relinkTargetDevice: ChildDeviceCatalogEntry? = null,
     val isGeneratingPairCode: Boolean = false,
     val pairingError: String? = null,
     val showPairSheet: Boolean = false,
@@ -141,6 +144,17 @@ class ParentViewModel(
                     .flowOn(Dispatchers.IO)
             }
         }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
+
+    private val deviceCatalogFlow: Flow<List<ChildDeviceCatalogEntry>> =
+        parentIdFlow.flatMapLatest { pid ->
+            if (pid.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                firebaseRepository.observeDeviceCatalog(pid)
+                    .flowOn(Dispatchers.IO)
+            }
+        }.onStart { emit(emptyList()) }
+            .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
     private val childPresenceMapFlow: Flow<Map<String, ChildPresence>> =
         remoteDevicesBaseFlow
@@ -291,7 +305,7 @@ class ParentViewModel(
             }
         }
 
-    val uiState: StateFlow<ParentUiState> = combine(
+    private val baseUiStateFlow: Flow<ParentUiState> = combine(
         _localState,
         remoteDevicesWithPresence,
         alertsWithReadStateFlow,
@@ -311,12 +325,26 @@ class ParentViewModel(
             selectedChildId = effectiveSelection,
             showAlertsSheet = state.showAlertsSheet,
             showSchedulesSheet = if (hasDevices) state.showSchedulesSheet else false,
-            showAllDevicesSheet = if (devices.isNotEmpty()) state.showAllDevicesSheet else false,
+            showAllDevicesSheet = state.showAllDevicesSheet,
             editingChildDeviceId = if (hasDevices) state.editingChildDeviceId else null,
             securityAlerts = alerts,
             hasUnreadAlerts = unreadAlerts,
             bonusRequests = requests,
             sevenDayLogs = logs
+        )
+    }
+
+    val uiState: StateFlow<ParentUiState> = combine(
+        baseUiStateFlow,
+        deviceCatalogFlow
+    ) { base, catalog ->
+        base.copy(
+            deviceCatalog = catalog,
+            showAllDevicesSheet = if (base.pairedDevices.isNotEmpty() || catalog.isNotEmpty()) {
+                base.showAllDevicesSheet
+            } else {
+                false
+            }
         )
     }.stateIn(
         scope = viewModelScope,
@@ -423,6 +451,7 @@ class ParentViewModel(
                         selectedChildId = newlyPaired.policy.childDeviceId,
                         showPairSheet = false,
                         pairingSession = null,
+                        relinkTargetDevice = null,
                         statusBanner = "${newlyPaired.policy.deviceName} paired!"
                     )
                 }
@@ -1196,12 +1225,36 @@ class ParentViewModel(
         val currentIds = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
         deviceIdsSnapshotBeforePair = if (currentIds.isNotEmpty()) currentIds else latestKnownRemoteDeviceIds
         pairSheetOpenedAtMs = System.currentTimeMillis()
-        _localState.update { it.copy(showPairSheet = true, pairingError = null) }
+        _localState.update { it.copy(showPairSheet = true, relinkTargetDevice = null, pairingError = null) }
         regeneratePairingCode()
     }
 
+    fun openRelinkFromCatalog(entry: ChildDeviceCatalogEntry) {
+        val currentIds = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
+        deviceIdsSnapshotBeforePair = if (currentIds.isNotEmpty()) currentIds else latestKnownRemoteDeviceIds
+        pairSheetOpenedAtMs = System.currentTimeMillis()
+        _localState.update {
+            it.copy(
+                showAllDevicesSheet = false,
+                showPairSheet = true,
+                relinkTargetDevice = entry,
+                pairingError = null
+            )
+        }
+        regeneratePairingCode()
+    }
+
+    fun removeCatalogDevice(childDeviceId: String) {
+        if (childDeviceId.isBlank()) return
+        viewModelScope.launch {
+            firebaseRepository.removeCatalogDevice(childDeviceId)
+                .onSuccess { showBanner("Removed device from saved catalog") }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to remove catalog device") }
+        }
+    }
+
     fun closePairSheet() {
-        _localState.update { it.copy(showPairSheet = false) }
+        _localState.update { it.copy(showPairSheet = false, relinkTargetDevice = null) }
     }
 
     fun regeneratePairingCode() {
@@ -1214,7 +1267,11 @@ class ParentViewModel(
                     if (fetched.isNotBlank()) preferences.setParentPinHash(fetched)
                 }
             }
-            firebaseRepository.generatePairingSession(pid, resolvedPinHash)
+            firebaseRepository.generatePairingSession(
+                parentId = pid,
+                pinHash = resolvedPinHash,
+                relinkTarget = _localState.value.relinkTargetDevice
+            )
                 .onSuccess { session ->
                     _localState.update {
                         it.copy(
@@ -1428,7 +1485,11 @@ class ParentViewModel(
         val childId = child.policy.childDeviceId
         val childName = child.policy.deviceName
         viewModelScope.launch {
-            firebaseRepository.unlinkChildDevice(childId)
+            firebaseRepository.unlinkChildDevice(
+                childDeviceId = childId,
+                reason = "parent_unlink",
+                knownParentId = parentId
+            )
                 .onSuccess {
                     val now = System.currentTimeMillis()
                     preferences.removeCachedPairedDevice(parentId, childId)

@@ -76,7 +76,8 @@ fun PairChildSheet(
     isGenerating: Boolean,
     errorMessage: String?,
     onRegenerate: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    relinkDeviceName: String = ""
 ) {
     val context = LocalContext.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -105,13 +106,20 @@ fun PairChildSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Pair a Child Device",
-                style = MaterialTheme.typography.headlineMedium
+                text = if (relinkDeviceName.isNotBlank()) "Re-link $relinkDeviceName" else "Pair a Child Device",
+                style = MaterialTheme.typography.headlineMedium,
+                color = TextPrimary,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Open ShieldGuard in Child Mode on the child's phone and scan this QR code or enter the 6-digit code.",
+                text = if (relinkDeviceName.isNotBlank()) {
+                    "Enter this code or scan QR in Child Mode to restore $relinkDeviceName's saved profile and rules."
+                } else {
+                    "Open ShieldGuard in Child Mode on the child's phone and scan this QR code or enter the 6-digit code."
+                },
                 style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
                 textAlign = TextAlign.Center
             )
 

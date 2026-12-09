@@ -309,6 +309,8 @@ private fun ShieldGuardAppRoot(
                             onToggleBlockPowerMenu = parentVm::setBlockPowerMenu,
                             onUnlinkChild = parentVm::unlinkSelectedChild,
                             onUnlinkAllChildren = parentVm::unlinkAllChildrenBeforeUninstall,
+                            onRelinkCatalogDevice = parentVm::openRelinkFromCatalog,
+                            onRemoveCatalogDevice = parentVm::removeCatalogDevice,
                             onChangePinWithCurrentPin = parentVm::changePinWithCurrentPin,
                             onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
                             onResetPinWithFingerprint = parentVm::resetPinWithFingerprintVerified,

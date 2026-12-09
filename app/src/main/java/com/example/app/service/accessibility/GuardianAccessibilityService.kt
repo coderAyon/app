@@ -57,6 +57,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastParentAutoUnlinkElapsedMs: Long = 0L
 
     @Volatile
+    private var lastChildRemovalUnlinkElapsedMs: Long = 0L
+
+    @Volatile
     private var lastShieldGuardContextElapsedMs: Long = 0L
 
     @Volatile
@@ -288,6 +291,30 @@ class GuardianAccessibilityService : AccessibilityService() {
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    val removalCheckPkg = when {
+                        AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) -> eventPkg
+                        AntiTamperDetector.isPlayStorePackage(eventPkg) -> eventPkg
+                        AntiTamperDetector.isLauncherPackage(eventPkg) -> eventPkg
+                        else -> activePkg
+                    }
+                    val allowChildRemovalTrigger = prefs.isTamperBypassActive() ||
+                        !Settings.canDrawOverlays(applicationContext) ||
+                        !prefs.isTamperGuardSetupActive()
+                    if (allowChildRemovalTrigger) {
+                        val clickedTexts = extractClickedNodeTexts(event)
+                        if (AntiTamperDetector.isPostPinRemovalConfirmation(
+                                packageName = removalCheckPkg,
+                                clickedTexts = clickedTexts,
+                                screenTexts = uiContext.textsAndDescriptions,
+                                isTamperBypassActive = true,
+                                lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
+                                nowElapsedMs = nowElapsed
+                            )
+                        ) {
+                            triggerChildRemovalUnlink(prefs, nowElapsed)
+                            return
+                        }
+                    }
                     if (needsImmediateTamperCheck) {
                         val checkPkg = if (
                             AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
@@ -864,6 +891,21 @@ class GuardianAccessibilityService : AccessibilityService() {
                     detail = "Blocked $actionLabel attempt until Parent PIN verification ($pkg)",
                     timestamp = System.currentTimeMillis()
                 )
+            )
+        }
+    }
+
+    private fun triggerChildRemovalUnlink(
+        prefs: AppPreferences,
+        nowElapsed: Long
+    ) {
+        if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) return
+        if (nowElapsed - lastChildRemovalUnlinkElapsedMs < 8_000L) return
+        lastChildRemovalUnlinkElapsedMs = nowElapsed
+        serviceScope.launch(Dispatchers.IO) {
+            container.childUnlinkManager.unlinkLocally(
+                deleteRemoteDocument = true,
+                reason = "child_uninstall"
             )
         }
     }
