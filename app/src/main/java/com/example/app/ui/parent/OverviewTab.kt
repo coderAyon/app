@@ -494,11 +494,11 @@ fun OverviewTab(
                 )
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
-                    title = "Safe Browsing & Adult Filter",
+                    title = "Safe Browsing",
                     subtitle = when {
-                        policy.blockSocialWeb -> "Adult filter + social web active"
-                        safeBrowsingOn -> "Blocks adult content, porn & nudity"
-                        else -> "Filter adult sites, porn & nudity"
+                        policy.blockSocialWeb -> "Safe filter + social web active"
+                        safeBrowsingOn -> "Web & browser guard active"
+                        else -> "Protect browsers & search"
                     },
                     icon = Icons.Rounded.Search,
                     checked = safeBrowsingOn,

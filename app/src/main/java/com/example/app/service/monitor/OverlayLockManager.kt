@@ -250,10 +250,10 @@ class OverlayLockManager(
         showInternal(
             mode = LockOverlayMode.BROWSER_BLOCKED,
             targetKey = "BROWSER:$cleanTarget",
-            badgeText = if (isAdultContent) "SAFE BROWSING GUARD" else "WEBSITE RESTRICTED",
-            headline = if (isAdultContent) "Adult Content Blocked" else "Site Blocked by Parent",
+            badgeText = if (isAdultContent) "SAFE BROWSING" else "WEBSITE RESTRICTED",
+            headline = if (isAdultContent) "Site Restricted" else "Site Blocked by Parent",
             subtitle = if (isAdultContent) {
-                "Safe browsing blocked adult content or nudity (\"$cleanTarget\"). Ask your parent if you need help."
+                "Safe Browsing restricted \"$cleanTarget\". Ask your parent if you need help."
             } else {
                 "\"$cleanTarget\" is restricted under your parent's web rules."
             },

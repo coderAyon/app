@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -55,9 +56,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -251,6 +254,7 @@ fun ChildProtectedScreen(
                     enter = fadeIn(tween(240)) + expandVertically(tween(240)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
+                    var showRequestPopup by remember { mutableStateOf(false) }
                     var customReelsText by rememberSaveable { mutableStateOf("15") }
                     var customNoteText by rememberSaveable { mutableStateOf("") }
                     val parsedReels = customReelsText.toIntOrNull()?.coerceIn(1, 200) ?: 0
@@ -259,102 +263,29 @@ fun ChildProtectedScreen(
                     val isRejected = uiState.latestBonusStatus == BonusRequestStatus.DECLINED
 
                     GuardianCard(
-                        borderColor = CrimsonAlert.copy(alpha = 0.65f),
-                        containerColor = CrimsonBg.copy(alpha = 0.42f)
+                        borderColor = CrimsonAlert.copy(alpha = 0.55f),
+                        containerColor = CrimsonBg.copy(alpha = 0.36f)
                     ) {
-                        Text(
-                            text = "Daily Reels Limit Reached",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = CrimsonAlert,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Choose or enter custom extra Reels to ask $parentName.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf(10, 15, 30, 50).forEach { preset ->
-                                val selected = customReelsText == preset.toString()
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { customReelsText = preset.toString() },
-                                    enabled = !isPendingWaiting && !uiState.isRequestingBonus,
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    label = { Text("+$preset", fontWeight = FontWeight.SemiBold) },
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = !isPendingWaiting && !uiState.isRequestingBonus,
-                                        selected = selected,
-                                        borderColor = SlateBorder,
-                                        selectedBorderColor = EmeraldSafe,
-                                        selectedBorderWidth = 1.5.dp
-                                    ),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = EmeraldSafe,
-                                        selectedLabelColor = MidnightDeep,
-                                        selectedLeadingIconColor = MidnightDeep,
-                                        containerColor = MidnightSlate,
-                                        labelColor = TextSecondary
-                                    )
-                                )
-                            }
+                            Text(
+                                text = "Daily Reels Limit Reached",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CrimsonAlert,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${uiState.dailyReelsCount} / ${policy?.reelsLimit ?: 100}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = TextSecondary
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = customReelsText,
-                            onValueChange = { raw ->
-                                customReelsText = raw.filter { it.isDigit() }.take(3)
-                            },
-                            label = { Text("Custom Extra Reels (1–200)") },
-                            singleLine = true,
-                            enabled = !isPendingWaiting && !uiState.isRequestingBonus,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = EmeraldSafe,
-                                unfocusedBorderColor = SlateBorder,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = customNoteText,
-                            onValueChange = { if (it.length <= 80) customNoteText = it },
-                            label = { Text("Note for Parent (optional)") },
-                            singleLine = true,
-                            enabled = !isPendingWaiting && !uiState.isRequestingBonus,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = EmeraldSafe,
-                                unfocusedBorderColor = SlateBorder,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
                         if (!uiState.bonusRequestMessage.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = uiState.bonusRequestMessage,
                                 style = MaterialTheme.typography.labelMedium,
@@ -369,28 +300,140 @@ fun ChildProtectedScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = { onRequestBonusReels(parsedReels, customNoteText) },
-                            enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus,
-                            shape = RoundedCornerShape(14.dp),
+                            onClick = { showRequestPopup = true },
+                            enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 44.dp)
                         ) {
-                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
+                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = when {
                                     uiState.isRequestingBonus -> "Sending..."
                                     isPendingWaiting -> "Waiting for Parent Approval..."
-                                    parsedReels > 0 -> "Send Request (+$parsedReels Reels)"
-                                    else -> "Enter Custom Amount"
+                                    else -> "Send Request for Limit"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+
+                    if (showRequestPopup) {
+                        AlertDialog(
+                            onDismissRequest = { showRequestPopup = false },
+                            containerColor = MidnightSlate,
+                            title = {
+                                Text(
+                                    text = "Request Extra Reels",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Column(
+                                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Choose or enter custom extra Reels to ask $parentName.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(10, 15, 30, 50).forEach { preset ->
+                                            val selected = customReelsText == preset.toString()
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { customReelsText = preset.toString() },
+                                                leadingIcon = if (selected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                                label = { Text("+$preset", fontWeight = FontWeight.SemiBold) },
+                                                border = FilterChipDefaults.filterChipBorder(
+                                                    enabled = true,
+                                                    selected = selected,
+                                                    borderColor = SlateBorder,
+                                                    selectedBorderColor = EmeraldSafe,
+                                                    selectedBorderWidth = 1.5.dp
+                                                ),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = EmeraldSafe,
+                                                    selectedLabelColor = MidnightDeep,
+                                                    selectedLeadingIconColor = MidnightDeep,
+                                                    containerColor = MidnightSlate,
+                                                    labelColor = TextSecondary
+                                                )
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = customReelsText,
+                                        onValueChange = { raw ->
+                                            customReelsText = raw.filter { it.isDigit() }.take(3)
+                                        },
+                                        label = { Text("Custom Extra Reels (1–200)") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = EmeraldSafe,
+                                            unfocusedBorderColor = SlateBorder,
+                                            focusedTextColor = TextPrimary,
+                                            unfocusedTextColor = TextPrimary
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = customNoteText,
+                                        onValueChange = { if (it.length <= 80) customNoteText = it },
+                                        label = { Text("Note for Parent (optional)") },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = EmeraldSafe,
+                                            unfocusedBorderColor = SlateBorder,
+                                            focusedTextColor = TextPrimary,
+                                            unfocusedTextColor = TextPrimary
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showRequestPopup = false
+                                        onRequestBonusReels(parsedReels, customNoteText)
+                                    },
+                                    enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                                ) {
+                                    Text(
+                                        text = if (parsedReels > 0) "Send (+$parsedReels)" else "Send",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showRequestPopup = false }) {
+                                    Text("Cancel", color = TextSecondary)
+                                }
+                            }
+                        )
                     }
                 }
             }

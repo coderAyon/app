@@ -143,8 +143,9 @@ fun NetworkMonitorTab(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Live NetworkStatsManager telemetry • Toggle kill-switch to drop app traffic via local VPN",
-                style = MaterialTheme.typography.bodyMedium
+                text = "Wi-Fi & Mobile data usage",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -199,13 +200,8 @@ fun NetworkMonitorTab(
                     }
                     Column {
                         Text(
-                            text = "Safe Browsing (Adult & Porn Filter)",
+                            text = "Safe Browsing",
                             style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Blocks adult sites, porn & nudity searches in browsers & Incognito",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
                         )
                     }
                 }
@@ -243,7 +239,7 @@ fun NetworkMonitorTab(
                                 policy.blockedDomains
                             )
                         },
-                        label = { Text("Block Social Web (Extra)") },
+                        label = { Text("Social Web") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricIndigo,
                             selectedLabelColor = Color.White
@@ -259,7 +255,7 @@ fun NetworkMonitorTab(
                                 policy.blockedDomains
                             )
                         },
-                        label = { Text("Porn, Nudity & Adult") },
+                        label = { Text("Safe Filter") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CrimsonAlert,
                             selectedLabelColor = Color.White
@@ -287,7 +283,7 @@ fun NetworkMonitorTab(
                     OutlinedTextField(
                         value = domainInput,
                         onValueChange = { domainInput = it },
-                        placeholder = { Text("Block site (e.g. reddit.com)") },
+                        placeholder = { Text("Block website (e.g. site.com)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submitDomain() }),
