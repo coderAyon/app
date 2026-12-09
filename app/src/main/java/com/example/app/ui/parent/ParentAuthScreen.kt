@@ -8,12 +8,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -57,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
@@ -131,7 +135,9 @@ fun ParentAuthScreen(
         }
     }
 
-    Box(
+    val isPinGate = uiState.authStage == ParentAuthStage.PIN_GATE
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -146,34 +152,37 @@ fun ParentAuthScreen(
             .safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val viewportMinHeight = maxHeight
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxSize()
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 10.dp)
+                .then(if (isPinGate) Modifier.heightIn(min = viewportMinHeight) else Modifier)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = if (isPinGate) Arrangement.SpaceBetween else Arrangement.Top
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
-                    onClick = onBackToRoles
+            if (!isPinGate) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = TextPrimary
+                    IconButton(
+                        enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
+                        onClick = onBackToRoles
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = TextPrimary
+                        )
+                    }
+                    Text(
+                        text = "Switch Role",
+                        style = MaterialTheme.typography.titleMedium
                     )
                 }
-                Text(
-                    text = if (uiState.authStage == ParentAuthStage.PIN_GATE) "Parent Mode" else "Switch Role",
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
 
-            if (uiState.authStage != ParentAuthStage.PIN_GATE) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -207,8 +216,6 @@ fun ParentAuthScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-            } else {
-                Spacer(modifier = Modifier.height(6.dp))
             }
 
             when (uiState.authStage) {
@@ -401,94 +408,140 @@ fun ParentAuthScreen(
 
                 ParentAuthStage.PIN_GATE -> {
                     var showForgotPinDialog by rememberSaveable { mutableStateOf(false) }
+                    val gateInteractive = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating
 
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SlateCard,
-                        border = BorderStroke(1.dp, SlateBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularParentAvatar(
-                                nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
-                                avatarBase64 = uiState.parentAvatarBase64,
-                                size = 40.dp
+                            IconButton(
+                                enabled = gateInteractive,
+                                onClick = onBackToRoles
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = TextPrimary
+                                )
+                            }
+                            Text(
+                                text = "Parent Mode",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SlateCard,
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularParentAvatar(
+                                    nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
+                                    avatarBase64 = uiState.parentAvatarBase64,
+                                    size = 56.dp
                                 )
-                                Text(
-                                    text = uiState.parentEmail.ifBlank { uiState.parentId },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    maxLines = 1
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = uiState.parentEmail.ifBlank { uiState.parentId },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    onClick = onSignOut,
+                                    enabled = gateInteractive,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MidnightSlate,
+                                    border = BorderStroke(1.dp, SlateBorder),
+                                    modifier = Modifier.alpha(if (gateInteractive) 1f else 0.5f)
+                                ) {
+                                    Text(
+                                        text = "Switch",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = IndigoSoft,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
                     PinEntryPanel(
                         title = "Enter Parent PIN",
-                        subtitle = "Enter 4 digits, then press & hold to unlock",
+                        subtitle = "4-digit security code",
                         errorMessage = uiState.pinError,
-                        enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating,
+                        enabled = gateInteractive,
                         onPinComplete = onVerifyPin,
                         requireManualSubmit = true,
                         isUnlocked = uiState.isPinUnlockAnimating,
-                        submitButtonText = "Hold to Unlock",
-                        secondaryActionText = "Switch account",
-                        onSecondaryAction = onSignOut
+                        compactHeader = true,
+                        submitButtonText = "Hold to Unlock"
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    TextButton(
-                        onClick = {
-                            onClearPinResetError()
-                            showForgotPinDialog = true
-                        },
-                        enabled = !uiState.isAuthLoading && !uiState.isResettingPin,
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LockReset,
-                            contentDescription = null,
-                            tint = IndigoSoft,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = "Forgot PIN? Reset with Password",
-                            color = IndigoSoft,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    if (showForgotPinDialog) {
-                        ForgotPinResetDialog(
-                            initialEmail = uiState.parentEmail,
-                            isLoading = uiState.isResettingPin,
-                            remoteError = uiState.pinResetError,
-                            onDismiss = {
+                        TextButton(
+                            onClick = {
                                 onClearPinResetError()
-                                showForgotPinDialog = false
+                                showForgotPinDialog = true
                             },
-                            onSubmit = { resetEmail, accountPassword, newPin ->
-                                onResetPinWithPassword(resetEmail, accountPassword, newPin) {
+                            enabled = !uiState.isAuthLoading && !uiState.isResettingPin
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LockReset,
+                                contentDescription = null,
+                                tint = IndigoSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Forgot PIN? Reset with Password",
+                                color = IndigoSoft,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        if (showForgotPinDialog) {
+                            ForgotPinResetDialog(
+                                initialEmail = uiState.parentEmail,
+                                isLoading = uiState.isResettingPin,
+                                remoteError = uiState.pinResetError,
+                                onDismiss = {
+                                    onClearPinResetError()
                                     showForgotPinDialog = false
+                                },
+                                onSubmit = { resetEmail, accountPassword, newPin ->
+                                    onResetPinWithPassword(resetEmail, accountPassword, newPin) {
+                                        showForgotPinDialog = false
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
