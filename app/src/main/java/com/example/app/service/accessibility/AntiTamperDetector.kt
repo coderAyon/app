@@ -284,6 +284,116 @@ object AntiTamperDetector {
         }
     }
 
+    /**
+     * Detects when an authenticated Parent (during an active post-PIN bypass window)
+     * taps the final positive confirmation button to uninstall ShieldGuard or wipe all app data,
+     * so paired child devices can be unlinked immediately before the OS removes the Parent app.
+     */
+    fun isPostPinRemovalConfirmation(
+        packageName: String?,
+        clickedTexts: List<String>,
+        screenTexts: List<String>,
+        isTamperBypassActive: Boolean,
+        lastShieldGuardContextElapsedMs: Long = 0L,
+        nowElapsedMs: Long = 0L
+    ): Boolean {
+        if (!isTamperBypassActive) return false
+        if (!isTamperSurfacePackage(packageName)) return false
+
+        val normalizedClicked = clickedTexts
+            .map { it.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        if (normalizedClicked.isEmpty()) return false
+
+        val isCancelAction = normalizedClicked.any { text ->
+            text == "cancel" ||
+                text == "no" ||
+                text == "keep" ||
+                text == "dismiss" ||
+                text == "close" ||
+                text == "not now"
+        }
+        if (isCancelAction) return false
+
+        val normalizedScreen = screenTexts
+            .map { it.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        val mentionsOurApp = normalizedScreen.any { text ->
+            APP_IDENTIFIERS.any { id -> text.contains(id) }
+        }
+        val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
+            nowElapsedMs >= lastShieldGuardContextElapsedMs &&
+            (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
+        if (!mentionsOurApp && !hasStickyContext) return false
+
+        val pkgLower = packageName.orEmpty().lowercase(java.util.Locale.ROOT)
+        val clickedConfirmButton = normalizedClicked.any { text ->
+            text == "ok" ||
+                text == "uninstall" ||
+                text == "delete" ||
+                text == "confirm" ||
+                text == "yes" ||
+                text == "clear" ||
+                text == "clear data" ||
+                text == "clear all data" ||
+                text == "delete app data" ||
+                text == "clear user data" ||
+                text == "erase all data" ||
+                text == "erase" ||
+                text.startsWith("uninstall ")
+        }
+        if (!clickedConfirmButton) return false
+
+        if (pkgLower.contains("packageinstaller") ||
+            pkgLower.contains("package.installer") ||
+            pkgLower.endsWith(".uninstall")
+        ) {
+            return true
+        }
+
+        if (isPlayStorePackage(pkgLower)) {
+            val hasPlayUninstallDialog = normalizedScreen.any { text ->
+                text.contains("uninstall this app") ||
+                    text.contains("do you want to uninstall") ||
+                    text == "uninstall?"
+            }
+            return mentionsOurApp &&
+                hasPlayUninstallDialog &&
+                normalizedClicked.any { it == "uninstall" || it == "ok" }
+        }
+
+        if (isLauncherPackage(pkgLower)) {
+            val hasLauncherConfirm = normalizedScreen.any { text ->
+                text.contains("do you want to uninstall") ||
+                    text.contains("uninstall shieldguard") ||
+                    text.contains("remove shieldguard") ||
+                    text.contains("uninstall this app") ||
+                    (mentionsOurApp && text == "uninstall?")
+            }
+            return hasLauncherConfirm && normalizedClicked.any {
+                it == "uninstall" || it == "ok" || it == "delete" || it == "remove"
+            }
+        }
+
+        val hasRemovalPrompt = normalizedScreen.any { text ->
+            text.contains("do you want to uninstall") ||
+                text.contains("uninstall this app") ||
+                text.contains("want to uninstall") ||
+                text.contains("uninstall shieldguard") ||
+                text.contains("remove shieldguard") ||
+                text.contains("delete app data") ||
+                text.contains("delete all data") ||
+                text.contains("all of this app's data") ||
+                text.contains("app data will be deleted") ||
+                text.contains("permanently deleted") ||
+                text.contains("clear all data") ||
+                text.contains("clear app data") ||
+                text.contains("clear user data") ||
+                text.contains("erase all data")
+        }
+        return hasRemovalPrompt
+    }
+
     private fun isDateTimeTamperNormalized(normalized: List<String>): Boolean {
         val hasTitle = normalized.any { text -> DATE_TIME_SCREEN_TITLES.any { title -> text == title || text.startsWith(title) } }
         val hasControl = normalized.any { text -> DATE_TIME_CONTROL_MARKERS.any { marker -> text.contains(marker) } }

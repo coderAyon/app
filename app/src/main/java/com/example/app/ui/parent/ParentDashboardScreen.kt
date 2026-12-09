@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
@@ -199,6 +200,7 @@ fun ParentDashboardScreen(
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     onUnlinkChild: () -> Unit,
+    onUnlinkAllChildren: () -> Unit = {},
     onChangePinWithCurrentPin: (currentPin: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _ -> },
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
     onResetPinWithFingerprint: (newPin: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
@@ -211,6 +213,7 @@ fun ParentDashboardScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showUnlinkConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var showUnlinkAllConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showHideAppConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showResetPinDialog by rememberSaveable { mutableStateOf(false) }
     var showTamperGuardDialog by rememberSaveable { mutableStateOf(false) }
@@ -250,6 +253,7 @@ fun ParentDashboardScreen(
         showResetPinDialog ||
         showTamperGuardDialog ||
         showUnlinkConfirmDialog ||
+        showUnlinkAllConfirmDialog ||
         showHideAppConfirmDialog
     LaunchedEffect(anyOverlayOpen, selectedTab) {
         if (anyOverlayOpen) {
@@ -583,6 +587,22 @@ fun ParentDashboardScreen(
                                                         }
                                                     )
                                                 }
+                                                if (uiState.pairedDevices.isNotEmpty()) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Disconnect All Before Uninstall") },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                Icons.Rounded.LinkOff,
+                                                                contentDescription = null,
+                                                                tint = CrimsonAlert
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showOverflowMenu = false
+                                                            showUnlinkAllConfirmDialog = true
+                                                        }
+                                                    )
+                                                }
                                                 DropdownMenuItem(
                                                     text = { Text("Add More Device") },
                                                     leadingIcon = {
@@ -906,6 +926,36 @@ fun ParentDashboardScreen(
         )
     }
 
+    if (showUnlinkAllConfirmDialog) {
+        val count = uiState.pairedDevices.size
+        AlertDialog(
+            onDismissRequest = { showUnlinkAllConfirmDialog = false },
+            containerColor = SlateCard,
+            title = { Text("Disconnect All Child Devices?") },
+            text = {
+                Text(
+                    "All paired child phones ($count) will immediately unlink, stop their ShieldGuard VPN connection, and return to pairing mode. Use this before uninstalling ShieldGuard from this Parent phone.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnlinkAllConfirmDialog = false
+                        onUnlinkAllChildren()
+                    }
+                ) {
+                    Text("Disconnect All", color = CrimsonAlert, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlinkAllConfirmDialog = false }) {
+                    Text("Cancel", color = TextPrimary)
+                }
+            }
+        )
+    }
+
     val hideTarget = uiState.selectedChild
     if (showHideAppConfirmDialog && hideTarget != null) {
         var selectedHideMode by rememberSaveable { mutableStateOf(HideAppMode.STEALTH_CALCULATOR) }
@@ -1052,6 +1102,11 @@ fun ParentDashboardScreen(
             hasOverlay = hasParentOverlay,
             hasAccessibility = hasParentAccessibility,
             hasDeviceAdmin = hasParentDeviceAdmin,
+            pairedDeviceCount = uiState.pairedDevices.size,
+            onDisconnectAllChildren = {
+                showTamperGuardDialog = false
+                showUnlinkAllConfirmDialog = true
+            },
             onRefreshStatus = { refreshParentTamperPermissions() },
             onDismiss = { showTamperGuardDialog = false }
         )
@@ -1063,6 +1118,8 @@ private fun ParentTamperGuardDialog(
     hasOverlay: Boolean,
     hasAccessibility: Boolean,
     hasDeviceAdmin: Boolean,
+    pairedDeviceCount: Int,
+    onDisconnectAllChildren: () -> Unit,
     onRefreshStatus: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1151,6 +1208,27 @@ private fun ParentTamperGuardDialog(
                         }
                     }
                 )
+
+                if (pairedDeviceCount > 0) {
+                    OutlinedButton(
+                        onClick = onDisconnectAllChildren,
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LinkOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Disconnect All ($pairedDeviceCount) Before Uninstall",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

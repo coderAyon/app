@@ -1461,6 +1461,48 @@ class ParentViewModel(
         }
     }
 
+    fun unlinkAllChildrenBeforeUninstall() {
+        val parentId = _localState.value.parentId.ifBlank { preferences.getParentId() }
+        if (parentId.isBlank()) {
+            showBanner("Sign in as Parent first to disconnect devices.")
+            return
+        }
+        viewModelScope.launch {
+            firebaseRepository.unlinkAllDevicesForParent(parentId, presenceManager)
+                .onSuccess { count ->
+                    val now = System.currentTimeMillis()
+                    if (count > 0) {
+                        preferences.appendParentActivityAlert(
+                            parentId,
+                            SecurityAlert(
+                                id = "unlink_all_${now / 10_000L}",
+                                type = SecurityAlertType.DEVICE_UNLINKED,
+                                title = "Disconnected $count Child Device(s)",
+                                detail = "All child phones were unlinked and VPN shield was stopped.",
+                                timestamp = now
+                            )
+                        )
+                    }
+                    _localState.update { state ->
+                        state.copy(
+                            selectedChildId = "",
+                            showSchedulesSheet = false,
+                            showAllDevicesSheet = false,
+                            editingChildDeviceId = null
+                        )
+                    }
+                    showBanner(
+                        if (count > 0) {
+                            "Disconnected $count child device(s). Safe to uninstall now."
+                        } else {
+                            "No connected child devices remaining."
+                        }
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to disconnect child devices") }
+        }
+    }
+
     fun openAlertsSheet() {
         val pid = _localState.value.parentId
         if (pid.isNotBlank()) {

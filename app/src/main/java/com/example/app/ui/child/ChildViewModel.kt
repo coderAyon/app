@@ -157,6 +157,7 @@ class ChildViewModel(
                 .collect { event ->
                     when (event) {
                         is ChildPolicySyncEvent.Updated -> {
+                            if (!preferences.isChildPaired()) return@collect
                             val remotePolicy = event.policy
                             policyDao.upsertRemotePolicyPreservingLocalWindows(
                                 PolicyEntity.fromDomain(remotePolicy)

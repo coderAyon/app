@@ -308,6 +308,7 @@ private fun ShieldGuardAppRoot(
                             onToggleRequirePinAfterBoot = parentVm::setRequirePinAfterBoot,
                             onToggleBlockPowerMenu = parentVm::setBlockPowerMenu,
                             onUnlinkChild = parentVm::unlinkSelectedChild,
+                            onUnlinkAllChildren = parentVm::unlinkAllChildrenBeforeUninstall,
                             onChangePinWithCurrentPin = parentVm::changePinWithCurrentPin,
                             onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
                             onResetPinWithFingerprint = parentVm::resetPinWithFingerprintVerified,
@@ -421,7 +422,6 @@ private fun ShieldGuardAppRoot(
                                 ChildProtectedScreen(
                                     uiState = uiState,
                                     onRequestBonusReels = childVm::requestBonusReelsFromParent,
-                                    onVerifyAndOpenSettings = childVm::openSetupReviewWithPin,
                                     onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
                                     onClearPinError = childVm::clearPinError
                                 )

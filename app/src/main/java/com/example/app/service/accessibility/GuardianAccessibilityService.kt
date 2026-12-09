@@ -54,6 +54,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastTamperAlertElapsedMs: Long = 0L
 
     @Volatile
+    private var lastParentAutoUnlinkElapsedMs: Long = 0L
+
+    @Volatile
     private var lastShieldGuardContextElapsedMs: Long = 0L
 
     @Volatile
@@ -731,6 +734,21 @@ class GuardianAccessibilityService : AccessibilityService() {
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                    if (prefs.isTamperBypassActive()) {
+                        val clickedTexts = extractClickedNodeTexts(event)
+                        if (AntiTamperDetector.isPostPinRemovalConfirmation(
+                                packageName = checkPkg,
+                                clickedTexts = clickedTexts,
+                                screenTexts = uiContext.textsAndDescriptions,
+                                isTamperBypassActive = true,
+                                lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
+                                nowElapsedMs = nowElapsed
+                            )
+                        ) {
+                            triggerParentUninstallChildDisconnect(prefs, nowElapsed)
+                        }
+                    }
                     if (AntiTamperDetector.isLauncherTamperActionClick(
                             packageName = eventPkg,
                             clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
@@ -746,7 +764,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                             nowElapsed = nowElapsed
                         )
                     } else {
-                        val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
                         checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     }
                 }
@@ -815,6 +832,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     },
                     onPinVerified = {
                         prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                        lastShieldGuardContextElapsedMs = SystemClock.elapsedRealtime()
                         Toast.makeText(
                             applicationContext,
                             "Parent PIN verified — unlocked for 3 minutes",
@@ -848,6 +866,44 @@ class GuardianAccessibilityService : AccessibilityService() {
                 )
             )
         }
+    }
+
+    private fun triggerParentUninstallChildDisconnect(
+        prefs: AppPreferences,
+        nowElapsed: Long
+    ) {
+        if (prefs.getRole() == AppRole.CHILD) return
+        val parentId = prefs.getParentId()
+        if (parentId.isBlank()) return
+        if (nowElapsed - lastParentAutoUnlinkElapsedMs < 8_000L) return
+        lastParentAutoUnlinkElapsedMs = nowElapsed
+        serviceScope.launch(Dispatchers.IO) {
+            container.firebaseRepository.unlinkAllDevicesForParent(
+                parentId = parentId,
+                presenceManager = container.presenceManager
+            )
+        }
+    }
+
+    private fun extractClickedNodeTexts(event: AccessibilityEvent): List<String> {
+        val direct = extractEventTexts(event)
+        if (direct.isNotEmpty()) return direct
+        val source = runCatching { event.source }.getOrNull() ?: return emptyList()
+        val viewIds = ArrayList<String>(4)
+        val texts = ArrayList<String>(4)
+        val classes = ArrayList<String>(4)
+        val inputs = ArrayList<String>(4)
+        collectTree(
+            root = source,
+            viewIds = viewIds,
+            texts = texts,
+            classes = classes,
+            inputs = inputs,
+            maxNodes = 4,
+            maxDepth = 2,
+            recycleRoot = true
+        )
+        return texts
     }
 
     private fun handlePowerMenuGuardEvent(
@@ -904,6 +960,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     },
                     onPinVerified = {
                         prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                        lastShieldGuardContextElapsedMs = SystemClock.elapsedRealtime()
                         Toast.makeText(
                             applicationContext,
                             "Parent PIN verified — Power menu unlocked for 3 minutes",

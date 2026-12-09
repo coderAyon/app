@@ -125,4 +125,84 @@ class AntiTamperRegressionTest {
             )
         )
     }
+
+    @Test
+    fun postPinUninstallAndClearDataConfirmationsTriggerOnlyOnPositiveConfirm() {
+        assertTrue(
+            "PackageInstaller OK click during bypass must disconnect child devices",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("OK"),
+                screenTexts = listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 0L,
+                nowElapsedMs = 30_000L
+            )
+        )
+        assertTrue(
+            "Settings Delete app data confirmation click via sticky context triggers disconnect",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.android.settings",
+                clickedTexts = listOf("Delete"),
+                screenTexts = listOf(
+                    "Delete app data?",
+                    "All of this app's data will be deleted permanently.",
+                    "Cancel",
+                    "Delete"
+                ),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 25_000L,
+                nowElapsedMs = 30_000L
+            )
+        )
+        assertTrue(
+            "Launcher Uninstall dialog confirmation triggers disconnect",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.sec.android.app.launcher",
+                clickedTexts = listOf("Uninstall"),
+                screenTexts = listOf("Uninstall ShieldGuard?", "Cancel", "Uninstall"),
+                isTamperBypassActive = true
+            )
+        )
+        assertFalse(
+            "Clicking Cancel on uninstall dialog must NEVER disconnect child devices",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("Cancel"),
+                screenTexts = listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = true
+            )
+        )
+        assertFalse(
+            "Must NOT disconnect before Parent PIN bypass is verified",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("OK"),
+                screenTexts = listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = false
+            )
+        )
+        assertFalse(
+            "Tapping Storage & cache row in App info does not prematurely disconnect kids",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.android.settings",
+                clickedTexts = listOf("Storage & cache"),
+                screenTexts = listOf("App info", "ShieldGuard", "Storage & cache", "Uninstall"),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 25_000L,
+                nowElapsedMs = 30_000L
+            )
+        )
+        assertFalse(
+            "Uninstalling unrelated app must NEVER disconnect child devices",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("OK"),
+                screenTexts = listOf("YouTube", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 5_000L,
+                nowElapsedMs = 60_000L
+            )
+        )
+    }
 }

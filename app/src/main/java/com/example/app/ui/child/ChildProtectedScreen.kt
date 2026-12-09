@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -99,20 +98,14 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private enum class ChildPinAction {
-    OPEN_SETUP_SETTINGS,
-    UNLINK_DEVICE
-}
-
 @Composable
 fun ChildProtectedScreen(
     uiState: ChildUiState,
     onRequestBonusReels: (Int, String) -> Unit,
-    onVerifyAndOpenSettings: (String) -> Boolean,
     onVerifyAndUnlink: (String) -> Boolean,
     onClearPinError: () -> Unit
 ) {
-    var pendingPinAction by rememberSaveable { mutableStateOf<ChildPinAction?>(null) }
+    var showUnlinkPinDialog by rememberSaveable { mutableStateOf(false) }
 
     val policy = uiState.policy
     val protectionActive = policy?.protectionEnabled != false
@@ -453,23 +446,7 @@ fun ChildProtectedScreen(
                 OutlinedButton(
                     onClick = {
                         onClearPinError()
-                        pendingPinAction = ChildPinAction.OPEN_SETUP_SETTINGS
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, SlateBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = TextPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Permission Settings (Parent PIN)", color = TextPrimary)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onClearPinError()
-                        pendingPinAction = ChildPinAction.UNLINK_DEVICE
+                        showUnlinkPinDialog = true
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
@@ -486,27 +463,18 @@ fun ChildProtectedScreen(
         }
     }
 
-    val activeAction = pendingPinAction
-    if (activeAction != null) {
+    if (showUnlinkPinDialog) {
         PinEntryDialog(
             title = "Parent PIN Required",
-            subtitle = if (activeAction == ChildPinAction.UNLINK_DEVICE) {
-                "Enter Parent PIN to unlink this child device and stop protection."
-            } else {
-                "Enter Parent PIN to inspect permissions and settings."
-            },
+            subtitle = "Enter Parent PIN to unlink this child device and stop protection.",
             errorMessage = uiState.pinDialogError,
             onDismiss = {
                 onClearPinError()
-                pendingPinAction = null
+                showUnlinkPinDialog = false
             },
             onPinComplete = { pin ->
-                val ok = when (activeAction) {
-                    ChildPinAction.OPEN_SETUP_SETTINGS -> onVerifyAndOpenSettings(pin)
-                    ChildPinAction.UNLINK_DEVICE -> onVerifyAndUnlink(pin)
-                }
-                if (ok) {
-                    pendingPinAction = null
+                if (onVerifyAndUnlink(pin)) {
+                    showUnlinkPinDialog = false
                 }
             }
         )

@@ -948,6 +948,81 @@ class FirebaseRepository(
         }
     }
 
+    suspend fun unlinkAllDevicesForParent(
+        parentId: String,
+        presenceManager: FirebasePresenceManager? = null
+    ): Result<Int> = runCatching {
+        val targetParentId = parentId.ifBlank { currentParentId() }
+        require(targetParentId.isNotBlank()) { "Parent account is not identified" }
+        val cachedIds = preferences.getCachedPairedDevices(targetParentId)
+            .map { it.policy.childDeviceId }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val deletedIds = LinkedHashSet<String>()
+
+        if (cachedIds.isNotEmpty()) {
+            coroutineScope {
+                cachedIds.map { childId ->
+                    async {
+                        presenceManager?.setExplicitOffline(childId)
+                        val ok = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+                            runCatching {
+                                db.collection(COLLECTION_DEVICES).document(childId).delete().await()
+                                true
+                            }.getOrDefault(false)
+                        } == true
+                        if (ok) childId else null
+                    }
+                }.mapNotNull { it.await() }.forEach { deletedIds.add(it) }
+            }
+        }
+
+        val querySnapshot = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+            runCatching {
+                db.collection(COLLECTION_DEVICES)
+                    .whereEqualTo("parentId", targetParentId)
+                    .get(Source.DEFAULT)
+                    .await()
+            }.getOrNull()
+        }
+        val remainingIds = querySnapshot?.documents
+            ?.mapNotNull { doc -> doc.id.takeIf { it.isNotBlank() && it !in deletedIds } }
+            .orEmpty()
+
+        if (remainingIds.isNotEmpty()) {
+            coroutineScope {
+                remainingIds.map { childId ->
+                    async {
+                        presenceManager?.setExplicitOffline(childId)
+                        val ok = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+                            runCatching {
+                                db.collection(COLLECTION_DEVICES).document(childId).delete().await()
+                                true
+                            }.getOrDefault(false)
+                        } == true
+                        if (ok) childId else null
+                    }
+                }.mapNotNull { it.await() }.forEach { deletedIds.add(it) }
+            }
+        }
+
+        val allHandledIds = cachedIds + remainingIds + deletedIds
+        if (allHandledIds.isNotEmpty()) {
+            val remainingKnown = preferences.getKnownDeviceNames(targetParentId).toMutableMap()
+            allHandledIds.forEach { childId ->
+                preferences.removeCachedPairedDevice(targetParentId, childId)
+                remainingKnown.remove(childId)
+            }
+            preferences.saveKnownDeviceNames(targetParentId, remainingKnown)
+            if (preferences.getSelectedChildId() in allHandledIds) {
+                preferences.setSelectedChildId("")
+            }
+        }
+        deletedIds.size
+    }
+
     suspend fun flushPendingRemoteUnlinks() {
         val pending = preferences.getPendingRemoteUnlinks()
         if (pending.isEmpty() || !isOnline()) return

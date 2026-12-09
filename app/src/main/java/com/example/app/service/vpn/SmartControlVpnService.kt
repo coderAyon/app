@@ -92,6 +92,11 @@ class SmartControlVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         clearLegacyVpnNotifications(this)
+        synchronized(vpnBindLock) {
+            if (activeServiceInstance == null) {
+                activeServiceInstance = this
+            }
+        }
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (cm != null && !networkCallbackRegistered) {
             runCatching {
@@ -158,7 +163,14 @@ class SmartControlVpnService : VpnService() {
         domains: Set<String>,
         adultHeuristics: Boolean
     ) {
-        if (packages.isEmpty() && domains.isEmpty()) {
+        val app = application as? GuardianApplication
+        val prefs = app?.container?.preferences
+        if (prefs == null ||
+            prefs.getRole() != AppRole.CHILD ||
+            !prefs.isChildPaired() ||
+            !prefs.isProtectionEnabled() ||
+            (packages.isEmpty() && domains.isEmpty())
+        ) {
             stopTunnelAndSelf()
             return
         }
@@ -168,6 +180,14 @@ class SmartControlVpnService : VpnService() {
     }
 
     internal fun stopTunnelAndSelf() {
+        // Close the TUN file descriptor immediately on the caller thread as well so
+        // Android drops the status-bar VPN key icon right away during unlink races.
+        synchronized(tunWriteLock) {
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+        }
+        _isVpnRunning.value = false
+        stopForegroundCompat()
         serviceScope.launch(vpnDispatcher) {
             stopVpnTunnelLocked()
             stopSelf()
@@ -179,6 +199,17 @@ class SmartControlVpnService : VpnService() {
         requestedDomains: Set<String>,
         blockAdultHeuristics: Boolean
     ) {
+        val app = application as? GuardianApplication
+        val prefs = app?.container?.preferences
+        if (prefs == null ||
+            prefs.getRole() != AppRole.CHILD ||
+            !prefs.isChildPaired() ||
+            !prefs.isProtectionEnabled()
+        ) {
+            stopVpnTunnelLocked()
+            stopSelf()
+            return
+        }
         val installedPackages = filterInstalledPackages(requestedPackages)
         val effectiveDomains = if (installedPackages.isNotEmpty()) emptySet() else requestedDomains
         val effectiveHeuristics = blockAdultHeuristics
@@ -659,6 +690,7 @@ class SmartControlVpnService : VpnService() {
         _blockedPackagesFlow.value = emptySet()
         _blockedDomainsFlow.value = emptySet()
         _isVpnRunning.value = false
+        stopForegroundCompat()
         serviceScope.cancel()
         vpnExecutor.shutdownNow()
         super.onDestroy()
