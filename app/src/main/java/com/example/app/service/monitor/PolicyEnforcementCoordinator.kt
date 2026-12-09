@@ -148,7 +148,7 @@ class PolicyEnforcementCoordinator(
             val stillExceeded = if (lockedTarget.contains('.')) {
                 policy.isReelsLimitExceededForApp(lockedTarget, dailyReelsCount, perAppReelsCount)
             } else {
-                dailyReelsCount >= policy.reelsLimit
+                policy.isGlobalReelsLimitExceeded(dailyReelsCount)
             }
             if (!stillExceeded) {
                 overlayLockManager.hideOverlay()
@@ -381,9 +381,9 @@ class PolicyEnforcementCoordinator(
             val limitValue = if (requestType == BonusRequestType.APP_ACCESS_MINUTES) {
                 0
             } else if (canonicalPkg.isNotBlank()) {
-                policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 100
+                policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 0
             } else {
-                policy?.reelsLimit ?: 100
+                policy?.reelsLimit ?: 0
             }
             val resolvedDeviceName = policy?.deviceName?.takeIf { it.isNotBlank() }
                 ?: preferences.getChildDeviceName()

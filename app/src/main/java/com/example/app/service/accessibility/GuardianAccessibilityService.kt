@@ -940,7 +940,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         childDeviceId = childId,
                         dateKey = dateKey,
                         dailyUsage = updated,
-                        reelsLimit = policy?.reelsLimit ?: 100,
+                        reelsLimit = policy?.reelsLimit ?: 0,
                         batteryLevel = -1,
                         isCharging = false,
                         activeAppPackage = canonicalPkg,
@@ -948,7 +948,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         includeAppUsageMaps = false
                     )
                 } else {
-                    scheduleTrailingReelSync(childId, dateKey, canonicalPkg, policy?.reelsLimit ?: 100)
+                    scheduleTrailingReelSync(childId, dateKey, canonicalPkg, policy?.reelsLimit ?: 0)
                 }
             }
         }

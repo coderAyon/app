@@ -165,7 +165,7 @@ fun ParentDashboardScreen(
     onDismissAlert: (SecurityAlert) -> Unit = {},
     onClearAllAlerts: () -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
-    onToggleStudyMode: (Boolean) -> Unit,
+    onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean) -> Unit,
     onApplyReelsLimit: (Int) -> Unit,
@@ -234,6 +234,7 @@ fun ParentDashboardScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars),
         topBar = {
+            val activeChild = uiState.selectedChild
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,210 +245,312 @@ fun ParentDashboardScreen(
                     ),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 720.dp)
-                        .fillMaxWidth()
-                        .animateContentSize(animationSpec = tween(220))
-                        .padding(top = 12.dp, bottom = 10.dp)
-                ) {
-                    Row(
+                androidx.compose.animation.AnimatedContent(
+                    targetState = if (activeChild == null) 0 else selectedTab,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                    label = "dashboardHeaderTransition"
+                ) { headerTab ->
+                    Column(
                         modifier = Modifier
+                            .widthIn(max = 720.dp)
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .animateContentSize(animationSpec = tween(220))
+                            .padding(top = 12.dp, bottom = 10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onOpenProfileSheet)
-                                .padding(vertical = 2.dp, horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularParentAvatar(
-                                nickname = displayName,
-                                avatarBase64 = uiState.parentAvatarBase64,
-                                size = 44.dp
-                            )
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Parent Console • Tap to edit",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.padding(end = 2.dp)) {
-                                IconButton(onClick = onOpenAlertsSheet) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Notifications,
-                                        contentDescription = "Alerts & Requests",
-                                        tint = TextPrimary
-                                    )
-                                }
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = uiState.pendingBonusRequests.isNotEmpty() || uiState.hasUnreadAlerts,
-                                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.5f, animationSpec = tween(180)),
-                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.5f, animationSpec = tween(140)),
-                                    modifier = Modifier.align(Alignment.TopEnd)
+                        when (headerTab) {
+                            1 -> {
+                                val childPolicy = activeChild?.policy
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 10.dp, end = 10.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (uiState.pendingBonusRequests.isNotEmpty()) EmeraldSafe
-                                                else CrimsonAlert
-                                            )
-                                    )
-                                }
-                            }
-
-                            Box {
-                                IconButton(onClick = { showOverflowMenu = true }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "Menu",
-                                        tint = TextPrimary
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showOverflowMenu,
-                                    onDismissRequest = { showOverflowMenu = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Edit Profile & Photo") },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.AccountCircle, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenProfileSheet()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Reset / Change Parent PIN") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LockReset,
-                                                contentDescription = null,
-                                                tint = IndigoSoft
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onClearPinResetError()
-                                            showResetPinDialog = true
-                                        }
-                                    )
-                                    if (uiState.selectedChild != null) {
-                                        val hideMode = uiState.selectedChild?.policy?.effectiveHideAppMode() ?: HideAppMode.VISIBLE
-                                        val isAppHidden = hideMode != HideAppMode.VISIBLE
-                                        DropdownMenuItem(
-                                            text = { Text("Rename & Device Photo") },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                uiState.selectedChild?.let { onOpenEditDevice(it.policy.childDeviceId) }
-                                            }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Social & Reels",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
                                         )
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    when (hideMode) {
-                                                        HideAppMode.VISIBLE -> "Hide Child App"
-                                                        HideAppMode.STEALTH_CALCULATOR -> "Restore ShieldGuard Icon"
-                                                        HideAppMode.HIDDEN_NO_ICON -> "Show Child App"
-                                                    }
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (isAppHidden) {
-                                                        Icons.Rounded.Visibility
-                                                    } else {
-                                                        Icons.Rounded.VisibilityOff
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = if (isAppHidden) EmeraldSafe else IndigoSoft
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                if (isAppHidden) {
-                                                    onToggleHideChildApp(false, HideAppMode.VISIBLE)
-                                                } else {
-                                                    showHideAppConfirmDialog = true
-                                                }
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Unlink Selected Child") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.DeleteOutline,
-                                                    contentDescription = null,
-                                                    tint = CrimsonAlert
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                showUnlinkConfirmDialog = true
-                                            }
+                                        Text(
+                                            text = "${childPolicy?.deviceName ?: "Child"} • Limits & app controls",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Add More Device") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.QrCode2,
-                                                contentDescription = null,
-                                                tint = IndigoSoft
+                                    val customRulesCount = childPolicy?.perAppReelsLimits?.size ?: 0
+                                    val blockedAppsCount = childPolicy?.blockedPackages?.size ?: 0
+                                    val badgeText = when {
+                                        childPolicy?.isEffectiveProtectionOn() == false -> "Paused"
+                                        customRulesCount > 0 -> "$customRulesCount Custom"
+                                        blockedAppsCount > 0 -> "$blockedAppsCount Blocked"
+                                        childPolicy?.hasGlobalReelsLimit() == true -> "${childPolicy.reelsLimit} Cap"
+                                        else -> "Active"
+                                    }
+                                    val badgeColor = if (childPolicy?.isEffectiveProtectionOn() == false) AmberWarn else IndigoSoft
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = badgeColor.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            2 -> {
+                                val childPolicy = activeChild?.policy
+                                val dnsOn = childPolicy?.dnsFilterEnabled == true
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Network & Data",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "${childPolicy?.deviceName ?: "Child"} • Data & safe browsing",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    val shieldColor = if (dnsOn) EmeraldSafe else TextSecondary
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = shieldColor.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, shieldColor.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = if (dnsOn) "DNS Shield ON" else "DNS Off",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = shieldColor,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable(onClick = onOpenProfileSheet)
+                                            .padding(vertical = 2.dp, horizontal = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularParentAvatar(
+                                            nickname = displayName,
+                                            avatarBase64 = uiState.parentAvatarBase64,
+                                            size = 44.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenPairSheet()
+                                            Text(
+                                                text = "Parent Console • Tap to edit",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Switch Role") },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onSwitchRole()
+                                    }
+
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.padding(end = 2.dp)) {
+                                            IconButton(onClick = onOpenAlertsSheet) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Notifications,
+                                                    contentDescription = "Alerts & Requests",
+                                                    tint = TextPrimary
+                                                )
+                                            }
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = uiState.pendingBonusRequests.isNotEmpty() || uiState.hasUnreadAlerts,
+                                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.5f, animationSpec = tween(180)),
+                                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.5f, animationSpec = tween(140)),
+                                                modifier = Modifier.align(Alignment.TopEnd)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 10.dp, end = 10.dp)
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (uiState.pendingBonusRequests.isNotEmpty()) EmeraldSafe
+                                                            else CrimsonAlert
+                                                        )
+                                                )
+                                            }
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Sign Out") },
-                                        leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onSignOut()
+
+                                        Box {
+                                            IconButton(onClick = { showOverflowMenu = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = "Menu",
+                                                    tint = TextPrimary
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showOverflowMenu,
+                                                onDismissRequest = { showOverflowMenu = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Edit Profile & Photo") },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onOpenProfileSheet()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Reset / Change Parent PIN") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.LockReset,
+                                                            contentDescription = null,
+                                                            tint = IndigoSoft
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onClearPinResetError()
+                                                        showResetPinDialog = true
+                                                    }
+                                                )
+                                                if (uiState.selectedChild != null) {
+                                                    val hideMode = uiState.selectedChild?.policy?.effectiveHideAppMode() ?: HideAppMode.VISIBLE
+                                                    val isAppHidden = hideMode != HideAppMode.VISIBLE
+                                                    DropdownMenuItem(
+                                                        text = { Text("Rename & Device Photo") },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
+                                                        },
+                                                        onClick = {
+                                                            showOverflowMenu = false
+                                                            uiState.selectedChild?.let { onOpenEditDevice(it.policy.childDeviceId) }
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                when (hideMode) {
+                                                                    HideAppMode.VISIBLE -> "Hide Child App"
+                                                                    HideAppMode.STEALTH_CALCULATOR -> "Restore ShieldGuard Icon"
+                                                                    HideAppMode.HIDDEN_NO_ICON -> "Show Child App"
+                                                                }
+                                                            )
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = if (isAppHidden) {
+                                                                    Icons.Rounded.Visibility
+                                                                } else {
+                                                                    Icons.Rounded.VisibilityOff
+                                                                },
+                                                                contentDescription = null,
+                                                                tint = if (isAppHidden) EmeraldSafe else IndigoSoft
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showOverflowMenu = false
+                                                            if (isAppHidden) {
+                                                                onToggleHideChildApp(false, HideAppMode.VISIBLE)
+                                                            } else {
+                                                                showHideAppConfirmDialog = true
+                                                            }
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Unlink Selected Child") },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                Icons.Rounded.DeleteOutline,
+                                                                contentDescription = null,
+                                                                tint = CrimsonAlert
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showOverflowMenu = false
+                                                            showUnlinkConfirmDialog = true
+                                                        }
+                                                    )
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text("Add More Device") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.QrCode2,
+                                                            contentDescription = null,
+                                                            tint = IndigoSoft
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onOpenPairSheet()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Switch Role") },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onSwitchRole()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Sign Out") },
+                                                    leadingIcon = {
+                                                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onSignOut()
+                                                    }
+                                                )
+                                            }
                                         }
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -558,6 +661,7 @@ fun ParentDashboardScreen(
                                 onToggleProtection = onToggleProtection,
                                 onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                 onToggleBlockPowerMenu = onToggleBlockPowerMenu,
+                                onClearAppReelsLimit = { pkg -> onSetAppReelsLimit(pkg, null) },
                                 onOpenSchedules = onOpenSchedulesSheet
                             )
                             1 -> SocialControlTab(
@@ -1089,9 +1193,9 @@ private fun ExtendRequestDetailDialog(
     val limitCount = if (request.currentLimitValue > 0) {
         request.currentLimitValue
     } else if (canonicalTarget.isNotBlank()) {
-        deviceState?.policy?.effectiveReelsLimitForPackage(canonicalTarget) ?: 100
+        deviceState?.policy?.effectiveReelsLimitForPackage(canonicalTarget) ?: 0
     } else {
-        deviceState?.policy?.reelsLimit ?: 100
+        deviceState?.policy?.reelsLimit ?: 0
     }
 
     val requestedLabel = if (request.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
@@ -1199,7 +1303,11 @@ private fun ExtendRequestDetailDialog(
                                     append(" • App: ${Formatters.formatDurationMs(appUsageMs)}")
                                 }
                                 if (request.requestType == BonusRequestType.REELS_EXTENSION) {
-                                    append(" • $watchedReels/$limitCount Reels")
+                                    if (limitCount > 0) {
+                                        append(" • $watchedReels/$limitCount Reels")
+                                    } else {
+                                        append(" • $watchedReels Reels")
+                                    }
                                 }
                             }
                         )

@@ -271,7 +271,7 @@ class ChildViewModel(
         val bursts = dailyEntity?.doomscrollBursts ?: 0
         val wellbeing = WellbeingScorer.computeScore(
             dailyReelsCount = reelsCount,
-            reelsLimit = policy?.reelsLimit ?: 100,
+            reelsLimit = policy?.reelsLimit ?: 0,
             totalScreenTimeMs = screenTimeMs,
             doomscrollBurstsToday = bursts
         )
@@ -508,7 +508,7 @@ class ChildViewModel(
         val boundedReels = requestedReels.coerceIn(1, 200)
         val snapshotState = uiState.value
         val policy = snapshotState.policy
-        val globalExceeded = snapshotState.dailyReelsCount >= (policy?.reelsLimit ?: 100)
+        val globalExceeded = policy?.isGlobalReelsLimitExceeded(snapshotState.dailyReelsCount) == true
         val targetPackage = if (globalExceeded) {
             ""
         } else {
@@ -526,9 +526,9 @@ class ChildViewModel(
             snapshotState.dailyReelsCount
         }
         val limitValue = if (canonicalPkg.isNotBlank()) {
-            policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 100
+            policy?.effectiveReelsLimitForPackage(canonicalPkg) ?: 0
         } else {
-            policy?.reelsLimit ?: 100
+            policy?.reelsLimit ?: 0
         }
         val targetLabel = if (canonicalPkg.isNotBlank()) {
             usageStatsCollector.resolveAppLabel(canonicalPkg)

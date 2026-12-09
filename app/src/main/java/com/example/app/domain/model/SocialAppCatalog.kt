@@ -283,7 +283,12 @@ object SocialAppCatalog {
         "adult", "porn", "xxx", "nsfw", "hentai", "ecchi", "18+", "onlyfans", "fansly",
         "browser", "incognito", "duckduck", "torbrowser", "orbot", "proxy", "vpn",
         "whatsapp", "telegram", "discord", "snapchat", "instagram", "facebook",
-        "threads", "reddit", "pinterest", "twitch", "tumblr", "wattpad", "webtoon"
+        "threads", "reddit", "pinterest", "twitch", "tumblr", "wattpad", "webtoon",
+        "netflix", "primevideo", "hotstar", "disney", "hulu", "crunchyroll", "toffee",
+        "bongo", "hoichoi", "chorki", "bioscope", "spotify", "kick", "rumble",
+        "pubg", "freefire", "roblox", "minecraft", "mobilelegends", "valorant",
+        "callofduty", "ludo", "candycrush", "supercell", "clashofclans", "clashroyale",
+        "brawlstars", "efootball", "fifa", "bgmi"
     )
 
     private val IRRELEVANT_UTILITY_KEYWORDS = listOf(
@@ -293,10 +298,29 @@ object SocialAppCatalog {
         "all jobs", "job", "bus simulator", "simulator", "gemini", "maps",
         "translate", "drive", "sheets", "docs", "gmail", "outlook", "bkash",
         "nagad", "rocket", "upay", "settings", "device care", "launcher",
-        "keyboard", "gboard", "wallpaper", "theme"
+        "keyboard", "gboard", "wallpaper", "theme", "classroom", "zoom",
+        "teams", "meet", "office", "word", "excel", "powerpoint", "pdf",
+        "authenticator", "chatgpt", "claude", "perplexity", "samsung pass",
+        "galaxy store", "wearable", "health", "wellbeing", "messages", "messaging"
     )
 
-    fun isRelevantMonitoredApp(packageName: String?, displayName: String = ""): Boolean {
+    fun isExcludedUtilityApp(packageName: String?, displayName: String = ""): Boolean {
+        if (packageName.isNullOrBlank()) return true
+        val canonical = canonicalPackageFor(packageName.trim())
+        if (isSocialPackage(canonical) || isShortFormCapablePackage(canonical)) return false
+        val lowerPkg = canonical.lowercase(java.util.Locale.ROOT)
+        if (lowerPkg in EXTRA_MONITORED_PACKAGES || packageName.trim().lowercase(java.util.Locale.ROOT) in EXTRA_MONITORED_PACKAGES) {
+            return false
+        }
+        val combined = "$lowerPkg ${displayName.lowercase(java.util.Locale.ROOT)}"
+        return IRRELEVANT_UTILITY_KEYWORDS.any { combined.contains(it) }
+    }
+
+    fun isRelevantMonitoredApp(
+        packageName: String?,
+        displayName: String = "",
+        isEntertainmentOrGameCategory: Boolean = false
+    ): Boolean {
         if (packageName.isNullOrBlank()) return false
         val canonical = canonicalPackageFor(packageName.trim())
         if (isSocialPackage(canonical) || isShortFormCapablePackage(canonical)) return true
@@ -306,6 +330,7 @@ object SocialAppCatalog {
         }
         val combined = "$lowerPkg ${displayName.lowercase(java.util.Locale.ROOT)}"
         if (IRRELEVANT_UTILITY_KEYWORDS.any { combined.contains(it) }) return false
+        if (isEntertainmentOrGameCategory) return true
         return MONITORED_KEYWORDS.any { combined.contains(it) }
     }
 

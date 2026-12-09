@@ -540,6 +540,7 @@ class AppPreferences(context: Context) {
                 put("perAppReelsLimitsJson", IntMapCodec.encode(p.perAppReelsLimits))
                 put("isDeviceLocked", p.isDeviceLocked)
                 put("studyModeEnabled", p.studyModeEnabled)
+                put("studyModeBlockedPackagesCsv", p.studyModeBlockedPackages.sorted().joinToString(","))
                 put("cutAllSocialInternet", p.cutAllSocialInternet)
                 put("dnsFilterEnabled", p.dnsFilterEnabled)
                 put("blockSocialWeb", p.blockSocialWeb)
@@ -624,10 +625,11 @@ class AppPreferences(context: Context) {
                     devicePhotoBase64 = obj.optString("devicePhotoBase64"),
                     parentNickname = obj.optString("parentNickname"),
                     parentAvatarBase64 = obj.optString("parentAvatarBase64"),
-                    reelsLimit = obj.optInt("reelsLimit", 100).coerceIn(1, 500),
+                    reelsLimit = obj.optInt("reelsLimit", 0).coerceIn(0, 500),
                     perAppReelsLimits = IntMapCodec.decode(obj.optString("perAppReelsLimitsJson")),
                     isDeviceLocked = obj.optBoolean("isDeviceLocked", false),
                     studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
+                    studyModeBlockedPackages = decodeCsvSet(obj.optString("studyModeBlockedPackagesCsv")),
                     cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
                     blockedPackages = decodeCsvSet(obj.optString("blockedPackagesCsv")),
                     internetBlockedPackages = decodeCsvSet(obj.optString("internetBlockedPackagesCsv")),

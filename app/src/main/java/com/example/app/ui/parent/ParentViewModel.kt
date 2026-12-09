@@ -1246,12 +1246,19 @@ class ParentViewModel(
         }
     }
 
-    fun setStudyMode(enabled: Boolean) {
+    fun setStudyMode(enabled: Boolean, selectedPackages: Set<String>? = null) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
-            firebaseRepository.setStudyMode(child.policy.childDeviceId, enabled)
+            firebaseRepository.setStudyMode(child.policy.childDeviceId, enabled, selectedPackages)
                 .onSuccess {
-                    showBanner(if (enabled) "Study Mode activated" else "Study Mode turned off")
+                    val count = selectedPackages?.size ?: child.policy.studyModeBlockedPackages.size
+                    showBanner(
+                        when {
+                            !enabled -> "Study Mode turned off"
+                            count > 0 -> "Study Mode activated ($count app rule(s))"
+                            else -> "Study Mode activated"
+                        }
+                    )
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to update Study Mode") }
         }
@@ -1347,11 +1354,17 @@ class ParentViewModel(
 
     fun applyReelsLimit(limit: Int) {
         val child = uiState.value.selectedChild ?: return
-        val clamped = limit.coerceIn(1, 500)
+        val clamped = limit.coerceIn(0, 500)
         viewModelScope.launch {
             firebaseRepository.setReelsLimit(child.policy.childDeviceId, clamped)
                 .onSuccess {
-                    showBanner("Daily Reels limit set to $clamped for ${child.policy.deviceName}")
+                    showBanner(
+                        if (clamped == 0) {
+                            "Overall Reels limit cleared (Unlimited) for ${child.policy.deviceName}"
+                        } else {
+                            "Daily Reels limit set to $clamped for ${child.policy.deviceName}"
+                        }
+                    )
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to update Reels limit") }
         }
@@ -1372,10 +1385,13 @@ class ParentViewModel(
                 currentLimits = child.policy.perAppReelsLimits
             ).onSuccess {
                 showBanner(
-                    if (target != null) {
-                        "$appName Reels limit set to $target for ${child.policy.deviceName}"
-                    } else {
-                        "$appName reset to default Reels limit (${child.policy.reelsLimit})"
+                    when {
+                        target != null ->
+                            "$appName Reels limit set to $target for ${child.policy.deviceName}"
+                        child.policy.hasGlobalReelsLimit() ->
+                            "$appName custom limit cleared (global ${child.policy.reelsLimit})"
+                        else ->
+                            "$appName custom Reels limit removed"
                     }
                 )
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to update app Reels limit") }
@@ -1576,7 +1592,7 @@ class ParentViewModel(
         if (targetChildId.isBlank()) return
         val targetDevice = uiState.value.pairedDevices
             .firstOrNull { it.policy.childDeviceId == targetChildId }
-        val currentLimit = targetDevice?.policy?.reelsLimit ?: selectedChild?.policy?.reelsLimit ?: 100
+        val currentLimit = targetDevice?.policy?.reelsLimit ?: selectedChild?.policy?.reelsLimit ?: 0
         val deviceLabel = request.deviceName.ifBlank { targetDevice?.policy?.deviceName ?: "Child Device" }
 
         viewModelScope.launch {

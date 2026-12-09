@@ -14,6 +14,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +24,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -41,19 +46,31 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +105,7 @@ import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextMuted
@@ -109,26 +127,34 @@ fun OverviewTab(
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
     onInspectBonusRequest: (BonusRequest) -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
-    onToggleStudyMode: (Boolean) -> Unit,
+    onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean) -> Unit,
     onToggleProtection: (Boolean) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
+    onClearAppReelsLimit: (String) -> Unit = {},
     onOpenSchedules: () -> Unit
 ) {
     val policy = child.policy
-    val reelsLimit = policy.reelsLimit.coerceAtLeast(1)
-    val reelsProgress = (child.dailyReelsCount.toFloat() / reelsLimit.toFloat()).coerceIn(0f, 1f)
+    var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    val hasGlobalReelsLimit = policy.hasGlobalReelsLimit()
+    val reelsLimit = if (hasGlobalReelsLimit) policy.reelsLimit else 0
+    val reelsProgress = if (hasGlobalReelsLimit) {
+        (child.dailyReelsCount.toFloat() / reelsLimit.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     val reelsAccentStart = when {
-        reelsProgress >= 1f -> CrimsonAlert
-        reelsProgress >= 0.75f -> AmberWarn
-        else -> EmeraldSafe
+        hasGlobalReelsLimit && reelsProgress >= 1f -> CrimsonAlert
+        hasGlobalReelsLimit && reelsProgress >= 0.75f -> AmberWarn
+        hasGlobalReelsLimit -> EmeraldSafe
+        else -> IndigoSoft
     }
     val reelsAccentEnd = when {
-        reelsProgress >= 1f -> Color(0xFFF87171)
-        reelsProgress >= 0.75f -> Color(0xFFFBBF24)
+        hasGlobalReelsLimit && reelsProgress >= 1f -> Color(0xFFF87171)
+        hasGlobalReelsLimit && reelsProgress >= 0.75f -> Color(0xFFFBBF24)
         else -> IndigoBright
     }
 
@@ -311,7 +337,11 @@ fun OverviewTab(
                 CircularGauge(
                     progress = reelsProgress,
                     primaryValue = "$animatedReels",
-                    secondaryValue = "/ $reelsLimit Reels",
+                    secondaryValue = when {
+                        hasGlobalReelsLimit -> "/ $reelsLimit Reels"
+                        policy.perAppReelsLimits.isNotEmpty() -> "Per-App Limits"
+                        else -> "No Limit Set"
+                    },
                     title = "Daily Reels",
                     accentStart = reelsAccentStart,
                     accentEnd = reelsAccentEnd,
@@ -369,19 +399,33 @@ fun OverviewTab(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = chipAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.45f))
+                                border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onClearAppReelsLimit(canonical) }
                             ) {
-                                Text(
-                                    text = "$label: $used / $cap",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = chipAccent,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "$label: $used / $cap",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = chipAccent,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear custom limit",
+                                        tint = chipAccent.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
                             }
                         }
                 }
@@ -483,11 +527,27 @@ fun OverviewTab(
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
                     title = "Study Mode",
-                    subtitle = if (policy.studyModeEnabled) "All social apps paused" else "Block all social apps",
+                    subtitle = when {
+                        policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
+                            "${policy.studyModeBlockedPackages.size} selected app(s) paused • Tap to edit"
+                        policy.studyModeEnabled ->
+                            "All social apps paused • Tap to customize"
+                        policy.studyModeBlockedPackages.isNotEmpty() ->
+                            "${policy.studyModeBlockedPackages.size} app(s) ready • Tap to select"
+                        else ->
+                            "Tap to select apps for Study Mode"
+                    },
                     icon = Icons.AutoMirrored.Rounded.MenuBook,
                     checked = policy.studyModeEnabled,
                     activeColor = ElectricIndigo,
-                    onCheckedChange = onToggleStudyMode
+                    onRowClick = { showStudyModePicker = true },
+                    onCheckedChange = { enable ->
+                        if (enable) {
+                            showStudyModePicker = true
+                        } else {
+                            onToggleStudyMode(false, null)
+                        }
+                    }
                 )
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
@@ -608,6 +668,266 @@ fun OverviewTab(
 
         Spacer(modifier = Modifier.height(14.dp))
     }
+
+    if (showStudyModePicker) {
+        StudyModeAppPickerDialog(
+            child = child,
+            isCurrentlyEnabled = policy.studyModeEnabled,
+            initialSelection = policy.studyModeBlockedPackages,
+            onDismiss = { showStudyModePicker = false },
+            onTurnOff = {
+                showStudyModePicker = false
+                onToggleStudyMode(false, null)
+            },
+            onConfirmSelection = { selected ->
+                showStudyModePicker = false
+                onToggleStudyMode(true, selected)
+            }
+        )
+    }
+}
+
+@Composable
+private fun StudyModeAppPickerDialog(
+    child: ChildDeviceDashboardState,
+    isCurrentlyEnabled: Boolean,
+    initialSelection: Set<String>,
+    onDismiss: () -> Unit,
+    onTurnOff: () -> Unit,
+    onConfirmSelection: (Set<String>) -> Unit
+) {
+    val candidates = remember(
+        child.installedApps,
+        child.appNetworkStats,
+        child.socialAppUsageMs,
+        child.policy.studyModeBlockedPackages,
+        child.policy.blockedPackages
+    ) {
+        buildSmartMonitoredApps(child)
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedPackages by remember(child.policy.childDeviceId, initialSelection, candidates) {
+        val seed = if (initialSelection.isNotEmpty()) {
+            initialSelection.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+        } else {
+            candidates.filter { app ->
+                app.isCatalogSocial ||
+                    app.categoryLabel == "Games" ||
+                    app.categoryLabel == "Dating & Adult" ||
+                    app.categoryLabel == "Reels & Video"
+            }.map { it.packageName }.toSet()
+        }
+        mutableStateOf(seed)
+    }
+
+    val filtered = remember(candidates, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) {
+            candidates
+        } else {
+            candidates.filter {
+                it.displayName.lowercase().contains(q) ||
+                    it.categoryLabel.lowercase().contains(q) ||
+                    it.packageName.lowercase().contains(q)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        title = { Text("Study Mode App Lock") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Select apps to block during Study Mode (smartly filtered from ${child.policy.deviceName}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search detected apps...") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MidnightSlate,
+                        unfocusedContainerColor = MidnightSlate,
+                        focusedBorderColor = ElectricIndigo,
+                        unfocusedBorderColor = SlateBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            selectedPackages = candidates.filter {
+                                it.isCatalogSocial ||
+                                    it.categoryLabel == "Games" ||
+                                    it.categoryLabel == "Reels & Video"
+                            }.map { it.packageName }.toSet()
+                        },
+                        label = { Text("Distracting", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricIndigo,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                    FilterChip(
+                        selected = candidates.isNotEmpty() && selectedPackages.size == candidates.size,
+                        onClick = {
+                            selectedPackages = candidates.map { it.packageName }.toSet()
+                        },
+                        label = { Text("Select All", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricIndigo,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { selectedPackages = emptySet() },
+                        label = { Text("Clear", maxLines = 1) }
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (candidates.isEmpty()) {
+                            "No distracting apps synced from child device yet."
+                        } else {
+                            "No apps match \"$searchQuery\""
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 270.dp)
+                    ) {
+                        items(items = filtered, key = { it.packageName }) { app ->
+                            val isChecked = app.packageName in selectedPackages
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isChecked) ElectricIndigo.copy(alpha = 0.14f) else MidnightSlate,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isChecked) IndigoSoft.copy(alpha = 0.5f) else SlateBorder.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedPackages = if (isChecked) {
+                                            selectedPackages - app.packageName
+                                        } else {
+                                            selectedPackages + app.packageName
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            selectedPackages = if (checked) {
+                                                selectedPackages + app.packageName
+                                            } else {
+                                                selectedPackages - app.packageName
+                                            }
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = ElectricIndigo,
+                                            uncheckedColor = TextSecondary
+                                        )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val usageLabel = if (app.usageMs > 0L) {
+                                            " • ${Formatters.formatDurationMs(app.usageMs)}"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "${app.categoryLabel}$usageLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedPackages.isNotEmpty(),
+                onClick = { onConfirmSelection(selectedPackages) },
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+            ) {
+                Text(
+                    text = if (isCurrentlyEnabled) {
+                        "Save (${selectedPackages.size})"
+                    } else {
+                        "Enable (${selectedPackages.size})"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (isCurrentlyEnabled) {
+                    TextButton(onClick = onTurnOff) {
+                        Text("Turn Off", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -623,6 +943,7 @@ private fun CompactControlRow(
     icon: ImageVector,
     checked: Boolean,
     activeColor: Color,
+    onRowClick: (() -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val tint by animateColorAsState(
@@ -633,7 +954,7 @@ private fun CompactControlRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable { onRowClick?.invoke() ?: onCheckedChange(!checked) }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)

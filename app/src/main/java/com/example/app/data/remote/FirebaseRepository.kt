@@ -483,9 +483,10 @@ class FirebaseRepository(
                         parentNickname = parentNickname,
                         parentAvatarBase64 = parentAvatarBase64,
                         parentPinHash = parentPinHash,
-                        reelsLimit = 100,
+                        reelsLimit = 0,
                         isDeviceLocked = false,
                         studyModeEnabled = false,
+                        studyModeBlockedPackages = emptySet(),
                         cutAllSocialInternet = false,
                         blockedPackages = emptySet(),
                         internetBlockedPackages = emptySet(),
@@ -583,6 +584,7 @@ class FirebaseRepository(
             "installedMonitoredApps" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
+            "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
             "cutAllSocialInternet" to false,
             "blockedPackages" to emptyList<String>(),
             "internetBlockedPackages" to emptyList<String>(),
@@ -794,14 +796,24 @@ class FirebaseRepository(
         }
     }
 
-    suspend fun setStudyMode(childDeviceId: String, enabled: Boolean): Result<Unit> {
-        return updateDeviceFields(
-            childDeviceId,
-            mapOf(
-                "studyModeEnabled" to enabled,
-                "updatedAt" to System.currentTimeMillis()
-            )
+    suspend fun setStudyMode(
+        childDeviceId: String,
+        enabled: Boolean,
+        selectedPackages: Set<String>? = null
+    ): Result<Unit> {
+        val fields = mutableMapOf<String, Any>(
+            "studyModeEnabled" to enabled,
+            "updatedAt" to System.currentTimeMillis()
         )
+        if (selectedPackages != null) {
+            fields["studyModeBlockedPackages"] = selectedPackages
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .map { SocialAppCatalog.canonicalPackageFor(it) }
+                .distinct()
+                .sorted()
+        }
+        return updateDeviceFields(childDeviceId, fields)
     }
 
     suspend fun setCutAllSocialInternet(childDeviceId: String, enabled: Boolean): Result<Unit> {
@@ -815,7 +827,7 @@ class FirebaseRepository(
     }
 
     suspend fun setReelsLimit(childDeviceId: String, limit: Int): Result<Unit> {
-        val clamped = limit.coerceIn(1, 500)
+        val clamped = limit.coerceIn(0, 500)
         return updateDeviceFields(
             childDeviceId,
             mapOf(
@@ -1525,8 +1537,10 @@ class FirebaseRepository(
                             updates["perAppReelsLimits"] = customLimits
                         } else {
                             val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
-                            val newLimit = (serverLimit + reqReels).coerceIn(1, 500)
-                            updates["reelsLimit"] = newLimit
+                            if (serverLimit > 0) {
+                                val newLimit = (serverLimit + reqReels).coerceIn(1, 500)
+                                updates["reelsLimit"] = newLimit
+                            }
                         }
                     }
                 }
@@ -1692,7 +1706,7 @@ class FirebaseRepository(
         childDeviceId: String,
         dateKey: String,
         dailyUsage: DailyUsageEntity,
-        reelsLimit: Int = 100,
+        reelsLimit: Int = 0,
         networkStats: List<AppNetworkStats> = emptyList(),
         batteryLevel: Int,
         isCharging: Boolean,
@@ -1872,7 +1886,7 @@ class FirebaseRepository(
         } ?: return
         if (!deviceExists) return
 
-        val policyReelsLimit = policyDao.getPolicy()?.reelsLimit ?: 100
+        val policyReelsLimit = policyDao.getPolicy()?.reelsLimit ?: 0
 
         // Flush unsynced daily usage history docs first
         val unsyncedDays = dailyUsageDao.getUnsyncedEntries()
@@ -2048,6 +2062,12 @@ class FirebaseRepository(
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        val studyBlockedList = (doc.get("studyModeBlockedPackages") as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.map { SocialAppCatalog.canonicalPackageFor(it) }
+            ?.toSet() ?: emptySet()
         val perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits")
         val rawTempUnlockUntilMs = parseLongMapField(doc, "perAppTempUnlockUntilMs")
         val tempUnlockGrants = parseStringMapField(doc, "perAppTempUnlockGrants")
@@ -2088,11 +2108,12 @@ class FirebaseRepository(
             parentNickname = doc.getString("parentNickname").orEmpty(),
             parentAvatarBase64 = doc.getString("parentAvatarBase64").orEmpty(),
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
-            reelsLimit = (doc.getLong("reelsLimit") ?: 100L).toInt().coerceIn(1, 500),
+            reelsLimit = (doc.getLong("reelsLimit") ?: 0L).toInt().coerceIn(0, 500),
             perAppReelsLimits = perAppReelsLimits,
             perAppTempUnlockUntilMs = perAppTempUnlockUntilMs,
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
+            studyModeBlockedPackages = studyBlockedList,
             cutAllSocialInternet = doc.getBoolean("cutAllSocialInternet") ?: false,
             blockedPackages = blockedList,
             internetBlockedPackages = internetBlockedList,

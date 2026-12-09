@@ -461,7 +461,7 @@ class GuardianForegroundService : Service() {
             childDeviceId = childId,
             dateKey = dateKey,
             dailyUsage = syncedDailyEntity,
-            reelsLimit = policy?.reelsLimit ?: 100,
+            reelsLimit = policy?.reelsLimit ?: 0,
             networkStats = networkStats,
             batteryLevel = batteryLevel,
             isCharging = isCharging,

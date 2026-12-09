@@ -124,9 +124,10 @@ data class ChildDevicePolicy(
     val parentNickname: String = "",
     val parentAvatarBase64: String = "",
     val parentPinHash: String = "",
-    val reelsLimit: Int = 100,
+    val reelsLimit: Int = 0,
     val isDeviceLocked: Boolean = false,
     val studyModeEnabled: Boolean = false,
+    val studyModeBlockedPackages: Set<String> = emptySet(),
     val cutAllSocialInternet: Boolean = false,
     val blockedPackages: Set<String> = emptySet(),
     val internetBlockedPackages: Set<String> = emptySet(),
@@ -151,6 +152,11 @@ data class ChildDevicePolicy(
     val pairedAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
+    fun hasGlobalReelsLimit(): Boolean = reelsLimit in 1..500
+
+    fun isGlobalReelsLimitExceeded(totalDailyReels: Int): Boolean =
+        hasGlobalReelsLimit() && totalDailyReels >= reelsLimit.coerceIn(1, 500)
+
     fun customReelsLimitForPackage(packageName: String): Int? {
         if (packageName.isBlank()) return null
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
@@ -158,7 +164,8 @@ data class ChildDevicePolicy(
     }
 
     fun effectiveReelsLimitForPackage(packageName: String): Int {
-        return customReelsLimitForPackage(packageName) ?: reelsLimit.coerceIn(1, 500)
+        return customReelsLimitForPackage(packageName)
+            ?: if (hasGlobalReelsLimit()) reelsLimit.coerceIn(1, 500) else 0
     }
 
     fun isReelsLimitExceededForApp(
@@ -171,7 +178,7 @@ data class ChildDevicePolicy(
         return if (customLimit != null) {
             (perAppReelsCount[canonical] ?: 0) >= customLimit
         } else {
-            totalDailyReels >= reelsLimit.coerceIn(1, 500)
+            isGlobalReelsLimitExceeded(totalDailyReels)
         }
     }
 
@@ -179,7 +186,7 @@ data class ChildDevicePolicy(
         totalDailyReels: Int,
         perAppReelsCount: Map<String, Int> = emptyMap()
     ): Boolean {
-        if (totalDailyReels >= reelsLimit.coerceIn(1, 500)) return true
+        if (isGlobalReelsLimitExceeded(totalDailyReels)) return true
         return firstExceededCustomPackage(perAppReelsCount) != null
     }
 
@@ -233,13 +240,21 @@ data class ChildDevicePolicy(
         return if (unlockedCanonical.isEmpty()) emptySet() else SocialAppCatalog.expandWithAliases(unlockedCanonical)
     }
 
+    fun effectiveStudyModeBlockedPackages(): Set<String> {
+        return if (studyModeBlockedPackages.isNotEmpty()) {
+            SocialAppCatalog.expandWithAliases(studyModeBlockedPackages)
+        } else {
+            SocialAppCatalog.allTrackedPackagesIncludingAliases()
+        }
+    }
+
     fun effectiveBlockedPackages(
         scheduleStudyActive: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): Set<String> {
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
         val combined = if (studyModeEnabled || scheduleStudyActive) {
-            base + SocialAppCatalog.allTrackedPackagesIncludingAliases()
+            base + effectiveStudyModeBlockedPackages()
         } else {
             base
         }
@@ -275,20 +290,24 @@ data class ChildDevicePolicy(
             domains.addAll(BlockedDomainsCatalog.DOH_BYPASS_DOMAINS)
         }
 
-        // Only sinkhole all social domains system-wide during active Study Mode, Cut-All Internet,
-        // or Daily Limit exhaustion — browser-only `blockSocialWeb` is enforced by BrowserGuardDetector
-        // so native apps (like YouTube) remain unrestricted at full speed when permitted.
-        if (cutAllSocialInternet || dailyReelsCount >= reelsLimit) {
-            domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
-        } else if (studyModeEnabled || scheduleStudyActive) {
+        val studyActive = studyModeEnabled || scheduleStudyActive
+        val forceAllSocialByStudy = studyActive && studyModeBlockedPackages.isEmpty()
+
+        // Only sinkhole all social domains system-wide during legacy blanket Study Mode, Cut-All Internet,
+        // or Global Daily Limit exhaustion — otherwise only block domains matching selected/exceeded packages.
+        if (cutAllSocialInternet || isGlobalReelsLimitExceeded(dailyReelsCount) || forceAllSocialByStudy) {
             val internetBlocked = effectiveInternetBlockedPackages()
-            val tempUnlockedDomains = activeTempUnlockedPackages(nowMs)
-                .filter { pkg ->
-                    pkg !in internetBlocked &&
-                        !isReelsLimitExceededForApp(pkg, dailyReelsCount, perAppReelsCount)
-                }
-                .flatMap { pkg -> BlockedDomainsCatalog.domainsForPackage(pkg) }
-                .toSet()
+            val tempUnlockedDomains = if (forceAllSocialByStudy && !cutAllSocialInternet && !isGlobalReelsLimitExceeded(dailyReelsCount)) {
+                activeTempUnlockedPackages(nowMs)
+                    .filter { pkg ->
+                        pkg !in internetBlocked &&
+                            !isReelsLimitExceededForApp(pkg, dailyReelsCount, perAppReelsCount)
+                    }
+                    .flatMap { pkg -> BlockedDomainsCatalog.domainsForPackage(pkg) }
+                    .toSet()
+            } else {
+                emptySet()
+            }
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains)
             for ((rawPkg, rawCap) in perAppReelsLimits) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)

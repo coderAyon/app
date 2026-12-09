@@ -92,7 +92,11 @@ fun SevenDayTrendCard(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = if (mode == 0) "Daily Reels vs $reelsLimit limit" else "Daily screen minutes",
+                    text = if (mode == 0) {
+                        if (reelsLimit > 0) "Daily Reels vs $reelsLimit limit" else "Daily Reels watched"
+                    } else {
+                        "Daily screen minutes"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -117,7 +121,7 @@ fun SevenDayTrendCard(
             else (pt.totalScreenTimeMs / 60_000f)
         }
         val maxVal = if (mode == 0) {
-            maxOf(reelsLimit.toFloat(), values.maxOrNull() ?: 10f, 10f)
+            maxOf(if (reelsLimit > 0) reelsLimit.toFloat() else 0f, values.maxOrNull() ?: 10f, 10f)
         } else {
             maxOf(values.maxOrNull() ?: 60f, 60f)
         }
@@ -136,7 +140,7 @@ fun SevenDayTrendCard(
                 Text(
                     text = labelText,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (mode == 0 && pt.dailyReelsCount >= reelsLimit) CrimsonAlert else TextSecondary,
+                    color = if (mode == 0 && reelsLimit > 0 && pt.dailyReelsCount >= reelsLimit) CrimsonAlert else TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -186,7 +190,7 @@ fun SevenDayTrendCard(
                     cornerRadius = corner
                 )
 
-                val barBrush = if (mode == 0 && pt.dailyReelsCount >= reelsLimit) {
+                val barBrush = if (mode == 0 && reelsLimit > 0 && pt.dailyReelsCount >= reelsLimit) {
                     Brush.verticalGradient(listOf(CrimsonAlert, Color(0xFFF87171)))
                 } else if (mode == 0) {
                     Brush.verticalGradient(listOf(IndigoBright, ElectricIndigo))

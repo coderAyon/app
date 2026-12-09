@@ -236,11 +236,27 @@ class UsageStatsCollector(private val context: Context) {
             val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
             if (result.containsKey(canonical)) continue
             val appInfo = info.activityInfo?.applicationInfo
-            val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isPureSystem = appInfo != null &&
+                (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val isEntertainmentOrGame = !isPureSystem &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                appInfo != null &&
+                (
+                    appInfo.category == ApplicationInfo.CATEGORY_GAME ||
+                        appInfo.category == ApplicationInfo.CATEGORY_SOCIAL ||
+                        appInfo.category == ApplicationInfo.CATEGORY_VIDEO
+                    )
             val label = resolveAppLabel(canonical)
-            val isMonitored = SocialAppCatalog.isRelevantMonitoredApp(canonical, label) ||
+            val isKnownOrBrowser = SocialAppCatalog.isSocialPackage(canonical) ||
+                SocialAppCatalog.isShortFormCapablePackage(canonical) ||
                 BrowserGuardDetector_isBrowser(canonical)
-            if (isMonitored && (!isSystem || SocialAppCatalog.isSocialPackage(canonical) || SocialAppCatalog.isShortFormCapablePackage(canonical) || BrowserGuardDetector_isBrowser(canonical))) {
+            val isMonitored = SocialAppCatalog.isRelevantMonitoredApp(
+                packageName = canonical,
+                displayName = label,
+                isEntertainmentOrGameCategory = isEntertainmentOrGame
+            ) || isKnownOrBrowser
+            if (isMonitored && (!isPureSystem || isKnownOrBrowser)) {
                 result[canonical] = label
             }
         }

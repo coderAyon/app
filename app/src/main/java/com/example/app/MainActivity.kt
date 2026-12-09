@@ -293,7 +293,7 @@ private fun ShieldGuardAppRoot(
                             onDismissAlert = parentVm::dismissAlert,
                             onClearAllAlerts = parentVm::clearAllAlerts,
                             onToggleDeviceLock = parentVm::setDeviceLocked,
-                            onToggleStudyMode = parentVm::setStudyMode,
+                            onToggleStudyMode = { enabled, pkgs -> parentVm.setStudyMode(enabled, pkgs) },
                             onToggleCutAllSocialInternet = parentVm::setCutAllSocialInternet,
                             onToggleDoomscrollGuard = parentVm::setDoomscrollGuard,
                             onApplyReelsLimit = parentVm::applyReelsLimit,

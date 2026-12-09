@@ -9,11 +9,13 @@ object WellbeingScorer {
         doomscrollBurstsToday: Int = 0
     ): Int {
         var score = 100f
-        val safeLimit = reelsLimit.coerceAtLeast(1)
-        val reelsRatio = dailyReelsCount.coerceAtLeast(0).toFloat() / safeLimit.toFloat()
-
-        // Up to -45 points as child consumes/exceeds daily Reels allowance
-        val reelsPenalty = (reelsRatio * 40f).coerceAtMost(45f)
+        // Up to -45 points as child consumes/exceeds daily Reels allowance (gentle baseline if Unlimited)
+        val reelsPenalty = if (reelsLimit > 0) {
+            val reelsRatio = dailyReelsCount.coerceAtLeast(0).toFloat() / reelsLimit.toFloat()
+            (reelsRatio * 40f).coerceAtMost(45f)
+        } else {
+            ((dailyReelsCount.coerceAtLeast(0).toFloat() / 120f) * 25f).coerceAtMost(25f)
+        }
         score -= reelsPenalty
 
         // Screen time above 90 minutes incurs gradual penalty up to -30 points

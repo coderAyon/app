@@ -115,11 +115,9 @@ fun ChildProtectedScreen(
     var pendingPinAction by rememberSaveable { mutableStateOf<ChildPinAction?>(null) }
 
     val policy = uiState.policy
-    val reelsLimit = policy?.reelsLimit ?: 100
     val protectionActive = policy?.protectionEnabled != false
     val limitReached = protectionActive && (
-        policy?.isAnyReelsLimitExceeded(uiState.dailyReelsCount, uiState.perAppReelsCount)
-            ?: (uiState.dailyReelsCount >= reelsLimit)
+        policy?.isAnyReelsLimitExceeded(uiState.dailyReelsCount, uiState.perAppReelsCount) == true
         )
     val parentName = uiState.parentNickname.ifBlank { "Parent" }
 
@@ -277,8 +275,16 @@ fun ChildProtectedScreen(
                                 color = CrimsonAlert,
                                 fontWeight = FontWeight.Bold
                             )
+                            val exceededPkg = policy?.firstExceededCustomPackage(uiState.perAppReelsCount)
+                            val counterBadge = when {
+                                policy?.isGlobalReelsLimitExceeded(uiState.dailyReelsCount) == true ->
+                                    "${uiState.dailyReelsCount} / ${policy.reelsLimit}"
+                                exceededPkg != null ->
+                                    "${uiState.perAppReelsCount[exceededPkg] ?: 0} / ${policy.effectiveReelsLimitForPackage(exceededPkg)}"
+                                else -> "${uiState.dailyReelsCount} Reels"
+                            }
                             Text(
-                                text = "${uiState.dailyReelsCount} / ${policy?.reelsLimit ?: 100}",
+                                text = counterBadge,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = TextSecondary
                             )

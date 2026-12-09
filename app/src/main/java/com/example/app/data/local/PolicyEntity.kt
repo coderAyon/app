@@ -51,6 +51,7 @@ data class PolicyEntity(
     val schedulesJson: String = "",
     val perAppReelsLimitsJson: String = "{}",
     val perAppTempUnlockUntilJson: String = "{}",
+    val studyModeBlockedPackagesCsv: String = "",
     val updatedAt: Long
 ) {
     fun toDomain(): ChildDevicePolicy {
@@ -91,6 +92,7 @@ data class PolicyEntity(
             schedules = ScheduleCodec.decode(schedulesJson),
             perAppReelsLimits = IntMapCodec.decode(perAppReelsLimitsJson),
             perAppTempUnlockUntilMs = LongMapCodec.decode(perAppTempUnlockUntilJson),
+            studyModeBlockedPackages = decodeSet(studyModeBlockedPackagesCsv),
             updatedAt = updatedAt
         )
     }
@@ -137,6 +139,7 @@ data class PolicyEntity(
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
                 perAppReelsLimitsJson = IntMapCodec.encode(policy.perAppReelsLimits),
                 perAppTempUnlockUntilJson = LongMapCodec.encode(policy.perAppTempUnlockUntilMs),
+                studyModeBlockedPackagesCsv = encodeSet(policy.studyModeBlockedPackages),
                 updatedAt = policy.updatedAt
             )
         }
