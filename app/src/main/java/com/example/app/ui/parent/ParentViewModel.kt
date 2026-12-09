@@ -164,20 +164,19 @@ class ParentViewModel(
         combine(remoteDevicesBaseFlow, childPresenceMapFlow) { devices, presenceById ->
             devices.map { item ->
                 val rtdb = presenceById[item.policy.childDeviceId]
-                if (rtdb != null) {
-                    item.copy(
-                        presence = item.presence.copy(
-                            online = rtdb.online,
-                            lastSeen = if (rtdb.lastSeen > 0L) rtdb.lastSeen else item.presence.lastSeen,
-                            batteryLevel = if (rtdb.batteryLevel >= 0) rtdb.batteryLevel else item.presence.batteryLevel,
-                            isCharging = rtdb.isCharging,
-                            activeAppPackage = rtdb.activeAppPackage.ifBlank { item.presence.activeAppPackage },
-                            activeAppName = rtdb.activeAppName.ifBlank { item.presence.activeAppName }
-                        )
+                val mergedPresence = if (rtdb != null) {
+                    item.presence.copy(
+                        online = rtdb.online,
+                        lastSeen = if (rtdb.lastSeen > 0L) rtdb.lastSeen else item.presence.lastSeen,
+                        batteryLevel = if (rtdb.batteryLevel >= 0) rtdb.batteryLevel else item.presence.batteryLevel,
+                        isCharging = rtdb.isCharging,
+                        activeAppPackage = rtdb.activeAppPackage.ifBlank { item.presence.activeAppPackage },
+                        activeAppName = rtdb.activeAppName.ifBlank { item.presence.activeAppName }
                     )
                 } else {
-                    item
+                    item.presence
                 }
+                item.copy(presence = mergedPresence.sanitizeForPolicy(item.policy))
             }
         }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 

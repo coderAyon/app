@@ -170,7 +170,9 @@ fun EditDeviceSheet(
                 isOnline = device.presence.online,
                 batteryLevel = device.presence.batteryLevel,
                 isSelected = true,
-                showSelectionHighlight = false
+                showSelectionHighlight = false,
+                protectionEnabled = device.policy.protectionEnabled,
+                childSetupComplete = device.policy.childSetupComplete
             )
 
             val fieldColors = OutlinedTextFieldDefaults.colors(

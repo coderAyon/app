@@ -24,6 +24,7 @@ import android.widget.Toast
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
@@ -156,6 +157,14 @@ class GuardianAccessibilityService : AccessibilityService() {
         val protectionPaused = !prefs.isProtectionEnabled()
 
         if (protectionPaused) {
+            pendingIdlePresenceJob?.cancel()
+            pendingIdlePresenceJob = null
+            trailingReelSyncJob?.cancel()
+            trailingReelSyncJob = null
+            currentForegroundPackage = ""
+            lastLivePresencePackage = ""
+            lastLivePresenceName = ""
+            clearLiveForeground()
             val currentOverlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
             if (currentOverlayMode != null &&
                 currentOverlayMode != com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
@@ -196,9 +205,10 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 currentForegroundPackage = ""
                 lastShieldGuardContextElapsedMs = 0L
-                val idleName = if (protectionPaused) "Protection Paused" else "Protected Idle"
-                updateSharedLiveForeground("", idleName, nowElapsed)
-                scheduleIdlePresencePush(idleName)
+                if (!protectionPaused) {
+                    updateSharedLiveForeground("", "Protected Idle", nowElapsed)
+                    scheduleIdlePresencePush("Protected Idle")
+                }
             }
             return
         }
@@ -206,6 +216,18 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (protectionPaused) {
+                    val isSettingsOrPlay = AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
+                        AntiTamperDetector.isPlayStorePackage(eventPkg)
+                    if (isSettingsOrPlay) {
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                        trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
+                        checkAntiTamper(eventPkg, uiContext, nowElapsed)
+                    } else if (!AntiTamperDetector.isLauncherUninstallContext(eventPkg, extractEventTexts(event))) {
+                        lastShieldGuardContextElapsedMs = 0L
+                    }
+                    return
+                }
                 val isTransientResolver = eventPkg == "com.android.intentresolver" ||
                     eventPkg == "com.google.android.intentresolver" ||
                     eventPkg == "com.samsung.android.app.cocktailbarservice" ||
@@ -827,7 +849,16 @@ class GuardianAccessibilityService : AccessibilityService() {
             val dateKey = AppPreferences.todayDateKey(now)
             if (!container.preferences.isChildPaired()) return@launch
             val policy = container.policyDao.getPolicy()?.toDomain()
-            if (policy != null && !policy.protectionEnabled) return@launch
+            if (!ChildTelemetryGate.shouldStreamTelemetry(
+                    role = container.preferences.getRole(),
+                    isChildPaired = container.preferences.isChildPaired(),
+                    isChildSetupComplete = container.preferences.isChildSetupComplete(),
+                    isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                    policyProtectionEnabled = policy?.protectionEnabled
+                )
+            ) {
+                return@launch
+            }
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
             var updated = container.dailyUsageDao.incrementReelsCount(
                 date = dateKey,
@@ -893,7 +924,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (container.preferences.isChildPaired()) {
+            if (ChildTelemetryGate.shouldStreamTelemetry(
+                    role = container.preferences.getRole(),
+                    isChildPaired = container.preferences.isChildPaired(),
+                    isChildSetupComplete = container.preferences.isChildSetupComplete(),
+                    isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                    policyProtectionEnabled = policy?.protectionEnabled
+                )
+            ) {
                 if (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 1_000L) {
                     lastReelRemoteSyncElapsedMs = nowElapsed
                     trailingReelSyncJob?.cancel()
@@ -925,7 +963,17 @@ class GuardianAccessibilityService : AccessibilityService() {
         trailingReelSyncJob?.cancel()
         trailingReelSyncJob = serviceScope.launch {
             delay(1_500L)
-            if (!container.preferences.isChildPaired()) return@launch
+            val policy = container.policyDao.getPolicy()?.toDomain()
+            if (!ChildTelemetryGate.shouldStreamTelemetry(
+                    role = container.preferences.getRole(),
+                    isChildPaired = container.preferences.getRole() == AppRole.CHILD && container.preferences.isChildPaired(),
+                    isChildSetupComplete = container.preferences.isChildSetupComplete(),
+                    isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                    policyProtectionEnabled = policy?.protectionEnabled
+                )
+            ) {
+                return@launch
+            }
             val latest = container.dailyUsageDao.getByDate(dateKey) ?: return@launch
             lastReelRemoteSyncElapsedMs = SystemClock.elapsedRealtime()
             val appName = container.usageStatsCollector.resolveAppLabel(activePackage)
@@ -1649,10 +1697,28 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun scheduleIdlePresencePush(idleName: String) {
         pendingIdlePresenceJob?.cancel()
+        val initialPrefs = container.preferences
+        if (!ChildTelemetryGate.shouldStreamTelemetry(
+                role = initialPrefs.getRole(),
+                isChildPaired = initialPrefs.isChildPaired(),
+                isChildSetupComplete = initialPrefs.isChildSetupComplete(),
+                isProtectionEnabled = initialPrefs.isProtectionEnabled()
+            )
+        ) {
+            return
+        }
         pendingIdlePresenceJob = serviceScope.launch {
             delay(550L)
             val prefs = container.preferences
-            if (!prefs.isChildPaired()) return@launch
+            if (!ChildTelemetryGate.shouldStreamTelemetry(
+                    role = prefs.getRole(),
+                    isChildPaired = prefs.isChildPaired(),
+                    isChildSetupComplete = prefs.isChildSetupComplete(),
+                    isProtectionEnabled = prefs.isProtectionEnabled()
+                )
+            ) {
+                return@launch
+            }
             val childId = prefs.getOrCreateChildDeviceId()
             if (lastLivePresencePackage.isNotEmpty() || lastLivePresenceName != idleName) {
                 lastLivePresencePackage = ""
@@ -1674,14 +1740,26 @@ class GuardianAccessibilityService : AccessibilityService() {
         nowElapsed: Long
     ) {
         val prefs = container.preferences
-        if (!prefs.isChildPaired()) return
+        if (protectionPaused || !ChildTelemetryGate.shouldStreamTelemetry(
+                role = prefs.getRole(),
+                isChildPaired = prefs.isChildPaired(),
+                isChildSetupComplete = prefs.isChildSetupComplete(),
+                isProtectionEnabled = prefs.isProtectionEnabled()
+            )
+        ) {
+            pendingIdlePresenceJob?.cancel()
+            clearLiveForeground()
+            lastLivePresencePackage = ""
+            lastLivePresenceName = ""
+            return
+        }
         val childId = prefs.getOrCreateChildDeviceId()
         if (childId.isBlank()) return
 
         val lower = rawPkg.lowercase()
         val isLauncher = lower.contains("launcher") || lower == "com.miui.home"
         if (isLauncher) {
-            val idleName = if (protectionPaused) "Protection Paused" else "Idle"
+            val idleName = "Idle"
             updateSharedLiveForeground("", idleName, nowElapsed)
             scheduleIdlePresencePush(idleName)
             return
@@ -1694,11 +1772,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         pendingIdlePresenceJob = null
 
         val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
-        val label = if (protectionPaused) {
-            "Protection Paused"
-        } else {
-            container.usageStatsCollector.resolveAppLabel(canonical)
-        }
+        val label = container.usageStatsCollector.resolveAppLabel(canonical)
         updateSharedLiveForeground(canonical, label, nowElapsed)
 
         if (lastLivePresencePackage != canonical || lastLivePresenceName != label) {

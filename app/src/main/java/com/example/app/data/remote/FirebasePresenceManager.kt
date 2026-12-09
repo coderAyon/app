@@ -33,6 +33,9 @@ class FirebasePresenceManager {
     @Volatile
     private var latestAppName: String = "Protected Idle"
 
+    @Volatile
+    private var pausedOfflineChildId: String? = null
+
     private fun rootRef(): DatabaseReference? {
         return runCatching { FirebaseDatabase.getInstance().reference }.getOrNull()
     }
@@ -48,6 +51,7 @@ class FirebasePresenceManager {
         val db = rootRef() ?: return
 
         synchronized(lock) {
+            pausedOfflineChildId = null
             if (batteryLevel in 0..100) {
                 latestBatteryLevel = batteryLevel
                 latestCharging = isCharging
@@ -115,6 +119,7 @@ class FirebasePresenceManager {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
         synchronized(lock) {
+            if (pausedOfflineChildId == childDeviceId) return
             if (activeChildId != childDeviceId) {
                 startChildPresence(
                     childDeviceId = childDeviceId,
@@ -165,16 +170,56 @@ class FirebasePresenceManager {
         statusRef.updateChildren(payload)
     }
 
+    fun setProtectionPausedOffline(childDeviceId: String) {
+        if (childDeviceId.isBlank()) return
+        val db = rootRef()
+        synchronized(lock) {
+            val alreadyPaused = pausedOfflineChildId == childDeviceId &&
+                connectedListener == null &&
+                activeChildId == null &&
+                latestBatteryLevel == -1
+            latestBatteryLevel = -1
+            latestCharging = false
+            latestAppPackage = ""
+            latestAppName = "Protection Paused"
+            stopChildPresenceLocked(db)
+            pausedOfflineChildId = childDeviceId
+            if (db != null && !alreadyPaused) {
+                val statusRef = db.child("status").child(childDeviceId)
+                runCatching { statusRef.onDisconnect().cancel() }
+                statusRef.updateChildren(
+                    mapOf(
+                        "online" to false,
+                        "batteryLevel" to -1,
+                        "isCharging" to false,
+                        "activeAppPackage" to "",
+                        "activeAppName" to "Protection Paused",
+                        "lastSeen" to ServerValue.TIMESTAMP
+                    )
+                )
+            }
+        }
+    }
+
     fun setExplicitOffline(childDeviceId: String) {
         if (childDeviceId.isBlank()) return
         val db = rootRef() ?: return
         synchronized(lock) {
+            pausedOfflineChildId = null
+            latestBatteryLevel = -1
+            latestCharging = false
+            latestAppPackage = ""
+            latestAppName = "Offline"
             stopChildPresenceLocked(db)
             val statusRef = db.child("status").child(childDeviceId)
             runCatching { statusRef.onDisconnect().cancel() }
             statusRef.updateChildren(
                 mapOf(
                     "online" to false,
+                    "batteryLevel" to -1,
+                    "isCharging" to false,
+                    "activeAppPackage" to "",
+                    "activeAppName" to "Offline",
                     "lastSeen" to ServerValue.TIMESTAMP
                 )
             )

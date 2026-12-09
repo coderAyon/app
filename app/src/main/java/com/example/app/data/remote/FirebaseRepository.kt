@@ -21,6 +21,7 @@ import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.ChildRemoteSyncEvaluator
+import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PairingCodeSession
@@ -1042,6 +1043,10 @@ class FirebaseRepository(
             fields["isDeviceLocked"] = false
             fields["mindfulBreakUntilMs"] = 0L
             fields["lockUpdatedAt"] = now
+            fields["batteryLevel"] = -1
+            fields["isCharging"] = false
+            fields["activeAppPackage"] = ""
+            fields["activeAppName"] = "Protection Paused"
         }
         return updateDeviceFields(childDeviceId, fields)
     }
@@ -1697,7 +1702,15 @@ class FirebaseRepository(
         installedApps: Map<String, String>? = null,
         includeAppUsageMaps: Boolean = true
     ): Result<Unit> = runCatching {
-        if (!preferences.isChildPaired() || !isOnline()) return@runCatching
+        if (!ChildTelemetryGate.shouldStreamTelemetry(
+                role = preferences.getRole(),
+                isChildPaired = preferences.isChildPaired(),
+                isChildSetupComplete = preferences.isChildSetupComplete(),
+                isProtectionEnabled = preferences.isProtectionEnabled()
+            ) || !isOnline()
+        ) {
+            return@runCatching
+        }
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val baseSocialMap = dailyUsage.socialUsageMap()

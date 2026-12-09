@@ -149,7 +149,8 @@ fun DevicePreviewCard(
                             }
                         }
 
-                        if (batteryLevel >= 0 || isOnline) {
+                        val showLiveStatusBadge = effectiveProtectionOn && (batteryLevel >= 0 || isOnline)
+                        if (showLiveStatusBadge) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -179,6 +180,31 @@ fun DevicePreviewCard(
                                             isOnline -> EmeraldSafe
                                             else -> TextSecondary
                                         }
+                                    )
+                                }
+                            }
+                        } else if (!effectiveProtectionOn) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = AmberWarn.copy(alpha = 0.14f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(AmberWarn)
+                                    )
+                                    Text(
+                                        text = if (!childSetupComplete) "Setup" else "Paused",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AmberWarn
                                     )
                                 }
                             }

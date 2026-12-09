@@ -270,10 +270,11 @@ fun OverviewTab(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = if (child.lastTelemetryAt > 0L) {
-                            "Synced ${Formatters.formatLastSeen(child.lastTelemetryAt)}"
-                        } else {
-                            "Awaiting telemetry"
+                        text = when {
+                            !policy.childSetupComplete -> "Awaiting child permissions"
+                            !policy.protectionEnabled -> "Telemetry paused • Protection OFF"
+                            child.lastTelemetryAt > 0L -> "Synced ${Formatters.formatLastSeen(child.lastTelemetryAt)}"
+                            else -> "Awaiting telemetry"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
@@ -401,28 +402,33 @@ fun OverviewTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val protectionActive = policy.isEffectiveProtectionOn()
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ElectricIndigo.copy(alpha = 0.18f)),
+                        .background((if (protectionActive) ElectricIndigo else AmberWarn).copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
-                        tint = IndigoSoft,
+                        tint = if (protectionActive) IndigoSoft else AmberWarn,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ACTIVE APP",
+                        text = if (protectionActive) "ACTIVE APP" else "CONNECTION & TELEMETRY",
                         style = MaterialTheme.typography.labelSmall,
-                        color = IndigoSoft
+                        color = if (protectionActive) IndigoSoft else AmberWarn
                     )
                     Text(
-                        text = child.presence.activeAppName.ifBlank { "Idle" },
+                        text = when {
+                            !policy.childSetupComplete -> "Allow Permissions on Child"
+                            !policy.protectionEnabled -> "Protection Paused • Not monitoring"
+                            else -> child.presence.activeAppName.ifBlank { "Idle" }
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
@@ -430,7 +436,7 @@ fun OverviewTab(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (child.presence.batteryLevel >= 0) {
+                if (protectionActive && child.presence.batteryLevel >= 0) {
                     Text(
                         text = "${child.presence.batteryLevel}%",
                         style = MaterialTheme.typography.titleSmall.copy(

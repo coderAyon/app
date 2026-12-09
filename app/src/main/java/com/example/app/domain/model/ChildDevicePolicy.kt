@@ -204,6 +204,8 @@ data class ChildDevicePolicy(
             totalDailyReels
         }
     }
+    fun isEffectiveProtectionOn(): Boolean = childSetupComplete && protectionEnabled
+
     fun effectiveHideAppMode(): HideAppMode {
         return when {
             !hideAppIcon -> HideAppMode.VISIBLE
@@ -351,7 +353,39 @@ data class ChildPresence(
     val isCharging: Boolean = false,
     val activeAppPackage: String = "",
     val activeAppName: String = "Idle"
-)
+) {
+    fun sanitizeForPolicy(policy: ChildDevicePolicy): ChildPresence {
+        if (policy.isEffectiveProtectionOn()) return this
+        return ChildPresence(
+            online = false,
+            lastSeen = lastSeen,
+            batteryLevel = -1,
+            isCharging = false,
+            activeAppPackage = "",
+            activeAppName = if (!policy.childSetupComplete) {
+                "Allow Permissions on Child"
+            } else {
+                "Protection Paused"
+            }
+        )
+    }
+}
+
+object ChildTelemetryGate {
+    fun shouldStreamTelemetry(
+        role: AppRole,
+        isChildPaired: Boolean,
+        isChildSetupComplete: Boolean,
+        isProtectionEnabled: Boolean,
+        policyProtectionEnabled: Boolean? = null
+    ): Boolean {
+        if (role != AppRole.CHILD) return false
+        if (!isChildPaired || !isChildSetupComplete) return false
+        if (!isProtectionEnabled) return false
+        if (policyProtectionEnabled == false) return false
+        return true
+    }
+}
 
 data class AppNetworkStats(
     val packageName: String,

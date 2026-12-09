@@ -168,6 +168,9 @@ class ChildViewModel(
                             if (!updatedLocal.protectionEnabled) {
                                 SmartControlVpnService.stop(appContext)
                             }
+                            if (preferences.isChildSetupComplete()) {
+                                runCatching { GuardianForegroundService.syncProtectionState(appContext) }
+                            }
                             withContext(Dispatchers.IO) {
                                 AppIconManager.syncLauncherVisibility(
                                     context = appContext,

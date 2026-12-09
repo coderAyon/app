@@ -23,6 +23,7 @@ import com.example.app.data.local.DailyUsageEntity
 import com.example.app.data.local.PolicyEntity
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.HideAppMode
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,7 @@ class GuardianForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listenerLock = Any()
+    private val receiverLock = Any()
     private val telemetryMutex = Mutex()
     private val currentDateKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var policyObserverJob: Job? = null
@@ -80,11 +82,13 @@ class GuardianForegroundService : Service() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
+            if (!isActiveTelemetryAllowed()) return
             when (intent?.action) {
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT -> {
                     serviceScope.launch {
                         val policy = container.policyDao.getPolicy()?.toDomain()
+                        if (!isActiveTelemetryAllowed(policy)) return@launch
                         if (policy != null) {
                             container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
                         } else {
@@ -94,7 +98,7 @@ class GuardianForegroundService : Service() {
                 }
                 Intent.ACTION_SCREEN_OFF -> {
                     GuardianAccessibilityService.clearLiveForeground()
-                    if (container.preferences.isChildPaired()) {
+                    if (isActiveTelemetryAllowed()) {
                         container.presenceManager.updateChildLiveTelemetry(
                             childDeviceId = container.preferences.getOrCreateChildDeviceId(),
                             batteryLevel = -1,
@@ -112,9 +116,10 @@ class GuardianForegroundService : Service() {
         override fun onAvailable(network: Network) {
             if (!container.preferences.isChildPaired()) return
             startPresenceAndRemoteListener()
+            if (!isActiveTelemetryAllowed()) return
             serviceScope.launch {
                 val childId = container.preferences.getOrCreateChildDeviceId()
-                if (container.preferences.isChildPaired()) {
+                if (isActiveTelemetryAllowed()) {
                     runCatching { container.firebaseRepository.flushPendingEvents(childId) }
                     runCatching { collectAndSyncTelemetryOnce() }
                 }
@@ -160,20 +165,69 @@ class GuardianForegroundService : Service() {
         return localBinder
     }
 
+    private fun isActiveTelemetryAllowed(policy: ChildDevicePolicy? = null): Boolean {
+        return ChildTelemetryGate.shouldStreamTelemetry(
+            role = container.preferences.getRole(),
+            isChildPaired = container.preferences.isChildPaired(),
+            isChildSetupComplete = container.preferences.isChildSetupComplete(),
+            isProtectionEnabled = container.preferences.isProtectionEnabled(),
+            policyProtectionEnabled = policy?.protectionEnabled
+        )
+    }
+
     internal fun ensureMonitoringActive() {
         if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
             return
         }
-        registerScreenReceiver()
-        registerPackageChangeReceiver()
         registerConnectivityMonitor()
-        if (localEnforcementJob?.isActive != true) {
-            startLocalEnforcementObserver()
-        }
-        if (telemetryLoopJob?.isActive != true) {
-            startTelemetryLoop()
+        synchronized(listenerLock) {
+            if (localEnforcementJob?.isActive != true) {
+                startLocalEnforcementObserver()
+            }
         }
         startPresenceAndRemoteListener()
+        syncMonitoringMode()
+    }
+
+    internal fun syncMonitoringMode(policy: ChildDevicePolicy? = null) {
+        if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
+            stopSelfWithCleanup()
+            return
+        }
+        val childId = container.preferences.getOrCreateChildDeviceId()
+        if (isActiveTelemetryAllowed(policy)) {
+            registerScreenReceiver()
+            registerPackageChangeReceiver()
+            val (batteryLevel, isCharging) = readBatteryStatus()
+            val liveForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent()
+            container.presenceManager.startChildPresence(
+                childDeviceId = childId,
+                batteryLevel = batteryLevel,
+                isCharging = isCharging,
+                activeAppPackage = liveForeground?.first ?: "",
+                activeAppName = liveForeground?.second ?: "Protected Idle"
+            )
+            synchronized(listenerLock) {
+                if (telemetryLoopJob?.isActive != true) {
+                    startTelemetryLoop()
+                }
+            }
+        } else {
+            pauseTelemetryAndPresence(childId)
+        }
+    }
+
+    private fun pauseTelemetryAndPresence(childId: String) {
+        synchronized(listenerLock) {
+            telemetryLoopJob?.cancel()
+            telemetryLoopJob = null
+        }
+        unregisterScreenReceiver()
+        unregisterPackageChangeReceiver()
+        GuardianAccessibilityService.clearLiveForeground()
+        if (childId.isNotBlank()) {
+            container.presenceManager.setProtectionPausedOffline(childId)
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -194,6 +248,7 @@ class GuardianForegroundService : Service() {
             }.collectLatest { (policy, reelsCount, perAppReels) ->
                 if (policy != null && container.preferences.isChildPaired()) {
                     container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount, perAppReels)
+                    syncMonitoringMode(policy)
                 }
             }
         }
@@ -204,15 +259,19 @@ class GuardianForegroundService : Service() {
         if (!container.preferences.isChildPaired() || childId.isBlank()) return
 
         synchronized(listenerLock) {
-            val (batteryLevel, isCharging) = readBatteryStatus()
-            val liveForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent()
-            container.presenceManager.startChildPresence(
-                childDeviceId = childId,
-                batteryLevel = batteryLevel,
-                isCharging = isCharging,
-                activeAppPackage = liveForeground?.first ?: "",
-                activeAppName = liveForeground?.second ?: "Protected Idle"
-            )
+            if (isActiveTelemetryAllowed()) {
+                val (batteryLevel, isCharging) = readBatteryStatus()
+                val liveForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent()
+                container.presenceManager.startChildPresence(
+                    childDeviceId = childId,
+                    batteryLevel = batteryLevel,
+                    isCharging = isCharging,
+                    activeAppPackage = liveForeground?.first ?: "",
+                    activeAppName = liveForeground?.second ?: "Protected Idle"
+                )
+            } else {
+                container.presenceManager.setProtectionPausedOffline(childId)
+            }
 
             if (bonusObserverJob?.isActive != true) {
                 bonusObserverJob = serviceScope.launch {
@@ -247,6 +306,7 @@ class GuardianForegroundService : Service() {
                                 today?.dailyReelsCount ?: 0,
                                 today?.perAppReelsMap().orEmpty()
                             )
+                            syncMonitoringMode(updatedLocal)
                         }
 
                         com.example.app.domain.model.ChildPolicySyncEvent.UnlinkedByParent -> {
@@ -303,6 +363,11 @@ class GuardianForegroundService : Service() {
     private suspend fun collectAndSyncTelemetryOnce() = telemetryMutex.withLock {
         if (!container.preferences.isChildPaired()) return@withLock
         val childId = container.preferences.getOrCreateChildDeviceId()
+        val prePolicy = container.policyDao.getPolicy()?.toDomain()
+        if (!isActiveTelemetryAllowed(prePolicy)) {
+            pauseTelemetryAndPresence(childId)
+            return@withLock
+        }
         val now = System.currentTimeMillis()
         val dateKey = AppPreferences.todayDateKey(now)
         currentDateKeyFlow.value = dateKey
@@ -318,7 +383,10 @@ class GuardianForegroundService : Service() {
 
         val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
         val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
-        if (!container.preferences.isChildPaired()) return@withLock
+        if (!isActiveTelemetryAllowed()) {
+            pauseTelemetryAndPresence(childId)
+            return@withLock
+        }
 
         val dailyEntity: DailyUsageEntity = container.dailyUsageDao.updateScreenTimeMetrics(
             date = dateKey,
@@ -330,7 +398,7 @@ class GuardianForegroundService : Service() {
             nowMs = now
         )
 
-        if (networkStats.isNotEmpty() && container.preferences.isChildPaired()) {
+        if (networkStats.isNotEmpty() && isActiveTelemetryAllowed()) {
             val entities = networkStats.map { item ->
                 AppNetworkUsageEntity(
                     date = dateKey,
@@ -346,17 +414,16 @@ class GuardianForegroundService : Service() {
             container.appNetworkUsageDao.upsertPreservingMax(entities)
         }
 
-        val (batteryLevel, isCharging) = readBatteryStatus()
         val policy = container.policyDao.getPolicy()?.toDomain()
+        if (!isActiveTelemetryAllowed(policy)) {
+            pauseTelemetryAndPresence(childId)
+            return@withLock
+        }
+        val (batteryLevel, isCharging) = readBatteryStatus()
         val latestDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: dailyEntity
         val liveA11yForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent(maxAgeMs = 120_000L)
         val effectivePkg = liveA11yForeground?.first ?: screenSnapshot.currentForegroundPackage
-        val effectiveAppName = when {
-            policy?.protectionEnabled == false -> "Protection Paused"
-            liveA11yForeground != null -> liveA11yForeground.second
-            else -> screenSnapshot.currentForegroundName
-        }
-        if (!container.preferences.isChildPaired()) return@withLock
+        val effectiveAppName = liveA11yForeground?.second ?: screenSnapshot.currentForegroundName
         container.presenceManager.updateChildLiveTelemetry(
             childDeviceId = childId,
             batteryLevel = batteryLevel,
@@ -365,7 +432,7 @@ class GuardianForegroundService : Service() {
             activeAppName = effectiveAppName
         )
 
-        if (policy != null && container.preferences.isChildPaired()) {
+        if (policy != null && isActiveTelemetryAllowed(policy)) {
             container.policyEnforcementCoordinator.applyPolicy(
                 policy,
                 latestDailyEntity.dailyReelsCount,
@@ -373,7 +440,10 @@ class GuardianForegroundService : Service() {
             )
         }
 
-        if (!container.preferences.isChildPaired()) return@withLock
+        if (!isActiveTelemetryAllowed(policy)) {
+            pauseTelemetryAndPresence(childId)
+            return@withLock
+        }
         val nowElapsed = SystemClock.elapsedRealtime()
         val installedAppsToSync: Map<String, String>? = if (
             cachedInstalledApps.isEmpty() ||
@@ -415,60 +485,78 @@ class GuardianForegroundService : Service() {
     }
 
     private fun registerConnectivityMonitor() {
-        if (networkCallbackRegistered) return
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        runCatching {
-            cm.registerDefaultNetworkCallback(networkCallback)
-            networkCallbackRegistered = true
+        synchronized(receiverLock) {
+            if (networkCallbackRegistered) return
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            runCatching {
+                cm.registerDefaultNetworkCallback(networkCallback)
+                networkCallbackRegistered = true
+            }
         }
     }
 
     private fun registerScreenReceiver() {
-        if (screenReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_USER_PRESENT)
-            addAction(Intent.ACTION_SCREEN_OFF)
+        synchronized(receiverLock) {
+            if (screenReceiverRegistered) return
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenReceiverRegistered = true
         }
-        ContextCompat.registerReceiver(
-            this,
-            screenReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        screenReceiverRegistered = true
     }
 
-    private fun registerPackageChangeReceiver() {
-        if (packageChangeReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addDataScheme("package")
-        }
-        ContextCompat.registerReceiver(
-            this,
-            packageChangeReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        packageChangeReceiverRegistered = true
-    }
-
-    override fun onDestroy() {
-        if (networkCallbackRegistered) {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            runCatching { cm?.unregisterNetworkCallback(networkCallback) }
-            networkCallbackRegistered = false
-        }
-        if (screenReceiverRegistered) {
+    private fun unregisterScreenReceiver() {
+        synchronized(receiverLock) {
+            if (!screenReceiverRegistered) return
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
         }
-        if (packageChangeReceiverRegistered) {
+    }
+
+    private fun registerPackageChangeReceiver() {
+        synchronized(receiverLock) {
+            if (packageChangeReceiverRegistered) return
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(
+                this,
+                packageChangeReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            packageChangeReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterPackageChangeReceiver() {
+        synchronized(receiverLock) {
+            if (!packageChangeReceiverRegistered) return
             runCatching { unregisterReceiver(packageChangeReceiver) }
             packageChangeReceiverRegistered = false
         }
+    }
+
+    override fun onDestroy() {
+        synchronized(receiverLock) {
+            if (networkCallbackRegistered) {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                runCatching { cm?.unregisterNetworkCallback(networkCallback) }
+                networkCallbackRegistered = false
+            }
+        }
+        unregisterScreenReceiver()
+        unregisterPackageChangeReceiver()
         synchronized(bindLock) {
             bindGeneration++
             if (activeInstance === this) {
@@ -591,6 +679,16 @@ class GuardianForegroundService : Service() {
                         appCtx.startService(Intent(appCtx, GuardianForegroundService::class.java))
                     }
                 }
+            }
+        }
+
+        fun syncProtectionState(context: Context) {
+            val appCtx = context.applicationContext
+            val currentInstance = synchronized(bindLock) { activeInstance }
+            if (currentInstance != null) {
+                currentInstance.syncMonitoringMode()
+            } else {
+                start(appCtx)
             }
         }
 
