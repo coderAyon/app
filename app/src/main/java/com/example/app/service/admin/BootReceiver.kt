@@ -3,6 +3,7 @@ package com.example.app.service.admin
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
@@ -41,9 +42,13 @@ class BootReceiver : BroadcastReceiver() {
             ACTION_QUICKBOOT_POWERON,
             ACTION_HTC_QUICKBOOT_POWERON -> {
                 val bootCount = BootPinGuard.readSystemBootCount(context)
-                if (prefs.isProtectionEnabled() &&
-                    (bootCount <= 0 || bootCount != prefs.getLastVerifiedBootCount())
-                ) {
+                val sameBootAlreadyVerified = if (bootCount > 0) {
+                    bootCount == prefs.getLastVerifiedBootCount()
+                } else {
+                    val lastEl = prefs.getLastVerifiedElapsedMs()
+                    lastEl > 0L && SystemClock.elapsedRealtime() >= lastEl
+                }
+                if (prefs.isProtectionEnabled() && !sameBootAlreadyVerified) {
                     BootPinGuard.syncOnBootCompleted(context, prefs)
                 }
                 runCatching { GuardianForegroundService.start(context) }

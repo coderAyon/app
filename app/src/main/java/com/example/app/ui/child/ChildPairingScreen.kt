@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Link
@@ -68,24 +69,26 @@ import com.example.app.ui.theme.TextSecondary
 fun ChildPairingScreen(
     uiState: ChildUiState,
     initialInviteUrl: String = "",
+    inviteEventSeq: Long = 0L,
     onPairSubmitted: (String) -> Unit,
     onBackToRoles: () -> Unit
 ) {
     val context = LocalContext.current
     var pairingCode by rememberSaveable { mutableStateOf("") }
-    var inviteUrl by rememberSaveable(initialInviteUrl) { mutableStateOf(initialInviteUrl) }
+    var inviteUrl by rememberSaveable(initialInviteUrl, inviteEventSeq) { mutableStateOf(initialInviteUrl) }
     var showFullScannerDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(initialInviteUrl) {
+    LaunchedEffect(initialInviteUrl, inviteEventSeq) {
         if (initialInviteUrl.isNotBlank()) {
             inviteUrl = initialInviteUrl
+            pairingCode = ""
         }
     }
 
     val urlExtractedCode = PairingPayloadParser.extractPairingCode(inviteUrl)
     val effectivePayload = when {
-        urlExtractedCode != null -> inviteUrl.trim()
         pairingCode.length == 6 -> pairingCode
+        urlExtractedCode != null -> inviteUrl.trim()
         else -> ""
     }
 
@@ -221,24 +224,48 @@ fun ChildPairingScreen(
 
                 OutlinedTextField(
                     value = inviteUrl,
-                    onValueChange = { raw -> inviteUrl = raw },
+                    onValueChange = { raw ->
+                        inviteUrl = raw
+                        if (PairingPayloadParser.extractPairingCode(raw) != null) {
+                            pairingCode = ""
+                        }
+                    },
                     label = { Text("Invite URL (from Parent)") },
                     placeholder = { Text("https://shieldguard.app/pair?code=...") },
                     trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                if (pasted.isNotBlank()) {
-                                    inviteUrl = pasted.trim()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (inviteUrl.isNotBlank()) {
+                                IconButton(onClick = { inviteUrl = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear Invite URL",
+                                        tint = TextSecondary
+                                    )
                                 }
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = "Paste Invite URL",
-                                tint = EmeraldSafe
-                            )
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clip = cm?.primaryClip
+                                    val pasted = if (clip != null && clip.itemCount > 0) {
+                                        clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    } else {
+                                        ""
+                                    }
+                                    if (pasted.isNotBlank()) {
+                                        inviteUrl = pasted.trim()
+                                        if (PairingPayloadParser.extractPairingCode(inviteUrl) != null) {
+                                            pairingCode = ""
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = "Paste Invite URL",
+                                    tint = EmeraldSafe
+                                )
+                            }
                         }
                     },
                     singleLine = true,
@@ -271,6 +298,9 @@ fun ChildPairingScreen(
                     onValueChange = { raw ->
                         val digits = raw.filter { it.isDigit() }.take(6)
                         pairingCode = digits
+                        if (digits.isNotEmpty() && inviteUrl.isNotBlank()) {
+                            inviteUrl = ""
+                        }
                     },
                     label = { Text("Or 6-Digit Pairing Code") },
                     placeholder = { Text("e.g. 482910") },
@@ -327,7 +357,7 @@ fun ChildPairingScreen(
                         Icon(Icons.Rounded.Link, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (urlExtractedCode != null) "Bind Device via Invite URL" else "Bind Child Device with Code",
+                            text = if (pairingCode.length == 6) "Bind Child Device with Code" else if (urlExtractedCode != null) "Bind Device via Invite URL" else "Bind Child Device with Code",
                             fontWeight = FontWeight.Bold
                         )
                     }

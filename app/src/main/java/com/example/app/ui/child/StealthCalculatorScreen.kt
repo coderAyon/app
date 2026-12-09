@@ -41,13 +41,17 @@ import kotlin.math.abs
  */
 @Composable
 fun StealthCalculatorScreen(
-    onVerifyParentPin: (String) -> Boolean
+    onVerifyParentPin: (String) -> Boolean,
+    onPinBruteForceAttempt: () -> Unit = {}
 ) {
     var display by remember { mutableStateOf("0") }
+    var rawPinDigits by remember { mutableStateOf("") }
     var expressionLine by remember { mutableStateOf("") }
     var storedOperand by remember { mutableStateOf<Double?>(null) }
     var pendingOp by remember { mutableStateOf<String?>(null) }
     var resetOnNextDigit by remember { mutableStateOf(false) }
+    var failedPinAttempts by remember { mutableStateOf(0) }
+    var pinLockedUntilElapsedMs by remember { mutableStateOf(0L) }
 
     fun formatResult(value: Double): String {
         if (!value.isFinite()) return "Error"
@@ -71,8 +75,14 @@ fun StealthCalculatorScreen(
     fun onDigit(digit: String) {
         if (display == "Error" || resetOnNextDigit) {
             display = digit
+            rawPinDigits = if (pendingOp == null && storedOperand == null) digit else ""
             resetOnNextDigit = false
             return
+        }
+        if (pendingOp == null && storedOperand == null && !display.contains('.') && !display.startsWith('-')) {
+            rawPinDigits = if (rawPinDigits.length < 12) rawPinDigits + digit else rawPinDigits
+        } else {
+            rawPinDigits = ""
         }
         if (display == "0") {
             display = digit
@@ -82,6 +92,7 @@ fun StealthCalculatorScreen(
     }
 
     fun onDecimal() {
+        rawPinDigits = ""
         if (display == "Error" || resetOnNextDigit) {
             display = "0."
             resetOnNextDigit = false
@@ -93,6 +104,7 @@ fun StealthCalculatorScreen(
     }
 
     fun onOperator(op: String) {
+        rawPinDigits = ""
         val current = display.toDoubleOrNull() ?: return
         val prev = storedOperand
         val prevOp = pendingOp
@@ -117,15 +129,29 @@ fun StealthCalculatorScreen(
     }
 
     fun onEquals() {
-        val raw = display.trim()
+        val candidate = if (rawPinDigits.length == 4) rawPinDigits else display.trim()
+        rawPinDigits = ""
         if (pendingOp == null &&
             storedOperand == null &&
-            raw.length == 4 &&
-            raw.all { it in '0'..'9' }
+            candidate.length == 4 &&
+            candidate.all { it in '0'..'9' }
         ) {
-            if (onVerifyParentPin(raw)) {
-                return
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            if (nowElapsed >= pinLockedUntilElapsedMs) {
+                if (onVerifyParentPin(candidate)) {
+                    failedPinAttempts = 0
+                    pinLockedUntilElapsedMs = 0L
+                    return
+                }
+                failedPinAttempts++
+                if (failedPinAttempts >= 5) {
+                    pinLockedUntilElapsedMs = nowElapsed + 30_000L
+                    failedPinAttempts = 0
+                    onPinBruteForceAttempt()
+                }
             }
+            resetOnNextDigit = true
+            return
         }
         val left = storedOperand ?: return
         val op = pendingOp ?: return
@@ -144,6 +170,7 @@ fun StealthCalculatorScreen(
 
     fun onClearAll() {
         display = "0"
+        rawPinDigits = ""
         expressionLine = ""
         storedOperand = null
         pendingOp = null
@@ -153,8 +180,12 @@ fun StealthCalculatorScreen(
     fun onBackspace() {
         if (display == "Error" || resetOnNextDigit) {
             display = "0"
+            rawPinDigits = ""
             resetOnNextDigit = false
             return
+        }
+        if (rawPinDigits.isNotEmpty()) {
+            rawPinDigits = rawPinDigits.dropLast(1)
         }
         display = if (display.length <= 1 || (display.length == 2 && display.startsWith("-"))) {
             "0"
@@ -164,12 +195,14 @@ fun StealthCalculatorScreen(
     }
 
     fun onPercent() {
+        rawPinDigits = ""
         val current = display.toDoubleOrNull() ?: return
         display = formatResult(current / 100.0)
         resetOnNextDigit = true
     }
 
     fun onToggleSign() {
+        rawPinDigits = ""
         if (display == "0" || display == "Error") return
         display = if (display.startsWith("-")) display.drop(1) else "-$display"
     }

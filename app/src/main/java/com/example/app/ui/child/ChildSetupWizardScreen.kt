@@ -205,8 +205,7 @@ fun ChildSetupWizardScreen(
             }
             ChildPermissionType.BATTERY_OPTIMIZATION -> {
                 launchBatteryOptimizationIntent(context) { intent ->
-                    runCatching { activityLauncher.launch(intent) }
-                        .onFailure { openAppInfoSettings(context) }
+                    activityLauncher.launch(intent)
                 }
             }
             ChildPermissionType.NOTIFICATIONS -> {
@@ -856,6 +855,7 @@ private fun HoldToFillPermissionCard(
     val haptic = LocalHapticFeedback.current
     val fillAnim = remember { Animatable(if (forceFullBar || item.isGranted) 1f else 0f) }
     var isHolding by remember { mutableStateOf(false) }
+    var launchCoolingDown by remember { mutableStateOf(false) }
 
     LaunchedEffect(forceFullBar, item.isGranted) {
         if (forceFullBar || item.isGranted) {
@@ -874,8 +874,8 @@ private fun HoldToFillPermissionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .pointerInput(item.type, item.isGranted, forceFullBar) {
-                if (item.isGranted || forceFullBar) return@pointerInput
+            .pointerInput(item.type, item.isGranted, forceFullBar, launchCoolingDown) {
+                if (item.isGranted || forceFullBar || launchCoolingDown) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     isHolding = true
@@ -885,19 +885,22 @@ private fun HoldToFillPermissionCard(
                             targetValue = 1f,
                             animationSpec = tween(durationMillis = 520, easing = LinearEasing)
                         )
-                        if (isHolding && !triggeredThisGesture) {
+                        if (isHolding && !triggeredThisGesture && !launchCoolingDown) {
                             triggeredThisGesture = true
+                            launchCoolingDown = true
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             isHolding = false
                             onTriggerLaunch()
-                            delay(250L)
+                            delay(450L)
                             fillAnim.snapTo(0f)
+                            launchCoolingDown = false
                         }
                     }
                     val up = waitForUpOrCancellation()
                     isHolding = false
-                    if (up != null && !triggeredThisGesture) {
+                    if (up != null && !triggeredThisGesture && !launchCoolingDown) {
                         triggeredThisGesture = true
+                        launchCoolingDown = true
                         chargeJob.cancel()
                         scope.launch {
                             fillAnim.animateTo(
@@ -906,8 +909,9 @@ private fun HoldToFillPermissionCard(
                             )
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTriggerLaunch()
-                            delay(250L)
+                            delay(450L)
                             fillAnim.snapTo(0f)
+                            launchCoolingDown = false
                         }
                     } else if (up == null && fillAnim.value < 0.99f) {
                         chargeJob.cancel()

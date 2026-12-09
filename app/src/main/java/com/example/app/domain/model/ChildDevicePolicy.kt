@@ -143,6 +143,7 @@ data class ChildDevicePolicy(
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
+    val lockSequence: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val perAppReelsLimits: Map<String, Int> = emptyMap(),
     val perAppTempUnlockUntilMs: Map<String, Long> = emptyMap(),
@@ -274,12 +275,29 @@ data class ChildDevicePolicy(
         // Only sinkhole all social domains system-wide during active Study Mode, Cut-All Internet,
         // or Daily Limit exhaustion — browser-only `blockSocialWeb` is enforced by BrowserGuardDetector
         // so native apps (like YouTube) remain unrestricted at full speed when permitted.
-        if (studyModeEnabled ||
-            scheduleStudyActive ||
-            cutAllSocialInternet ||
-            dailyReelsCount >= reelsLimit
-        ) {
+        if (cutAllSocialInternet || dailyReelsCount >= reelsLimit) {
             domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS)
+        } else if (studyModeEnabled || scheduleStudyActive) {
+            val internetBlocked = effectiveInternetBlockedPackages()
+            val tempUnlockedDomains = activeTempUnlockedPackages(nowMs)
+                .filter { pkg ->
+                    pkg !in internetBlocked &&
+                        !isReelsLimitExceededForApp(pkg, dailyReelsCount, perAppReelsCount)
+                }
+                .flatMap { pkg -> BlockedDomainsCatalog.domainsForPackage(pkg) }
+                .toSet()
+            domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains)
+            for ((rawPkg, rawCap) in perAppReelsLimits) {
+                val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
+                if ((perAppReelsCount[canonical] ?: 0) >= rawCap.coerceIn(1, 500)) {
+                    for (alias in SocialAppCatalog.expandWithAliases(setOf(canonical))) {
+                        domains.addAll(BlockedDomainsCatalog.domainsForPackage(alias))
+                    }
+                }
+            }
+            for (pkg in internetBlocked) {
+                domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
+            }
         } else {
             val packagesToBlockWeb = LinkedHashSet<String>()
             packagesToBlockWeb.addAll(effectiveInternetBlockedPackages())

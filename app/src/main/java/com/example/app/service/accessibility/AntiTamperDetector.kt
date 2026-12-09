@@ -265,11 +265,21 @@ object AntiTamperDetector {
         val shortLabels = normalizedTexts.filter { it.length <= 40 }
         val looksLikeNotificationShade = shortLabels.any { text ->
             text == "internet" ||
+                text.startsWith("internet,") ||
+                text.startsWith("wi-fi") ||
                 text == "bluetooth" ||
+                text.startsWith("bluetooth,") ||
                 text == "flashlight" ||
+                text.startsWith("flashlight,") ||
+                text == "mobile data" ||
+                text.startsWith("mobile data,") ||
+                text == "do not disturb" ||
+                text.startsWith("do not disturb,") ||
+                text == "airplane mode" ||
+                text.startsWith("airplane mode,") ||
                 text == "clear all" ||
                 text == "no notifications" ||
-                text == "quick settings"
+                text.contains("quick settings")
         }
 
         val hasPowerOffLabel = shortLabels.any { text ->

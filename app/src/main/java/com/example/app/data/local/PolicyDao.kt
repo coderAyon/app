@@ -37,13 +37,16 @@ interface PolicyDao {
             remote.mindfulBreakUntilMs
         }
 
-        val parentReLockedAfterUnlock = remote.isDeviceLocked && (
+        val useLockSequence = remote.lockSequence > 0L || existing.lockSequence > 0L
+        val parentReLockedAfterUnlock = remote.isDeviceLocked && if (useLockSequence) {
+            remote.lockSequence > existing.lockSequence
+        } else {
             remote.lockUpdatedAt > existing.lockUpdatedAt ||
                 (remote.lockUpdatedAt == 0L &&
                     !existing.isDeviceLocked &&
                     existing.emergencyUnlockedUntilMs == 0L &&
                     remote.updatedAt > existing.updatedAt)
-            )
+        }
         val keepLocalEmergencyUnlock = !parentReLockedAfterUnlock &&
             existing.emergencyUnlockedUntilMs > nowMs &&
             existing.emergencyUnlockedUntilMs > remote.emergencyUnlockedUntilMs
@@ -52,6 +55,7 @@ interface PolicyDao {
             remote.copy(
                 mindfulBreakUntilMs = preservedMindfulBreak,
                 lockUpdatedAt = maxOf(remote.lockUpdatedAt, existing.lockUpdatedAt),
+                lockSequence = maxOf(remote.lockSequence, existing.lockSequence),
                 emergencyUnlockedUntilMs = if (keepLocalEmergencyUnlock) {
                     existing.emergencyUnlockedUntilMs
                 } else {
@@ -64,7 +68,8 @@ interface PolicyDao {
 
     @Query(
         "UPDATE policies SET isDeviceLocked = :locked, emergencyUnlockedUntilMs = :unlockedUntilMs, " +
-            "lockUpdatedAt = :updatedAt, updatedAt = :updatedAt WHERE id = :id"
+            "lockUpdatedAt = CASE WHEN :updatedAt > lockUpdatedAt THEN :updatedAt ELSE lockUpdatedAt END, " +
+            "lockSequence = lockSequence + 1, updatedAt = :updatedAt WHERE id = :id"
     )
     suspend fun updateLockState(
         locked: Boolean,

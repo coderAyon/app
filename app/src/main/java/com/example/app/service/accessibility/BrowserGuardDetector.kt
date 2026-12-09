@@ -3,6 +3,7 @@ package com.example.app.service.accessibility
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.service.vpn.DnsPacketFilter
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -120,7 +121,7 @@ object BrowserGuardDetector {
             "x-rated|xrated|hot\\s+girls?|sexy\\s+girls?|sexy\\s+videos?|" +
             "sex\\s+videos?|hot\\s+sex|hardcore\\s+sex|anal\\s+sex|oral\\s+sex|" +
             "free\\s+sex|watch\\s+sex|naked\\s+girls?|naked\\s+wom[ae]n|adult\\s+videos?|adult\\s+sites?" +
-            ")\\b|(?<![\\$\\d.])69(?![\\d.%])|\\b18\\+(?!\\d))",
+            ")\\b|(?<![\\$\\d.#])69(?![\\d.%])|\\b18\\+(?!\\d))",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -128,6 +129,11 @@ object BrowserGuardDetector {
         pattern = "(?:[?&](?:q|p|query|wd|text|search|search_query|k|keyword|u|url)=)([^&#\\s]+)",
         option = RegexOption.IGNORE_CASE
     )
+    private val BARE_QUERY_PLUS_REGEX = Regex("""(?<=[A-Za-z0-9])\+(?=[A-Za-z0-9])""")
+    private val URL_HOST_PREFIX_REGEX =
+        Regex("""(?:^|\s)(?:www|m|web|mobile)\.[a-z0-9-]{2,}\.[a-z]{2,}(?:[/?#\s]|$)""")
+    private val SEARCH_TAB_TITLE_REGEX =
+        Regex("""(?i)\s[-–—|]\s*(?:google search|bing|duckduckgo|yahoo search|brave search|yandex)\b|at duckduckgo$""")
 
     fun isBrowserOrSearchPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
@@ -153,7 +159,8 @@ object BrowserGuardDetector {
         uiContext: ScreenUiContext,
         policy: ChildDevicePolicy,
         dailyReelsCount: Int,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        perAppReelsCount: Map<String, Int> = emptyMap()
     ): BrowserBlockDecision {
         if (!isBrowserOrSearchPackage(packageName)) {
             return BrowserBlockDecision(blocked = false)
@@ -176,10 +183,10 @@ object BrowserGuardDetector {
         }
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
-        val forceSocialShutdown = policy.studyModeEnabled ||
-            scheduleState.isStudyModeActive ||
+        val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
+        val forceSocialShutdown = studyActive ||
             policy.cutAllSocialInternet ||
-            policy.isAnyReelsLimitExceeded(dailyReelsCount)
+            policy.isAnyReelsLimitExceeded(dailyReelsCount, perAppReelsCount)
         val webShieldActive = policy.dnsFilterEnabled
         val adultFilteringActive = webShieldActive && policy.blockAdultDomains
         val blockSocialWeb = (webShieldActive && policy.blockSocialWeb) || forceSocialShutdown
@@ -194,12 +201,35 @@ object BrowserGuardDetector {
         }
 
         val packageSocialDomains = policy.effectiveInternetBlockedPackages()
-            .plus(policy.effectiveBlockedPackages(scheduleState.isStudyModeActive))
+            .plus(policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, nowMs))
+            .plus(
+                policy.perAppReelsLimits.keys
+                    .map { SocialAppCatalog.canonicalPackageFor(it) }
+                    .filter { policy.isReelsLimitExceededForApp(it, dailyReelsCount, perAppReelsCount) }
+                    .let { SocialAppCatalog.expandWithAliases(it.toSet()) }
+            )
             .flatMap { BlockedDomainsCatalog.domainsForPackage(it) }
             .toSet()
 
+        val tempUnlockedDomains = if (
+            studyActive &&
+            !(webShieldActive && policy.blockSocialWeb) &&
+            !policy.cutAllSocialInternet &&
+            dailyReelsCount < policy.reelsLimit
+        ) {
+            policy.activeTempUnlockedPackages(nowMs)
+                .filter { pkg ->
+                    pkg !in policy.effectiveInternetBlockedPackages() &&
+                        !policy.isReelsLimitExceededForApp(pkg, dailyReelsCount, perAppReelsCount)
+                }
+                .flatMap { BlockedDomainsCatalog.domainsForPackage(it) }
+                .toSet()
+        } else {
+            emptySet()
+        }
+
         val blockedSocialDomains = if (blockSocialWeb) {
-            BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS
+            BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains
         } else {
             packageSocialDomains
         }
@@ -214,12 +244,19 @@ object BrowserGuardDetector {
             return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 
+        val pageSafeAcademicContext = candidateTexts.any {
+            looksLikeSafeAcademicContext(it.lowercase(java.util.Locale.ROOT))
+        }
         val inputSet = uiContext.inputOrUrlTexts.toSet()
 
         for (rawText in candidateTexts) {
             if (rawText.isBlank()) continue
-            val isInputOrUrl = rawText in inputSet || looksLikeUrlString(rawText)
+            val isBreadcrumb = rawText.contains(" › ")
+            val isInputOrUrl = rawText in inputSet || (!isBreadcrumb && looksLikeUrlString(rawText))
             val isCompactHeader = rawText.length <= 140
+            val isQueryOrTitle = rawText in inputSet ||
+                SEARCH_TAB_TITLE_REGEX.containsMatchIn(rawText) ||
+                QUERY_PARAM_REGEX.containsMatchIn(rawText)
 
             // 1. Check hostnames inside URL bars, search suggestions, or explicit URLs (avoid long paragraph false positives)
             if (isInputOrUrl || isCompactHeader) {
@@ -244,7 +281,7 @@ object BrowserGuardDetector {
                             isIncognitoDetected = incognito
                         )
                     }
-                    // Restrict social web blocking to omnibox/URL/navigation strings so article mentions aren't blocked
+                    // Restrict social web blocking to omnibox/direct URL strings so article mentions and SERP breadcrumbs aren't blocked
                     if (isInputOrUrl && blockedSocialDomains.isNotEmpty() && DnsPacketFilter.matchesBlockedDomain(host, blockedSocialDomains)) {
                         return BrowserBlockDecision(
                             blocked = true,
@@ -289,7 +326,11 @@ object BrowserGuardDetector {
                     }
                 }
                 if (adultFilteringActive) {
-                    val matchedTerm = findBlockedAdultQueryTerm(q)
+                    val matchedTerm = findBlockedAdultQueryTerm(
+                        text = q,
+                        allowContextualNsfw = true,
+                        pageSafeAcademicContext = pageSafeAcademicContext
+                    )
                     if (matchedTerm != null) {
                         return BrowserBlockDecision(
                             blocked = true,
@@ -301,8 +342,17 @@ object BrowserGuardDetector {
                 }
             }
 
-            if (adultFilteringActive && (rawText in inputSet || isCompactHeader)) {
-                val directTerm = findBlockedAdultQueryTerm(rawText)
+            if (adultFilteringActive && (rawText in inputSet || isQueryOrTitle || isCompactHeader)) {
+                val hasSearchQuery = QUERY_PARAM_REGEX.containsMatchIn(rawText) ||
+                    rawText.contains("search?", ignoreCase = true)
+                val isDirectArticleUrl = isInputOrUrl && !hasSearchQuery && !rawText.trim().contains(' ')
+                val isSearchTitleOrQuery = SEARCH_TAB_TITLE_REGEX.containsMatchIn(rawText) ||
+                    QUERY_PARAM_REGEX.containsMatchIn(rawText)
+                val directTerm = findBlockedAdultQueryTerm(
+                    text = rawText,
+                    allowContextualNsfw = (rawText in inputSet && !isDirectArticleUrl) || isSearchTitleOrQuery,
+                    pageSafeAcademicContext = pageSafeAcademicContext
+                )
                 if (directTerm != null) {
                     return BrowserBlockDecision(
                         blocked = true,
@@ -317,38 +367,59 @@ object BrowserGuardDetector {
         return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
     }
 
-    private fun findBlockedAdultQueryTerm(text: String): String? {
-        val normalized = if (text.contains("%") || text.contains("+") || text.contains("_")) {
+    private fun findBlockedAdultQueryTerm(
+        text: String,
+        allowContextualNsfw: Boolean = true,
+        pageSafeAcademicContext: Boolean = false
+    ): String? {
+        val spacedPlus = BARE_QUERY_PLUS_REGEX.replace(text, " ")
+        val normalized = if (spacedPlus.contains("%") || spacedPlus.contains("_")) {
             runCatching {
-                URLDecoder.decode(text.replace("+", " "), StandardCharsets.UTF_8.name())
-            }.getOrDefault(text.replace("+", " ")).replace('_', ' ')
+                URLDecoder.decode(spacedPlus.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+            }.getOrDefault(spacedPlus).replace('_', ' ')
         } else {
-            text
+            spacedPlus
         }
         val lower = normalized.lowercase(java.util.Locale.ROOT)
         val isAntiPornography = lower.contains("anti-pornography")
         if (!isAntiPornography) {
             EXPLICIT_HARDCORE_REGEX.find(normalized)?.let { return it.value.trim() }
         }
+        if (!allowContextualNsfw) return null
         val contextualMatch = ADULT_SEARCH_REGEX.find(normalized) ?: return null
-        return if (!looksLikeSafeAcademicContext(lower)) contextualMatch.value.trim() else null
+        return if (!pageSafeAcademicContext && !looksLikeSafeAcademicContext(lower)) {
+            contextualMatch.value.trim()
+        } else {
+            null
+        }
     }
 
     private fun looksLikeUrlString(text: String): Boolean {
-        val lower = text.lowercase()
+        val lower = text.lowercase(java.util.Locale.ROOT).trim()
+        if (lower.length > 500) return false
         return lower.contains("http://") ||
             lower.contains("https://") ||
-            lower.contains("www.") ||
-            lower.contains("m.") ||
-            lower.contains("/") ||
-            lower.contains("search?")
+            lower.contains("search?") ||
+            URL_HOST_PREFIX_REGEX.containsMatchIn(lower)
     }
 
     private fun looksLikeSafeAcademicContext(lowerText: String): Boolean {
         return lowerText.contains("anti-pornography") ||
             lowerText.contains("en.wikipedia.org/wiki/") ||
+            lowerText.contains("en.m.wikipedia.org/wiki/") ||
+            lowerText.contains("wikipedia.org/wiki/") ||
             lowerText.contains("breast cancer") ||
+            lowerText.contains("breast pain") ||
+            lowerText.contains("breast exam") ||
             lowerText.contains("breastfeeding") ||
+            lowerText.contains("healthline.com") ||
+            lowerText.contains("mayoclinic.org") ||
+            lowerText.contains("webmd.com") ||
+            lowerText.contains("magna cum laude") ||
+            lowerText.contains("route #69") ||
+            lowerText.contains("route 69") ||
+            lowerText.contains("highway 69") ||
+            lowerText.contains("interstate 69") ||
             lowerText.contains("chicken breast") ||
             lowerText.contains("turkey breast") ||
             lowerText.contains("duck breast") ||

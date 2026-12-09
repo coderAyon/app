@@ -1,0 +1,145 @@
+package com.example.app.service.accessibility
+
+import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ScheduleRule
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BrowserGuardRegressionTest {
+
+    private val permissivePolicy = ChildDevicePolicy(
+        dnsFilterEnabled = true,
+        blockAdultDomains = true,
+        blockSocialWeb = false,
+        studyModeEnabled = false,
+        cutAllSocialInternet = false,
+        reelsLimit = 100,
+        schedules = ScheduleRule.defaults().map { it.copy(enabled = false) }
+    )
+
+    @Test
+    fun avoidsFalsePositivesOnProseBreadcrumbsAndMedicalPages() {
+        // Time notation "p.m." must not look like .pm domain; fractions "10/12" must not look like URL
+        val timeAndFractionCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf(
+                "Class starts at 4:00 p.m. today",
+                "Quiz score 10/12 recorded",
+                "Highway Route #69 traffic update",
+                "Breast pain symptoms and when to see a doctor"
+            ),
+            classNames = listOf("android.widget.TextView"),
+            inputOrUrlTexts = listOf("https://www.healthline.com/health/breast-pain")
+        )
+        val decision1 = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = timeAndFractionCtx,
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Normal medical/time/route text must not trigger adult block", decision1.blocked)
+
+        // Wikipedia medical page under en.m.wikipedia.org/wiki/ must not be blocked as porn
+        val wikiCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("Breast anatomy - Wikipedia"),
+            classNames = listOf("android.widget.TextView"),
+            inputOrUrlTexts = listOf("en.m.wikipedia.org/wiki/Breast")
+        )
+        val decision2 = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = wikiCtx,
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Wikipedia medical URL must not be blocked", decision2.blocked)
+
+        // Google SERP result breadcrumb "https://www.youtube.com › watch" in webpage body during Study Mode
+        val now = 1_000_000L
+        val studyPolicy = permissivePolicy.copy(studyModeEnabled = true)
+        val serpCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("https://www.youtube.com › watch?v=math_lecture"),
+            classNames = listOf("android.widget.TextView"),
+            inputOrUrlTexts = listOf("www.google.com/search?q=calculus+lecture")
+        )
+        val decision3 = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = serpCtx,
+            policy = studyPolicy,
+            dailyReelsCount = 0,
+            nowMs = now
+        )
+        assertFalse("SERP breadcrumb text in body must not false-trigger social web block", decision3.blocked)
+    }
+
+    @Test
+    fun stillBlocksExplicitAdultQueriesAndRespectsTempUnlockDuringStudyMode() {
+        val adultSearchCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("Google Search"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.google.com/search?q=69+positions")
+        )
+        val adultDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = adultSearchCtx,
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue("Explicit numeric adult query in search URL must stay blocked", adultDecision.blocked)
+        assertTrue(adultDecision.isAdultContent)
+
+        val ageGatedSearchCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/search_box_text"),
+            textsAndDescriptions = listOf("18+ web series"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("18+ web series")
+        )
+        val ageDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ageGatedSearchCtx,
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue("Explicit 18+ search query must stay blocked", ageDecision.blocked)
+        assertTrue(ageDecision.isAdultContent)
+
+        val now = 2_000_000L
+        val studyPolicy = permissivePolicy.copy(
+            studyModeEnabled = true,
+            blockSocialWeb = false,
+            perAppTempUnlockUntilMs = mapOf("com.google.android.youtube" to now + 60_000L)
+        )
+        val unlockedYtCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("YouTube"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://m.youtube.com/watch?v=123")
+        )
+        val ytDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = unlockedYtCtx,
+            policy = studyPolicy,
+            dailyReelsCount = 0,
+            nowMs = now
+        )
+        assertFalse("Temp-unlocked YouTube should open in browser during Study Mode", ytDecision.blocked)
+
+        val nonUnlockedIgCtx = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("Instagram"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("https://www.instagram.com/")
+        )
+        val igDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = nonUnlockedIgCtx,
+            policy = studyPolicy,
+            dailyReelsCount = 0,
+            nowMs = now
+        )
+        assertTrue("Non-unlocked Instagram stays blocked in browser during Study Mode", igDecision.blocked)
+    }
+}

@@ -63,6 +63,9 @@ class OverlayLockManager(
     private var pendingMode: LockOverlayMode? = null
 
     @Volatile
+    private var overlaySeq: Long = 0L
+
+    @Volatile
     private var activeOverlayTargetKey: String = ""
 
     @Volatile
@@ -285,21 +288,48 @@ class OverlayLockManager(
         }
     }
 
+    fun notifyBonusRequestFailed(errorMessage: String) {
+        mainHandler.post {
+            val statusTv = bonusStatusLabel ?: return@post
+            val actionBtn = bonusActionBtn ?: return@post
+            statusTv.text = errorMessage.ifBlank { "Could not send request. Check internet and retry." }
+            statusTv.setTextColor(Color.parseColor("#EF4444"))
+            statusTv.visibility = View.VISIBLE
+            actionBtn.isEnabled = true
+            actionBtn.alpha = 1f
+            actionBtn.text = "Retry Send Request"
+        }
+    }
+
+    private fun hideSoftKeyboard(anchor: View?) {
+        val view = anchor ?: return
+        runCatching {
+            val imm = appContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            view.clearFocus()
+        }
+    }
+
     fun hideOverlay() {
-        synchronized(stateLock) {
+        val capturedSeq = synchronized(stateLock) {
+            overlaySeq++
             pendingMode = null
+            overlaySeq
         }
         mainHandler.post {
-            val view = synchronized(stateLock) {
-                val existing = rootOverlayView
+            var existingToHide: View? = null
+            synchronized(stateLock) {
+                if (overlaySeq != capturedSeq) return@post
+                existingToHide = rootOverlayView
                 rootOverlayView = null
                 activeMode = null
                 pendingMode = null
                 activeOverlayTargetKey = ""
                 bonusStatusLabel = null
                 bonusActionBtn = null
-                existing
-            } ?: return@post
+            }
+            val view = existingToHide ?: return@post
+            hideSoftKeyboard(view)
             runCatching { windowManager.removeViewImmediate(view) }
         }
     }
@@ -319,7 +349,7 @@ class OverlayLockManager(
         onRequestBonusReels: (Int, String) -> Unit,
         onPinUnlocked: () -> Unit
     ) {
-        synchronized(stateLock) {
+        val capturedSeq = synchronized(stateLock) {
             val existingMode = activeMode ?: pendingMode
             if (existingMode == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
                 return
@@ -327,35 +357,46 @@ class OverlayLockManager(
             if (existingMode == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
                 return
             }
+            overlaySeq++
             pendingMode = mode
+            overlaySeq
         }
 
         mainHandler.post {
             if (!Settings.canDrawOverlays(appContext)) {
-                synchronized(stateLock) { pendingMode = null }
+                synchronized(stateLock) {
+                    if (overlaySeq == capturedSeq) pendingMode = null
+                }
                 return@post
             }
             val shouldAbort = synchronized(stateLock) {
-                val cur = activeMode
-                if (pendingMode != mode && cur != mode) {
-                    true
-                } else if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
-                    true
-                } else if (cur == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+                if (overlaySeq != capturedSeq) {
                     true
                 } else {
-                    rootOverlayView != null && cur == mode && activeOverlayTargetKey == targetKey
+                    val cur = activeMode
+                    if (pendingMode != mode && cur != mode) {
+                        true
+                    } else if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
+                        true
+                    } else if (cur == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+                        true
+                    } else {
+                        rootOverlayView != null && cur == mode && activeOverlayTargetKey == targetKey
+                    }
                 }
             }
             if (shouldAbort) {
                 synchronized(stateLock) {
-                    if (pendingMode == mode && activeMode != mode) pendingMode = null
+                    if (overlaySeq == capturedSeq && pendingMode == mode && activeMode != mode) {
+                        pendingMode = null
+                    }
                 }
                 return@post
             }
 
             synchronized(stateLock) {
                 rootOverlayView?.let { old ->
+                    hideSoftKeyboard(old)
                     runCatching { windowManager.removeViewImmediate(old) }
                     rootOverlayView = null
                     activeMode = null
@@ -365,28 +406,6 @@ class OverlayLockManager(
                 bonusActionBtn = null
             }
 
-            val view = buildOverlayView(
-                mode = mode,
-                badgeText = badgeText,
-                headline = headline,
-                subtitle = subtitle,
-                showReturnHomeButton = showReturnHomeButton,
-                showBonusRequestButton = showBonusRequestButton,
-                bonusUnitIsMinutes = bonusUnitIsMinutes,
-                expandPinByDefault = expandPinByDefault,
-                returnHomeLabel = returnHomeLabel,
-                onReturnHome = {
-                    hideOverlay()
-                    onReturnHome()
-                    navigateHomeFallback()
-                },
-                onRequestBonusReels = onRequestBonusReels,
-                onPinUnlocked = {
-                    hideOverlay()
-                    onPinUnlocked()
-                }
-            )
-
             val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
@@ -395,7 +414,6 @@ class OverlayLockManager(
             }
 
             val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_SECURE
 
             val params = WindowManager.LayoutParams(
@@ -411,6 +429,27 @@ class OverlayLockManager(
             }
 
             runCatching {
+                val view = buildOverlayView(
+                    mode = mode,
+                    badgeText = badgeText,
+                    headline = headline,
+                    subtitle = subtitle,
+                    showReturnHomeButton = showReturnHomeButton,
+                    showBonusRequestButton = showBonusRequestButton,
+                    bonusUnitIsMinutes = bonusUnitIsMinutes,
+                    expandPinByDefault = expandPinByDefault,
+                    returnHomeLabel = returnHomeLabel,
+                    onReturnHome = {
+                        hideOverlay()
+                        onReturnHome()
+                        navigateHomeFallback()
+                    },
+                    onRequestBonusReels = onRequestBonusReels,
+                    onPinUnlocked = {
+                        hideOverlay()
+                        onPinUnlocked()
+                    }
+                )
                 windowManager.addView(view, params)
                 synchronized(stateLock) {
                     rootOverlayView = view
@@ -420,9 +459,13 @@ class OverlayLockManager(
                 }
             }.onFailure {
                 synchronized(stateLock) {
-                    pendingMode = null
-                    activeMode = null
-                    activeOverlayTargetKey = ""
+                    if (overlaySeq == capturedSeq) {
+                        pendingMode = null
+                        activeMode = null
+                        activeOverlayTargetKey = ""
+                    }
+                    bonusStatusLabel = null
+                    bonusActionBtn = null
                 }
             }
         }
@@ -707,6 +750,8 @@ class OverlayLockManager(
                 )
                 setPadding(dp(16), dp(11), dp(16), dp(11))
                 setOnClickListener {
+                    hideSoftKeyboard(noteInput)
+                    hideSoftKeyboard(amountInput)
                     val parsed = amountInput.text?.toString()?.trim()?.toIntOrNull()
                     if (parsed == null || parsed <= 0) {
                         statusTv.text = "Enter a valid number (1-$maxAmount)"
@@ -842,8 +887,8 @@ class OverlayLockManager(
             enteredPin += digit
             refreshDots()
             if (enteredPin.length == 4) {
-                val parentId = preferences.getParentId()
-                val pinHash = preferences.getParentPinHash()
+                val parentId = preferences.getChildParentId()
+                val pinHash = preferences.getChildParentPinHash()
                 val valid = if (pinHash.isNotBlank() && parentId.isNotBlank()) {
                     PinHasher.verifyPin(enteredPin, parentId, pinHash)
                 } else {
@@ -865,8 +910,10 @@ class OverlayLockManager(
                     }
                     errorLabel.setTextColor(Color.parseColor("#EF4444"))
                     enteredPin = ""
-                    mainHandler.postDelayed({
-                        refreshDots(isError = false)
+                    dotsRow.postDelayed({
+                        if (dotsRow.isAttachedToWindow) {
+                            refreshDots(isError = false)
+                        }
                     }, 450L)
                 }
             } else {
@@ -970,6 +1017,7 @@ class OverlayLockManager(
         )
 
         togglePinButton?.setOnClickListener {
+            hideSoftKeyboard(root)
             pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 

@@ -263,7 +263,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         }
                         checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     }
-                } else if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
+                } else if (!protectionPaused && BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
@@ -480,11 +480,17 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun checkForegroundAppLockedOrBlockedAsync(pkg: String) {
-        if (pkg.isBlank() || pkg == packageName || pkg != currentForegroundPackage) return
+        if (pkg.isBlank() || pkg == packageName) return
+        val appObj = application as? GuardianApplication ?: return
+        val prefs = appObj.container.preferences
+        if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive()) return
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             if (!policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
+            if (prefs.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)) {
+                return@launch
+            }
             val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
             if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
@@ -494,8 +500,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
-                    val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-                    if (currentForegroundPackage != pkg && activeRootPkg != pkg) return@post
+                    if (!isPackageInForegroundOrWindow(pkg)) return@post
                     if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
                     stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
@@ -522,6 +527,25 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
             evictBlockedPipIfOpen(policy, now)
         }
+    }
+
+    private fun isPackageInForegroundOrWindow(targetPkg: String): Boolean {
+        if (targetPkg.isBlank()) return false
+        if (currentForegroundPackage == targetPkg) return true
+        val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
+        if (activeRootPkg == targetPkg) return true
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val appWindows = runCatching { windows }.getOrNull().orEmpty()
+        for (win in appWindows) {
+            val root = runCatching { win.root }.getOrNull() ?: continue
+            val winPkg = root.packageName?.toString().orEmpty()
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            if (winPkg == targetPkg) return true
+        }
+        return false
     }
 
     private fun checkBrowserGuardAsync(pkg: String, uiContext: ScreenUiContext) {
@@ -553,6 +577,13 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!decision.blocked) return
 
         mainHandler.post {
+            if (!container.preferences.isProtectionEnabled() ||
+                container.preferences.isContentOverrideActive() ||
+                container.policyEnforcementCoordinator.overlayLockManager.isShowing() ||
+                !isPackageInForegroundOrWindow(pkg)
+            ) {
+                return@post
+            }
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
@@ -950,6 +981,35 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private val audioFocusLock = Any()
+    @Volatile
+    private var activeAudioFocusRequest: Any? = null
+    @Volatile
+    private var activeAudioFocusListener: AudioManager.OnAudioFocusChangeListener? = null
+    @Volatile
+    private var lastPipEvictElapsedMs: Long = 0L
+    private var abandonAudioFocusRunnable: Runnable? = null
+
+    private fun abandonPendingAudioFocus() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val reqToAbandon: Any?
+        val listenerToAbandon: AudioManager.OnAudioFocusChangeListener?
+        synchronized(audioFocusLock) {
+            abandonAudioFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+            abandonAudioFocusRunnable = null
+            reqToAbandon = activeAudioFocusRequest
+            activeAudioFocusRequest = null
+            listenerToAbandon = activeAudioFocusListener
+            activeAudioFocusListener = null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && reqToAbandon is AudioFocusRequest) {
+            runCatching { am.abandonAudioFocusRequest(reqToAbandon) }
+        } else if (listenerToAbandon != null) {
+            @Suppress("DEPRECATION")
+            runCatching { am.abandonAudioFocus(listenerToAbandon) }
+        }
+    }
+
     private fun stopActiveMediaPlayback() {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val now = SystemClock.uptimeMillis()
@@ -959,6 +1019,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0))
             am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0))
         }
+        abandonPendingAudioFocus()
         val listener = AudioManager.OnAudioFocusChangeListener {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -970,22 +1031,25 @@ class GuardianAccessibilityService : AccessibilityService() {
                 )
                 .setOnAudioFocusChangeListener(listener)
                 .build()
-            runCatching { am.requestAudioFocus(req) }
-            serviceScope.launch {
-                delay(900L)
-                runCatching { am.abandonAudioFocusRequest(req) }
+            synchronized(audioFocusLock) {
+                activeAudioFocusRequest = req
+                activeAudioFocusListener = listener
             }
+            runCatching { am.requestAudioFocus(req) }
         } else {
+            synchronized(audioFocusLock) {
+                activeAudioFocusListener = listener
+            }
             @Suppress("DEPRECATION")
             runCatching {
                 am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             }
-            serviceScope.launch {
-                delay(900L)
-                @Suppress("DEPRECATION")
-                runCatching { am.abandonAudioFocus(listener) }
-            }
         }
+        val abandonRunnable = Runnable { abandonPendingAudioFocus() }
+        synchronized(audioFocusLock) {
+            abandonAudioFocusRunnable = abandonRunnable
+        }
+        mainHandler.postDelayed(abandonRunnable, 900L)
     }
 
     private fun stopMediaAndExitToHome(targetPackage: String, sendBackFirst: Boolean) {
@@ -1075,7 +1139,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         mainHandler.post {
             val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap)
             if (offendingPkg.isNotBlank()) {
-                stopActiveMediaPlayback()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed - lastPipEvictElapsedMs >= 2_000L) {
+                    lastPipEvictElapsedMs = nowElapsed
+                    stopActiveMediaPlayback()
+                }
                 dismissPipWindowsForPackages(setOf(offendingPkg))
             }
         }
@@ -1244,6 +1312,12 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun enforceMindfulBreak(untilMs: Long) {
         mainHandler.post {
+            if (!container.preferences.isProtectionEnabled() ||
+                container.preferences.isContentOverrideActive() ||
+                container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
+            ) {
+                return@post
+            }
             performGlobalAction(GLOBAL_ACTION_HOME)
             container.policyEnforcementCoordinator.overlayLockManager.showMindfulBreak(
                 untilMs = untilMs,
@@ -1328,27 +1402,46 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         val rootBudget = if (isBrowserContext) 240 else 110
         val depthLimit = if (isBrowserContext) 24 else MAX_INSPECTED_DEPTH
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val activeRoot = rootInActiveWindow
         collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
         val eventSource = runCatching { event.source }.getOrNull()
-        if (eventSource != null && eventSource != activeRoot) {
-            collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 48, maxDepth = depthLimit, recycleRoot = true)
+        if (eventSource != null) {
+            if (eventSource !== activeRoot) {
+                collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 48, maxDepth = depthLimit, recycleRoot = true)
+            } else if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { eventSource.recycle() }
+            }
         }
 
         if (includeAllWindows) {
             var remainingBudget = if (isBrowserContext) 120 else 80
             runCatching {
                 windows?.forEach { win ->
-                    if (remainingBudget <= 0) return@forEach
                     val winRoot = win.root ?: return@forEach
-                    if (winRoot != activeRoot) {
+                    if (remainingBudget <= 0) {
+                        if (shouldRecycle && winRoot !== activeRoot) {
+                            @Suppress("DEPRECATION")
+                            runCatching { winRoot.recycle() }
+                        }
+                        return@forEach
+                    }
+                    if (winRoot !== activeRoot) {
                         val before = texts.size + viewIds.size
                         collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(50), maxDepth = depthLimit, recycleRoot = true)
                         val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
                         remainingBudget -= delta
+                    } else if (shouldRecycle) {
+                        @Suppress("DEPRECATION")
+                        runCatching { winRoot.recycle() }
                     }
                 }
             }
+        }
+        if (shouldRecycle && activeRoot != null) {
+            @Suppress("DEPRECATION")
+            runCatching { activeRoot.recycle() }
         }
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
@@ -1620,6 +1713,8 @@ class GuardianAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        abandonPendingAudioFocus()
+        mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         super.onDestroy()
     }

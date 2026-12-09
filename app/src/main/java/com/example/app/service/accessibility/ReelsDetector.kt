@@ -104,31 +104,42 @@ class ReelsDetector(
                 it.contains("watch_player") ||
                     it.contains("watch_panel") ||
                     it.contains("watch_list") ||
-                    it.contains("search_edit_text")
+                    it.contains("search_edit_text") ||
+                    it.contains("filter_bar")
             } || texts.any {
                 it == "up next" ||
                     it.contains("watch later") ||
                     it.contains("save to playlist") ||
                     it.contains("search youtube")
-            }
+            } || (texts.any { it == "home" } && texts.any { it == "subscriptions" } &&
+                ids.none { it.contains("reel_watch_player") || it.contains("reel_recycler") })
             SocialApp.FACEBOOK -> texts.any {
                 it.contains("what's on your mind") ||
                     it.contains("create post") ||
                     it == "marketplace" ||
                     it == "friend requests" ||
-                    it.contains("write a comment")
-            }
+                    it.contains("write a comment") ||
+                    it.contains("people you may know")
+            } || (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "menu" } &&
+                ids.none { it.contains("fb_reels") || it.contains("reels_viewer") })
             SocialApp.INSTAGRAM -> ids.any {
                 it.contains("reel_tray") ||
                     it.contains("stories_tray") ||
-                    it.contains("direct_inbox")
+                    it.contains("direct_inbox") ||
+                    it.contains("row_feed_profile") ||
+                    it.contains("feed_tab")
             } || texts.any {
-                it == "your story" || it.contains("send message")
+                it == "your story" ||
+                    it.contains("send message") ||
+                    it.contains("suggested for you") ||
+                    (it == "search and explore" && ids.none { id -> id.contains("clips_") || id.contains("reel_viewer") })
             }
             SocialApp.TIKTOK -> texts.any {
                 it == "edit profile" ||
                     it == "settings and privacy" ||
-                    it == "direct messages"
+                    it == "direct messages" ||
+                    it == "followers" ||
+                    it.contains("follow back")
             }
             else -> false
         }
@@ -291,7 +302,11 @@ class ReelsDetector(
         return when (socialApp) {
             SocialApp.TIKTOK -> {
                 val excluded = texts.any {
-                    it == "edit profile" || it == "settings and privacy" || it == "direct messages"
+                    it == "edit profile" ||
+                        it == "settings and privacy" ||
+                        it == "direct messages" ||
+                        it == "followers" ||
+                        it.contains("follow back")
                 }
                 if (excluded) return false
                 val idMatch = ids.any {
@@ -299,11 +314,10 @@ class ReelsDetector(
                         it.contains("digg") || it.contains("comment") || it.contains("share")
                 }
                 val textMatch = texts.any {
-                    it.contains("for you") || it.contains("following") || it.contains("like") ||
-                        it.contains("comment") || it.contains("share") || it.contains("sound") ||
-                        it.contains("original sound")
+                    it.contains("for you") || it.contains("original sound") ||
+                        (it.contains("comment") && texts.any { t -> t.contains("like") || t.contains("share") })
                 }
-                hasVerticalContainer && (idMatch || textMatch)
+                (hasVerticalContainer || hasVideoSurface) && idMatch && textMatch
             }
 
             SocialApp.INSTAGRAM -> {
@@ -314,15 +328,26 @@ class ReelsDetector(
                         it.contains("clips_") ||
                         it.contains("reel_viewer")
                 }
-                val isStoriesTray = !clipsIdsPresent && ids.any {
-                    it.contains("reel_tray") || it.contains("stories_tray") || it.contains("story_viewer")
-                }
-                if (isStoriesTray) return false
-                val textSignals = listOf("reels", "remix", "original audio", "audio", "like", "comment", "share", "mute", "unmute")
-                val textHits = texts.count { text -> textSignals.any { signal -> text.contains(signal) } }
-                clipsIdsPresent || (hasVerticalContainer && textHits >= 2 && texts.any {
-                    it.contains("reel") || it.contains("audio") || it.contains("remix") || it.contains("mute")
-                })
+                val isNonReelsChrome = !clipsIdsPresent && (
+                    ids.any {
+                        it.contains("reel_tray") ||
+                            it.contains("stories_tray") ||
+                            it.contains("story_viewer") ||
+                            it.contains("row_feed_profile")
+                    } ||
+                        texts.any {
+                            it == "your story" ||
+                                it.contains("suggested for you") ||
+                                it == "search and explore"
+                        }
+                    )
+                if (isNonReelsChrome) return false
+                val hasReelsOverlaySignal = texts.any {
+                    it.contains("original audio") || it.contains("remix")
+                } || (hasVideoSurface && texts.any { it.contains("audio") || it.contains("mute") || it.contains("unmute") })
+                val hasActionCounts = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("comment") || it.contains("share") }
+                clipsIdsPresent || (hasVerticalContainer && hasReelsOverlaySignal && hasActionCounts)
             }
 
             SocialApp.YOUTUBE -> {
@@ -338,31 +363,32 @@ class ReelsDetector(
                         it.contains("reel_progress") ||
                         it.contains("reel_watch_fragment")
                 }
-                val isRegularWatchPage = !idMatch && (
+                val isRegularWatchOrFeed = !idMatch && (
                     ids.any {
                         it.contains("watch_player") ||
                             it.contains("watch_panel") ||
-                            it.contains("watch_list")
+                            it.contains("watch_list") ||
+                            it.contains("filter_bar")
                     } ||
                         texts.any {
                             it == "up next" ||
                                 it.contains("watch later") ||
                                 it.contains("save to playlist")
-                        }
+                        } ||
+                        (texts.any { it == "home" } && texts.any { it == "subscriptions" })
                     )
-                if (isRegularWatchPage) return false
+                if (isRegularWatchOrFeed) return false
                 val hasShortsAction = texts.any {
                     it.contains("remix") ||
                         it.contains("shorts_player") ||
-                        it.contains("subscribe") ||
-                        it.contains("dislike") ||
                         it == "shorts"
                 }
-                val hasEngagement = texts.any { it.contains("remix") || it.contains("dislike") } ||
-                    (texts.any { it.contains("like") } && texts.any {
-                        it.contains("comment") || it.contains("share") || it.contains("subscribe")
-                    })
-                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasShortsAction && hasEngagement)
+                val hasStrictPlayerEngagement = texts.any { it.contains("remix") } ||
+                    (texts.any { it.contains("like") } &&
+                        texts.any { it.contains("dislike") } &&
+                        texts.any { it.contains("comment") || it.contains("share") } &&
+                        texts.any { it.contains("subscribe") })
+                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasShortsAction && hasStrictPlayerEngagement)
             }
 
             SocialApp.FACEBOOK -> {
@@ -372,27 +398,25 @@ class ReelsDetector(
                         it.contains("short_form_video") ||
                         it.contains("reels_viewer")
                 }
-                val isMainFeedComposer = !idMatch && texts.any {
-                    it.contains("what's on your mind") ||
-                        it.contains("create post") ||
-                        it.contains("write a comment") ||
-                        it.contains("people you may know")
-                }
-                if (isMainFeedComposer) return false
-                val hasReelsSignal = texts.any {
-                    it == "reels" ||
-                        it.contains("create reel") ||
+                val isMainFeedChrome = !idMatch && (
+                    texts.any {
+                        it.contains("what's on your mind") ||
+                            it.contains("create post") ||
+                            it.contains("write a comment") ||
+                            it.contains("people you may know")
+                    } ||
+                        (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" })
+                    )
+                if (isMainFeedChrome) return false
+                val hasExplicitReelsSignal = texts.any {
+                    it.contains("create reel") ||
                         it.contains("original audio") ||
-                        it.contains("reels") ||
-                        it == "follow" ||
-                        it == "following" ||
-                        it.contains("audio") ||
                         it.contains("tap to pause") ||
                         it.contains("save reel")
-                }
+                } || (hasVideoSurface && texts.any { it == "reels" })
                 val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
                     texts.any { it.contains("comment") || it.contains("share") || it.contains("send") }
-                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasReelsSignal && hasEngagement)
+                idMatch || ((hasVerticalContainer || hasVideoSurface) && hasExplicitReelsSignal && hasEngagement)
             }
 
             SocialApp.SNAPCHAT -> {
@@ -498,9 +522,7 @@ class ReelsDetector(
         return (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) ||
             indexChangedAcrossEvents ||
             kotlin.math.abs(scrollY) >= 10 ||
-            kotlin.math.abs(scrollDeltaY) >= 10 ||
-            cls.contains("viewpager") ||
-            cls.contains("verticalviewpager")
+            kotlin.math.abs(scrollDeltaY) >= 10
     }
 
     companion object {

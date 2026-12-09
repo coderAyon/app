@@ -261,7 +261,9 @@ fun AlertsAndRequestsSheet(
                 alerts.forEach { alert ->
                     val uniqueKey = alert.id.ifBlank { "${alert.type.name}_${alert.timestamp}_${alert.title}" }
                     key(uniqueKey) {
-                        val dismissState = rememberSwipeToDismissBoxState()
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            positionalThreshold = { totalDistance -> totalDistance * 0.45f }
+                        )
                         LaunchedEffect(dismissState.currentValue) {
                             if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
                                 dismissState.currentValue == SwipeToDismissBoxValue.EndToStart

@@ -95,6 +95,7 @@ fun ParentAuthScreen(
     onCreatePin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onClearPinError: () -> Unit = {},
     onClearPinResetError: () -> Unit = {},
     onBackToRoles: () -> Unit,
     onSignOut: () -> Unit,
@@ -152,7 +153,7 @@ fun ParentAuthScreen(
             .safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        val useFixedPinGateLayout = isPinGate && maxHeight >= 520.dp
+        val useFixedPinGateLayout = isPinGate && maxHeight >= 710.dp
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -501,6 +502,7 @@ fun ParentAuthScreen(
                         errorMessage = uiState.pinError,
                         modifier = if (useFixedPinGateLayout) Modifier.weight(1f) else Modifier,
                         enabled = gateInteractive,
+                        onPinInputChanged = onClearPinError,
                         onPinComplete = onVerifyPin,
                         requireManualSubmit = true,
                         isUnlocked = uiState.isPinUnlockAnimating,
@@ -543,6 +545,7 @@ fun ParentAuthScreen(
                                 initialEmail = uiState.parentEmail,
                                 isLoading = uiState.isResettingPin,
                                 remoteError = uiState.pinResetError,
+                                onClearRemoteError = onClearPinResetError,
                                 onDismiss = {
                                     onClearPinResetError()
                                     showForgotPinDialog = false
@@ -568,6 +571,7 @@ private fun ForgotPinResetDialog(
     initialEmail: String,
     isLoading: Boolean,
     remoteError: String?,
+    onClearRemoteError: () -> Unit = {},
     onDismiss: () -> Unit,
     onSubmit: (email: String, password: String, newPin: String) -> Unit
 ) {
@@ -585,7 +589,10 @@ private fun ForgotPinResetDialog(
         containerColor = SlateCard,
         title = { Text("Reset Parent PIN") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Verify your Firebase account password to set a new 4-digit PIN (automatically syncs to paired child phones).",
                     style = MaterialTheme.typography.bodySmall,
@@ -593,7 +600,7 @@ private fun ForgotPinResetDialog(
                 )
                 OutlinedTextField(
                     value = resetEmail,
-                    onValueChange = { resetEmail = it; localError = null },
+                    onValueChange = { resetEmail = it; localError = null; onClearRemoteError() },
                     label = { Text("Account Email") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -601,7 +608,7 @@ private fun ForgotPinResetDialog(
                 )
                 OutlinedTextField(
                     value = accountPassword,
-                    onValueChange = { accountPassword = it; localError = null },
+                    onValueChange = { accountPassword = it; localError = null; onClearRemoteError() },
                     label = { Text("Account Password") },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -621,6 +628,7 @@ private fun ForgotPinResetDialog(
                     onValueChange = { input ->
                         newPin = input.filter { it.isDigit() }.take(4)
                         localError = null
+                        onClearRemoteError()
                     },
                     label = { Text("New 4-Digit PIN") },
                     singleLine = true,
@@ -633,6 +641,7 @@ private fun ForgotPinResetDialog(
                     onValueChange = { input ->
                         confirmPin = input.filter { it.isDigit() }.take(4)
                         localError = null
+                        onClearRemoteError()
                     },
                     label = { Text("Confirm 4-Digit PIN") },
                     singleLine = true,

@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccessTime
@@ -304,7 +305,7 @@ fun ParentDashboardScreen(
                                     )
                                 }
                                 androidx.compose.animation.AnimatedVisibility(
-                                    visible = uiState.pendingBonusRequests.isNotEmpty() || uiState.securityAlerts.isNotEmpty(),
+                                    visible = uiState.pendingBonusRequests.isNotEmpty() || uiState.hasUnreadAlerts,
                                     enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.5f, animationSpec = tween(180)),
                                     exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.5f, animationSpec = tween(140)),
                                     modifier = Modifier.align(Alignment.TopEnd)
@@ -655,14 +656,14 @@ fun ParentDashboardScreen(
 
     val popupRequest = uiState.selectedExtendRequestForPopup
     if (popupRequest != null) {
+        val liveRequest = uiState.bonusRequests.firstOrNull { it.id == popupRequest.id } ?: popupRequest
         val targetDevice = uiState.pairedDevices
-            .firstOrNull { it.policy.childDeviceId == popupRequest.childDeviceId }
-            ?: uiState.selectedChild
+            .firstOrNull { it.policy.childDeviceId == liveRequest.childDeviceId }
         ExtendRequestDetailDialog(
-            request = popupRequest,
+            request = liveRequest,
             deviceState = targetDevice,
-            isProcessing = popupRequest.id in uiState.processingBonusRequestIds,
-            onRespond = { approved -> onRespondToBonusRequest(popupRequest, approved) },
+            isProcessing = liveRequest.id in uiState.processingBonusRequestIds,
+            onRespond = { approved -> onRespondToBonusRequest(liveRequest, approved) },
             onDismiss = onCloseExtendRequestPopup
         )
     }
@@ -839,6 +840,7 @@ fun ParentDashboardScreen(
             email = uiState.parentEmail,
             isLoading = uiState.isResettingPin,
             remoteError = uiState.pinResetError,
+            onClearRemoteError = onClearPinResetError,
             onDismiss = {
                 onClearPinResetError()
                 showResetPinDialog = false
@@ -862,6 +864,7 @@ private fun ChangeOrResetParentPinDialog(
     email: String,
     isLoading: Boolean,
     remoteError: String?,
+    onClearRemoteError: () -> Unit = {},
     onDismiss: () -> Unit,
     onChangeWithCurrentPin: (currentPin: String, newPin: String) -> Unit,
     onResetWithPassword: (email: String, password: String, newPin: String) -> Unit
@@ -882,15 +885,24 @@ private fun ChangeOrResetParentPinDialog(
         containerColor = SlateCard,
         title = { Text("Reset / Change Parent PIN") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = !usePasswordRecovery,
-                        onClick = { usePasswordRecovery = false; localError = null },
-                        label = { Text("Current PIN") },
+                        onClick = { usePasswordRecovery = false; localError = null; onClearRemoteError() },
+                        label = {
+                            Text(
+                                text = "Current PIN",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricIndigo,
                             selectedLabelColor = Color.White
@@ -898,8 +910,14 @@ private fun ChangeOrResetParentPinDialog(
                     )
                     FilterChip(
                         selected = usePasswordRecovery,
-                        onClick = { usePasswordRecovery = true; localError = null },
-                        label = { Text("Forgot PIN (Password)") },
+                        onClick = { usePasswordRecovery = true; localError = null; onClearRemoteError() },
+                        label = {
+                            Text(
+                                text = "Use Password",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricIndigo,
                             selectedLabelColor = Color.White
@@ -913,6 +931,7 @@ private fun ChangeOrResetParentPinDialog(
                         onValueChange = { input ->
                             currentPin = input.filter { it.isDigit() }.take(4)
                             localError = null
+                            onClearRemoteError()
                         },
                         label = { Text("Current 4-Digit PIN") },
                         singleLine = true,
@@ -923,7 +942,7 @@ private fun ChangeOrResetParentPinDialog(
                 } else {
                     OutlinedTextField(
                         value = accountEmail,
-                        onValueChange = { accountEmail = it; localError = null },
+                        onValueChange = { accountEmail = it; localError = null; onClearRemoteError() },
                         label = { Text("Account Email") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -931,7 +950,7 @@ private fun ChangeOrResetParentPinDialog(
                     )
                     OutlinedTextField(
                         value = accountPassword,
-                        onValueChange = { accountPassword = it; localError = null },
+                        onValueChange = { accountPassword = it; localError = null; onClearRemoteError() },
                         label = { Text("Account Password") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -953,6 +972,7 @@ private fun ChangeOrResetParentPinDialog(
                     onValueChange = { input ->
                         newPin = input.filter { it.isDigit() }.take(4)
                         localError = null
+                        onClearRemoteError()
                     },
                     label = { Text("New 4-Digit PIN") },
                     singleLine = true,
@@ -965,6 +985,7 @@ private fun ChangeOrResetParentPinDialog(
                     onValueChange = { input ->
                         confirmPin = input.filter { it.isDigit() }.take(4)
                         localError = null
+                        onClearRemoteError()
                     },
                     label = { Text("Confirm New PIN") },
                     singleLine = true,
@@ -1280,7 +1301,9 @@ private fun ExtendRequestDetailDialog(
                 .padding(horizontal = 18.dp)
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Header with top-right Cross (X) close icon button

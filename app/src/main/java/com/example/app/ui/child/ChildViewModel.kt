@@ -120,6 +120,9 @@ class ChildViewModel(
         if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(appContext) }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { firebaseRepository.flushPendingRemoteUnlinks() }
+        }
         viewModelScope.launch {
             while (true) {
                 delay(60_000L)
@@ -138,6 +141,7 @@ class ChildViewModel(
                                 pairingError = null,
                                 inSetupReview = false,
                                 isRequestingBonus = false,
+                                latestBonusStatus = null,
                                 bonusRequestMessage = null,
                                 pinDialogError = null,
                                 justPairedRevealPending = false
@@ -184,34 +188,37 @@ class ChildViewModel(
                 }
         }
         viewModelScope.launch {
-            var lastSubmittedAt = 0L
             preferences.childPairedFlow
                 .flatMapLatest { paired ->
                     if (!paired) {
+                        lastReelsBonusSubmittedAtMs = System.currentTimeMillis()
                         flowOf(null)
                     } else {
                         firebaseRepository.observeChildLatestBonusRequest(
-                            preferences.getOrCreateChildDeviceId()
+                            childDeviceId = preferences.getOrCreateChildDeviceId(),
+                            requestTypeFilter = BonusRequestType.REELS_EXTENSION
                         )
                     }
                 }
                 .collect { req ->
                     if (req == null) return@collect
+                    if (req.requestType != BonusRequestType.REELS_EXTENSION) return@collect
                     if (req.status == BonusRequestStatus.PENDING) {
-                        lastSubmittedAt = maxOf(lastSubmittedAt, req.createdAt)
+                        lastReelsBonusSubmittedAtMs = minOf(
+                            lastReelsBonusSubmittedAtMs.takeIf { it > 0L } ?: req.createdAt,
+                            req.createdAt
+                        )
                         _transientState.update {
                             it.copy(
                                 latestBonusStatus = BonusRequestStatus.PENDING,
                                 bonusRequestMessage = "Request sent to Parent!"
                             )
                         }
-                    } else if (req.resolvedAt >= lastSubmittedAt || req.createdAt >= lastSubmittedAt) {
+                    } else if (req.createdAt >= lastReelsBonusSubmittedAtMs - 5_000L ||
+                        req.resolvedAt >= lastReelsBonusSubmittedAtMs
+                    ) {
                         val statusMsg = if (req.status == BonusRequestStatus.APPROVED) {
-                            if (req.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
-                                "Approved! +${req.requestedMinutes} min access granted."
-                            } else {
-                                "Approved! +${req.requestedReels} extra Reels granted."
-                            }
+                            "Approved! +${req.requestedReels} extra Reels granted."
                         } else {
                             "Parent rejected your request."
                         }
@@ -369,12 +376,43 @@ class ChildViewModel(
         runCatching { GuardianForegroundService.start(appContext) }
     }
 
+    @Volatile
+    private var lastReelsBonusSubmittedAtMs: Long = System.currentTimeMillis()
+    @Volatile
+    private var failedPinAttempts: Int = 0
+    @Volatile
+    private var pinLockedUntilElapsedMs: Long = 0L
+
     fun verifyParentPin(enteredPin: String): Boolean {
-        val parentId = preferences.getParentId()
-        val expectedHash = preferences.getParentPinHash()
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nowElapsed < pinLockedUntilElapsedMs) {
+            val secs = ((pinLockedUntilElapsedMs - nowElapsed + 999L) / 1000L).coerceAtLeast(1L)
+            _transientState.update {
+                it.copy(pinDialogError = "Too many attempts. Try again in ${secs}s")
+            }
+            return false
+        }
+        val parentId = preferences.getChildParentId()
+        val expectedHash = preferences.getChildParentPinHash()
         val ok = PinHasher.verifyPin(enteredPin, parentId, expectedHash)
+        if (ok) {
+            failedPinAttempts = 0
+            pinLockedUntilElapsedMs = 0L
+        } else {
+            failedPinAttempts++
+            if (failedPinAttempts >= 5) {
+                pinLockedUntilElapsedMs = nowElapsed + 30_000L
+                failedPinAttempts = 0
+            }
+        }
         _transientState.update {
-            it.copy(pinDialogError = if (ok) null else "Incorrect 4-digit Parent PIN")
+            it.copy(
+                pinDialogError = when {
+                    ok -> null
+                    pinLockedUntilElapsedMs > nowElapsed -> "Too many wrong PINs. Wait 30s"
+                    else -> "Incorrect 4-digit Parent PIN"
+                }
+            )
         }
         return ok
     }
@@ -428,9 +466,12 @@ class ChildViewModel(
         val boundedReels = requestedReels.coerceIn(1, 200)
         val snapshotState = uiState.value
         val policy = snapshotState.policy
-        val targetPackage = policy
-            ?.firstExceededCustomPackage(snapshotState.perAppReelsCount)
-            .orEmpty()
+        val globalExceeded = snapshotState.dailyReelsCount >= (policy?.reelsLimit ?: 100)
+        val targetPackage = if (globalExceeded) {
+            ""
+        } else {
+            policy?.firstExceededCustomPackage(snapshotState.perAppReelsCount).orEmpty()
+        }
         val canonicalPkg = if (targetPackage.isNotBlank()) {
             SocialAppCatalog.canonicalPackageFor(targetPackage)
         } else {
@@ -457,7 +498,14 @@ class ChildViewModel(
         }
 
         viewModelScope.launch {
-            _transientState.update { it.copy(isRequestingBonus = true) }
+            val submitTs = System.currentTimeMillis()
+            lastReelsBonusSubmittedAtMs = submitTs
+            _transientState.update {
+                it.copy(
+                    isRequestingBonus = true,
+                    bonusRequestMessage = null
+                )
+            }
             val screenSnapshot = runCatching {
                 withContext(Dispatchers.IO) { usageStatsCollector.collectTodayScreenTime() }
             }.getOrNull()
@@ -493,6 +541,7 @@ class ChildViewModel(
                 _transientState.update {
                     it.copy(
                         isRequestingBonus = false,
+                        latestBonusStatus = null,
                         bonusRequestMessage = err.localizedMessage ?: "Failed to send request"
                     )
                 }
@@ -501,7 +550,7 @@ class ChildViewModel(
     }
 
     fun clearBonusRequestMessage() {
-        _transientState.update { it.copy(bonusRequestMessage = null) }
+        _transientState.update { it.copy(bonusRequestMessage = null, latestBonusStatus = null) }
     }
 
     private fun buildPermissionList(): List<PermissionCheckItem> {

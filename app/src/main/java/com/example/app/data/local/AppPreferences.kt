@@ -168,8 +168,118 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_CHILD_DEVICE_NAME, name).apply()
     }
 
+    fun getChildParentId(): String {
+        val dedicated = prefs.getString(KEY_CHILD_PARENT_ID, "") ?: ""
+        if (dedicated.isNotBlank()) return dedicated
+        return if (prefs.getBoolean(KEY_CHILD_PAIRED, false)) {
+            prefs.getString(KEY_PARENT_ID, "") ?: ""
+        } else {
+            ""
+        }
+    }
+
+    fun setChildParentId(parentId: String) {
+        prefs.edit().putString(KEY_CHILD_PARENT_ID, parentId).apply()
+        _childPairedFlow.value = readChildPaired()
+    }
+
+    fun getChildParentPinHash(): String {
+        val dedicated = prefs.getString(KEY_CHILD_PARENT_PIN_HASH, "") ?: ""
+        if (dedicated.isNotBlank()) return dedicated
+        return if (prefs.getBoolean(KEY_CHILD_PAIRED, false)) {
+            prefs.getString(KEY_PARENT_PIN_HASH, "") ?: ""
+        } else {
+            ""
+        }
+    }
+
+    fun setChildParentPinHash(hash: String) {
+        prefs.edit().putString(KEY_CHILD_PARENT_PIN_HASH, hash).apply()
+    }
+
+    fun markLocalEmergencyUnlock(untilMs: Long, setAtMs: Long = System.currentTimeMillis()) = synchronized(PREFS_LOCK) {
+        prefs.edit()
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_UNTIL, untilMs)
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, setAtMs)
+            .apply()
+    }
+
+    fun clearLocalEmergencyUnlock() = synchronized(PREFS_LOCK) {
+        prefs.edit()
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_UNTIL, 0L)
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, 0L)
+            .apply()
+    }
+
+    fun isLocalEmergencyUnlockActive(
+        policyLocked: Boolean,
+        policyLockUpdatedAt: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(PREFS_LOCK) {
+        val untilMs = prefs.getLong(KEY_LOCAL_EMERGENCY_UNLOCK_UNTIL, 0L)
+        if (untilMs <= nowMs) return false
+        val setAtMs = prefs.getLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, 0L)
+        if (policyLocked && setAtMs > 0L && policyLockUpdatedAt > setAtMs + 2_000L) {
+            return false
+        }
+        return true
+    }
+
+    fun resolveAnchoredTempUnlockUntilMs(
+        childId: String,
+        canonicalPkg: String,
+        grantToken: String,
+        fallbackUntilMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long = synchronized(PREFS_LOCK) {
+        if (childId.isBlank() || canonicalPkg.isBlank() || grantToken.isBlank()) return fallbackUntilMs
+        val durationMs = grantToken.substringAfterLast(':', "").toLongOrNull() ?: return fallbackUntilMs
+        if (durationMs <= 0L) return fallbackUntilMs
+        val prefKey = "$KEY_ANCHORED_TEMP_UNLOCK_PREFIX${childId}_$canonicalPkg"
+        val stored = prefs.getString(prefKey, "").orEmpty()
+        val storedToken = stored.substringBefore('|', "")
+        val storedUntil = stored.substringAfter('|', "").toLongOrNull() ?: 0L
+        if (storedToken == grantToken && storedUntil > 0L) {
+            return storedUntil
+        }
+        val anchoredUntil = nowMs + durationMs.coerceIn(60_000L, 24 * 60 * 60_000L)
+        prefs.edit().putString(prefKey, "$grantToken|$anchoredUntil").apply()
+        return anchoredUntil
+    }
+
+    fun addPendingRemoteUnlink(childId: String) = synchronized(PREFS_LOCK) {
+        if (childId.isBlank()) return
+        val existing = getPendingRemoteUnlinks().toMutableSet()
+        existing.add(childId)
+        val arr = JSONArray()
+        existing.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_PENDING_REMOTE_UNLINKS, arr.toString()).apply()
+    }
+
+    fun getPendingRemoteUnlinks(): Set<String> = synchronized(PREFS_LOCK) {
+        val raw = prefs.getString(KEY_PENDING_REMOTE_UNLINKS, null) ?: return emptySet()
+        runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun removePendingRemoteUnlink(childId: String) = synchronized(PREFS_LOCK) {
+        if (childId.isBlank()) return
+        val existing = getPendingRemoteUnlinks().toMutableSet()
+        if (!existing.remove(childId)) return
+        val arr = JSONArray()
+        existing.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_PENDING_REMOTE_UNLINKS, arr.toString()).apply()
+    }
+
     private fun readChildPaired(): Boolean =
-        getParentId().isNotBlank() && prefs.getBoolean(KEY_CHILD_PAIRED, false)
+        getChildParentId().isNotBlank() && prefs.getBoolean(KEY_CHILD_PAIRED, false)
 
     fun isChildPaired(): Boolean = readChildPaired()
 
@@ -355,10 +465,12 @@ class AppPreferences(context: Context) {
 
     fun clearChildBinding() = synchronized(PREFS_LOCK) {
         prefs.edit()
-            .remove(KEY_PARENT_ID)
-            .remove(KEY_PARENT_PIN_HASH)
+            .remove(KEY_CHILD_PARENT_ID)
+            .remove(KEY_CHILD_PARENT_PIN_HASH)
             .remove(KEY_CHILD_DEVICE_ID)
             .remove(KEY_CHILD_DEVICE_NAME)
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_UNTIL, 0L)
+            .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, 0L)
             .putBoolean(KEY_CHILD_PAIRED, false)
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
@@ -401,7 +513,7 @@ class AppPreferences(context: Context) {
                 .remove("$KEY_KNOWN_DEVICE_NAMES_PREFIX$prevParentId")
         }
         editor.apply()
-        _childPairedFlow.value = false
+        _childPairedFlow.value = readChildPaired()
         _roleFlow.value = AppRole.UNASSIGNED
     }
 
@@ -792,6 +904,28 @@ class AppPreferences(context: Context) {
         _dismissedAlertsVersionFlow.value = System.nanoTime()
     }
 
+    fun getAlertsSeenAtMs(parentId: String): Long {
+        if (parentId.isBlank()) return 0L
+        return prefs.getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
+    }
+
+    fun observeAlertsSeenAtMs(parentId: String): Flow<Long> {
+        if (parentId.isBlank()) return _dismissedAlertsVersionFlow.map { 0L }
+        return _dismissedAlertsVersionFlow.map { getAlertsSeenAtMs(parentId) }
+    }
+
+    fun setAlertsSeenAtMs(parentId: String, seenAtMs: Long) {
+        synchronized(PREFS_LOCK) {
+            if (parentId.isBlank()) return
+            val current = prefs.getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
+            if (seenAtMs <= current) return
+            prefs.edit()
+                .putLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", seenAtMs)
+                .apply()
+        }
+        _dismissedAlertsVersionFlow.value = System.nanoTime()
+    }
+
     private fun decodeCsvSet(csv: String): Set<String> =
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -826,12 +960,19 @@ class AppPreferences(context: Context) {
         private const val KEY_PROTECTION_ENABLED = "protection_enabled"
         private const val KEY_CHILD_PARENT_NICKNAME = "child_parent_nickname"
         private const val KEY_CHILD_PARENT_AVATAR = "child_parent_avatar"
+        private const val KEY_CHILD_PARENT_ID = "child_parent_id"
+        private const val KEY_CHILD_PARENT_PIN_HASH = "child_parent_pin_hash"
+        private const val KEY_LOCAL_EMERGENCY_UNLOCK_UNTIL = "local_emergency_unlock_until_ms"
+        private const val KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT = "local_emergency_unlock_set_at_ms"
+        private const val KEY_ANCHORED_TEMP_UNLOCK_PREFIX = "anchored_temp_unlock_"
+        private const val KEY_PENDING_REMOTE_UNLINKS = "pending_remote_unlinks"
         private const val KEY_CACHED_DEVICES_PREFIX = "cached_paired_devices_"
         private const val KEY_KNOWN_DEVICE_NAMES_PREFIX = "known_device_names_"
         private const val KEY_KNOWN_DEVICES_INIT_PREFIX = "known_devices_init_"
         private const val KEY_PARENT_ACTIVITY_ALERTS_PREFIX = "parent_activity_alerts_"
         private const val KEY_DISMISSED_ALERT_KEYS_PREFIX = "dismissed_alert_keys_"
         private const val KEY_ALERTS_CLEARED_AT_PREFIX = "alerts_cleared_at_"
+        private const val KEY_ALERTS_SEEN_AT_PREFIX = "alerts_seen_at_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

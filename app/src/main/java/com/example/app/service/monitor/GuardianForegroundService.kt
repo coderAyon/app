@@ -251,7 +251,7 @@ class GuardianForegroundService : Service() {
 
                         com.example.app.domain.model.ChildPolicySyncEvent.UnlinkedByParent -> {
                             container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = false)
-                            stopSelfWithCleanup()
+                            stop(applicationContext)
                         }
                     }
                 }
@@ -470,8 +470,11 @@ class GuardianForegroundService : Service() {
             packageChangeReceiverRegistered = false
         }
         synchronized(bindLock) {
+            bindGeneration++
             if (activeInstance === this) {
                 activeInstance = null
+                isBound = false
+                isBinding = false
             }
         }
         container.presenceManager.stopChildPresence()
@@ -498,15 +501,26 @@ class GuardianForegroundService : Service() {
         @Volatile
         private var isBinding = false
         @Volatile
+        private var bindGeneration = 0L
+        @Volatile
         private var activeInstance: GuardianForegroundService? = null
 
         private val serviceConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 val instance = (service as? LocalBinder)?.getService()
+                var stale = false
                 synchronized(bindLock) {
-                    isBound = instance != null
-                    isBinding = false
-                    activeInstance = instance
+                    if (!isBinding && !isBound) {
+                        stale = true
+                    } else {
+                        isBound = instance != null
+                        isBinding = false
+                        activeInstance = instance
+                    }
+                }
+                if (stale) {
+                    instance?.stopSelfWithCleanup()
+                    return
                 }
                 instance?.ensureMonitoringActive()
             }
@@ -550,10 +564,15 @@ class GuardianForegroundService : Service() {
             val appCtx = context.applicationContext
             clearAllAppNotifications(appCtx)
             synchronized(bindLock) {
-                if (isBound || isBinding) {
-                    activeInstance?.ensureMonitoringActive()
+                val currentInstance = activeInstance
+                if (isBound && currentInstance != null) {
+                    currentInstance.ensureMonitoringActive()
                     return
                 }
+                if (isBinding) {
+                    return
+                }
+                bindGeneration++
                 val bindIntent = Intent(appCtx, GuardianForegroundService::class.java).apply {
                     action = ACTION_LOCAL_BIND
                 }
@@ -580,6 +599,7 @@ class GuardianForegroundService : Service() {
             clearAllAppNotifications(appCtx)
             val svcToStop: GuardianForegroundService?
             synchronized(bindLock) {
+                bindGeneration++
                 if (isBound || isBinding) {
                     runCatching { appCtx.unbindService(serviceConnection) }
                 }

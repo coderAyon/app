@@ -14,8 +14,10 @@ data class ParsedDnsPacket(
 
 object DnsPacketFilter {
 
+    private const val PROTOCOL_TCP = 6
     private const val PROTOCOL_UDP = 17
     private const val DNS_PORT = 53
+    private const val DOT_PORT = 853
 
     fun parseUdpDnsQuery(packet: ByteArray, length: Int): ParsedDnsPacket? {
         if (length < 1) return null
@@ -349,6 +351,131 @@ object DnsPacketFilter {
         }
         if (udpLength % 2 != 0) {
             sum += (udpSegment[udpOffset + udpLength - 1].toInt() and 0xFF) shl 8
+        }
+        while ((sum ushr 16) != 0L) {
+            sum = (sum and 0xFFFF) + (sum ushr 16)
+        }
+        val result = (sum.inv() and 0xFFFF).toInt()
+        return if (result == 0) 0xFFFF else result
+    }
+
+    /**
+     * Builds an immediate TCP RST+ACK packet when Android probes DoT (:853) or falls back to
+     * TCP DNS (:53) against the virtual DNS endpoint so netd falls back to UDP:53 without stalling.
+     */
+    fun buildTcpResetForBlockedProbe(
+        packet: ByteArray,
+        length: Int,
+        targetPorts: Set<Int> = setOf(DNS_PORT, DOT_PORT)
+    ): ByteArray? {
+        if (length < 40) return null
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+        if (version != 4) return null
+        val ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
+        if (ipHeaderLen < 20 || length < ipHeaderLen + 20) return null
+        if ((packet[9].toInt() and 0xFF) != PROTOCOL_TCP) return null
+
+        val tcpStart = ipHeaderLen
+        val flags = packet[tcpStart + 13].toInt() and 0xFF
+        val isSynOnly = (flags and 0x02) != 0 && (flags and 0x10) == 0 && (flags and 0x04) == 0
+        if (!isSynOnly) return null
+
+        val srcPort = ((packet[tcpStart].toInt() and 0xFF) shl 8) or (packet[tcpStart + 1].toInt() and 0xFF)
+        val dstPort = ((packet[tcpStart + 2].toInt() and 0xFF) shl 8) or (packet[tcpStart + 3].toInt() and 0xFF)
+        if (dstPort !in targetPorts) return null
+
+        val seqNum = ((packet[tcpStart + 4].toLong() and 0xFF) shl 24) or
+            ((packet[tcpStart + 5].toLong() and 0xFF) shl 16) or
+            ((packet[tcpStart + 6].toLong() and 0xFF) shl 8) or
+            (packet[tcpStart + 7].toLong() and 0xFF)
+        val ackNum = (seqNum + 1L) and 0xFFFF_FFFFL
+
+        val totalLen = 40
+        val out = ByteArray(totalLen)
+        out[0] = 0x45.toByte()
+        out[1] = 0x00
+        out[2] = ((totalLen ushr 8) and 0xFF).toByte()
+        out[3] = (totalLen and 0xFF).toByte()
+        out[4] = packet[5]
+        out[5] = packet[4]
+        out[6] = 0x40
+        out[7] = 0x00
+        out[8] = 64
+        out[9] = PROTOCOL_TCP.toByte()
+        System.arraycopy(packet, 16, out, 12, 4)
+        System.arraycopy(packet, 12, out, 16, 4)
+
+        val ipSum = computeIpv4Checksum(out, 20)
+        out[10] = ((ipSum ushr 8) and 0xFF).toByte()
+        out[11] = (ipSum and 0xFF).toByte()
+
+        val outTcp = 20
+        out[outTcp] = ((dstPort ushr 8) and 0xFF).toByte()
+        out[outTcp + 1] = (dstPort and 0xFF).toByte()
+        out[outTcp + 2] = ((srcPort ushr 8) and 0xFF).toByte()
+        out[outTcp + 3] = (srcPort and 0xFF).toByte()
+        // Seq = 0
+        out[outTcp + 8] = ((ackNum ushr 24) and 0xFF).toByte()
+        out[outTcp + 9] = ((ackNum ushr 16) and 0xFF).toByte()
+        out[outTcp + 10] = ((ackNum ushr 8) and 0xFF).toByte()
+        out[outTcp + 11] = (ackNum and 0xFF).toByte()
+        out[outTcp + 12] = 0x50.toByte() // data offset 5 words
+        out[outTcp + 13] = 0x14.toByte() // RST + ACK
+        out[outTcp + 14] = 0x00
+        out[outTcp + 15] = 0x00
+
+        val srcIp = out.copyOfRange(12, 16)
+        val dstIp = out.copyOfRange(16, 20)
+        val tcpSum = computeTransportChecksum(
+            protocol = PROTOCOL_TCP,
+            srcIp = srcIp,
+            dstIp = dstIp,
+            segment = out,
+            offset = outTcp,
+            length = 20,
+            checksumFieldOffset = 16
+        )
+        out[outTcp + 16] = ((tcpSum ushr 8) and 0xFF).toByte()
+        out[outTcp + 17] = (tcpSum and 0xFF).toByte()
+        return out
+    }
+
+    private fun computeTransportChecksum(
+        protocol: Int,
+        srcIp: ByteArray,
+        dstIp: ByteArray,
+        segment: ByteArray,
+        offset: Int,
+        length: Int,
+        checksumFieldOffset: Int
+    ): Int {
+        var sum = 0L
+        var ipIdx = 0
+        while (ipIdx + 1 < srcIp.size) {
+            sum += ((srcIp[ipIdx].toInt() and 0xFF) shl 8) or (srcIp[ipIdx + 1].toInt() and 0xFF)
+            ipIdx += 2
+        }
+        ipIdx = 0
+        while (ipIdx + 1 < dstIp.size) {
+            sum += ((dstIp[ipIdx].toInt() and 0xFF) shl 8) or (dstIp[ipIdx + 1].toInt() and 0xFF)
+            ipIdx += 2
+        }
+        sum += protocol
+        sum += length
+
+        var i = 0
+        while (i + 1 < length) {
+            if (i == checksumFieldOffset) {
+                i += 2
+                continue
+            }
+            val word = ((segment[offset + i].toInt() and 0xFF) shl 8) or
+                (segment[offset + i + 1].toInt() and 0xFF)
+            sum += word
+            i += 2
+        }
+        if (length % 2 != 0) {
+            sum += (segment[offset + length - 1].toInt() and 0xFF) shl 8
         }
         while ((sum ushr 16) != 0L) {
             sum = (sum and 0xFFFF) + (sum ushr 16)

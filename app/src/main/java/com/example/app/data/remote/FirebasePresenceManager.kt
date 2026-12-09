@@ -204,9 +204,9 @@ class FirebasePresenceManager {
     }
 
     fun observeChildPresence(childDeviceId: String): Flow<ChildPresence> = callbackFlow {
+        trySend(ChildPresence())
         val db = rootRef()
         if (db == null || childDeviceId.isBlank()) {
-            trySend(ChildPresence())
             awaitClose {}
             return@callbackFlow
         }

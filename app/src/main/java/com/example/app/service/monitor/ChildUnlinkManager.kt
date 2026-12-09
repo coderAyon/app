@@ -57,9 +57,14 @@ class ChildUnlinkManager(
             pendingSyncEventDao.clearAll()
 
             if (deleteRemoteDocument && childId.isNotBlank()) {
-                withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
+                val remoteResult = withTimeoutOrNull(REMOTE_DELETE_TIMEOUT_MS) {
                     firebaseRepository.unlinkChildDevice(childId)
                 }
+                if (remoteResult?.isSuccess != true) {
+                    preferences.addPendingRemoteUnlink(childId)
+                }
+            } else if (childId.isNotBlank()) {
+                preferences.removePendingRemoteUnlink(childId)
             }
         }
     }

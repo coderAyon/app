@@ -54,6 +54,9 @@ import com.example.app.ui.theme.ShieldGuardTheme
 class MainActivity : ComponentActivity() {
 
     private var pendingInviteUrlState by mutableStateOf("")
+    private var pendingInviteSeqState by mutableStateOf(0L)
+    private var pendingSwitchToChildInviteUrlState by mutableStateOf("")
+    private var inviteBannerNoticeState by mutableStateOf<String?>(null)
     private var launchedFromStealthState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,12 +68,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as GuardianApplication).container
         GuardianForegroundService.clearAllAppNotifications(this)
         launchedFromStealthState = AppIconManager.isLaunchedFromStealthAlias(intent)
-        extractInviteUrlFromIntent(intent)?.let { url ->
-            pendingInviteUrlState = url
-            if (container.preferences.getRole() == AppRole.UNASSIGNED) {
-                container.preferences.setRole(AppRole.CHILD)
-            }
-        }
+        handleIncomingInviteIntent(intent, container)
         setContent {
             ShieldGuardTheme {
                 var splashComplete by rememberSaveable { mutableStateOf(launchedFromStealthState) }
@@ -87,9 +85,58 @@ class MainActivity : ComponentActivity() {
                             container = container,
                             activityContext = this,
                             launchedFromStealthAlias = launchedFromStealthState,
-                            initialInviteUrl = pendingInviteUrlState
+                            initialInviteUrl = pendingInviteUrlState,
+                            inviteEventSeq = pendingInviteSeqState,
+                            onConsumeInviteUrl = { pendingInviteUrlState = "" }
                         )
                     }
+                }
+
+                if (pendingSwitchToChildInviteUrlState.isNotBlank()) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { pendingSwitchToChildInviteUrlState = "" },
+                        title = { androidx.compose.material3.Text("Switch to Child Mode?") },
+                        text = {
+                            androidx.compose.material3.Text(
+                                "This invite link pairs a device in Child Mode. Switch this screen to Child Mode and pre-fill the invite link?"
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    val url = pendingSwitchToChildInviteUrlState
+                                    pendingSwitchToChildInviteUrlState = ""
+                                    container.preferences.setRole(AppRole.CHILD)
+                                    pendingInviteUrlState = url
+                                    pendingInviteSeqState++
+                                }
+                            ) {
+                                androidx.compose.material3.Text("Switch & Fill")
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { pendingSwitchToChildInviteUrlState = "" }
+                            ) {
+                                androidx.compose.material3.Text("Stay in Parent Mode")
+                            }
+                        }
+                    )
+                }
+
+                inviteBannerNoticeState?.let { notice ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { inviteBannerNoticeState = null },
+                        title = { androidx.compose.material3.Text("Invite Link") },
+                        text = { androidx.compose.material3.Text(notice) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { inviteBannerNoticeState = null }
+                            ) {
+                                androidx.compose.material3.Text("OK")
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -100,10 +147,26 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         launchedFromStealthState = AppIconManager.isLaunchedFromStealthAlias(intent)
         val container = (application as GuardianApplication).container
-        extractInviteUrlFromIntent(intent)?.let { url ->
-            pendingInviteUrlState = url
-            if (container.preferences.getRole() == AppRole.UNASSIGNED) {
-                container.preferences.setRole(AppRole.CHILD)
+        handleIncomingInviteIntent(intent, container)
+    }
+
+    private fun handleIncomingInviteIntent(intent: Intent?, container: AppContainer) {
+        val url = extractInviteUrlFromIntent(intent) ?: return
+        intent?.data = null
+        val role = container.preferences.getRole()
+        when {
+            container.preferences.isChildPaired() -> {
+                inviteBannerNoticeState = "This child device is already paired to a Parent Console."
+            }
+            role == AppRole.PARENT && container.preferences.getParentId().isNotBlank() -> {
+                pendingSwitchToChildInviteUrlState = url
+            }
+            else -> {
+                if (role == AppRole.UNASSIGNED || role == AppRole.PARENT) {
+                    container.preferences.setRole(AppRole.CHILD)
+                }
+                pendingInviteUrlState = url
+                pendingInviteSeqState++
             }
         }
     }
@@ -121,7 +184,9 @@ private fun ShieldGuardAppRoot(
     container: AppContainer,
     activityContext: ComponentActivity,
     launchedFromStealthAlias: Boolean = false,
-    initialInviteUrl: String = ""
+    initialInviteUrl: String = "",
+    inviteEventSeq: Long = 0L,
+    onConsumeInviteUrl: () -> Unit = {}
 ) {
     val activeRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
     val savedHideMode by container.preferences.childHideAppModeFlow.collectAsStateWithLifecycle()
@@ -167,6 +232,11 @@ private fun ShieldGuardAppRoot(
                         presenceManager = container.presenceManager
                     )
                 )
+                LaunchedEffect(activeRole) {
+                    if (activeRole == AppRole.PARENT) {
+                        parentVm.syncActiveSessionFromAuth()
+                    }
+                }
                 val uiState by parentVm.uiState.collectAsStateWithLifecycle()
 
                 AnimatedContent(
@@ -186,6 +256,7 @@ private fun ShieldGuardAppRoot(
                             onCreatePin = parentVm::createParentPin,
                             onVerifyPin = parentVm::verifyParentPin,
                             onResetPinWithPassword = parentVm::resetPinWithAccountPassword,
+                            onClearPinError = parentVm::clearPinError,
                             onClearPinResetError = parentVm::clearPinResetError,
                             onBackToRoles = parentVm::switchRoleWithoutSignOut,
                             onSignOut = parentVm::signOutAndSwitchRole,
@@ -257,6 +328,26 @@ private fun ShieldGuardAppRoot(
                     )
                 )
                 val uiState by childVm.uiState.collectAsStateWithLifecycle()
+                var stealthUnlocked by rememberSaveable { mutableStateOf(false) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, uiState.stage) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP &&
+                            uiState.stage != ChildScreenStage.SETUP_WIZARD
+                        ) {
+                            stealthUnlocked = false
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                LaunchedEffect(uiState.stage) {
+                    if (uiState.stage == ChildScreenStage.PAIRING) {
+                        stealthUnlocked = false
+                    } else {
+                        onConsumeInviteUrl()
+                    }
+                }
 
                 AnimatedContent(
                     targetState = uiState.stage,
@@ -271,19 +362,28 @@ private fun ShieldGuardAppRoot(
                     when (stage) {
                         ChildScreenStage.PAIRING -> {
                             BackHandler(enabled = !uiState.isPairingLoading) {
+                                onConsumeInviteUrl()
                                 childVm.switchRoleBeforePairing()
                             }
                             ChildPairingScreen(
                                 uiState = uiState,
                                 initialInviteUrl = initialInviteUrl,
-                                onPairSubmitted = childVm::pairWithCodeOrQr,
-                                onBackToRoles = childVm::switchRoleBeforePairing
+                                inviteEventSeq = inviteEventSeq,
+                                onPairSubmitted = { payload ->
+                                    onConsumeInviteUrl()
+                                    childVm.pairWithCodeOrQr(payload)
+                                },
+                                onBackToRoles = {
+                                    onConsumeInviteUrl()
+                                    childVm.switchRoleBeforePairing()
+                                }
                             )
                         }
 
                         ChildScreenStage.SETUP_WIZARD -> {
                             val isReview = container.preferences.isChildSetupComplete()
-                            BackHandler(enabled = isReview) {
+                            val canReturnToProtection = isReview && uiState.allMandatoryGranted
+                            BackHandler(enabled = canReturnToProtection) {
                                 childVm.closeSetupReviewIfAlreadyComplete()
                             }
                             ChildSetupWizardScreen(
@@ -291,7 +391,7 @@ private fun ShieldGuardAppRoot(
                                 onRefreshPermissions = childVm::refreshPermissions,
                                 onCompleteSetup = childVm::completeSetupWizard,
                                 onPairedRevealFinished = childVm::markPairedRevealComplete,
-                                showBackToProtection = isReview,
+                                showBackToProtection = canReturnToProtection,
                                 onBackToProtection = {
                                     childVm.closeSetupReviewIfAlreadyComplete()
                                 }
@@ -299,21 +399,9 @@ private fun ShieldGuardAppRoot(
                         }
 
                         ChildScreenStage.PROTECTED_IDLE -> {
-                            var stealthUnlocked by rememberSaveable { mutableStateOf(false) }
-                            val lifecycleOwner = LocalLifecycleOwner.current
-                            DisposableEffect(lifecycleOwner) {
-                                val observer = LifecycleEventObserver { _, event ->
-                                    if (event == Lifecycle.Event.ON_STOP) {
-                                        stealthUnlocked = false
-                                    }
-                                }
-                                lifecycleOwner.lifecycle.addObserver(observer)
-                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                            }
                             val effectiveHideMode = uiState.policy?.effectiveHideAppMode() ?: savedHideMode
                             val showCalculatorDecoy = !stealthUnlocked &&
-                                effectiveHideMode != HideAppMode.VISIBLE &&
-                                (effectiveHideMode == HideAppMode.STEALTH_CALCULATOR || launchedFromStealthAlias)
+                                (effectiveHideMode != HideAppMode.VISIBLE || launchedFromStealthAlias)
 
                             if (showCalculatorDecoy) {
                                 StealthCalculatorScreen(

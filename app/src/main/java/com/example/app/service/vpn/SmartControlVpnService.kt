@@ -345,6 +345,12 @@ class SmartControlVpnService : VpnService() {
                     if (readBytes < 0) break
                     if (readBytes == 0) continue
 
+                    val tcpRst = DnsPacketFilter.buildTcpResetForBlockedProbe(buffer, readBytes)
+                    if (tcpRst != null) {
+                        writeToTun(tun, output, tcpRst)
+                        continue
+                    }
+
                     val parsed = DnsPacketFilter.parseUdpDnsQuery(buffer, readBytes) ?: continue
                     if (DnsPacketFilter.matchesBlockedDomain(
                             queriedDomain = parsed.queriedDomain,
@@ -465,8 +471,24 @@ class SmartControlVpnService : VpnService() {
     private fun getPreferredUpstreamResolvers(): List<InetAddress> {
         val resolvers = LinkedHashSet<InetAddress>()
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val activeNet = cm?.activeNetwork
-        val linkDns = activeNet?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
+        // Synchronous lookup is needed on the very first intercepted packet; activeNetwork may point
+        // to our own VPN interface once started, so we scan non-VPN networks directly.
+        @Suppress("DEPRECATION")
+        val nonVpnDnsServers = cm?.allNetworks.orEmpty()
+            .asSequence()
+            .filter { net ->
+                val caps = cm?.getNetworkCapabilities(net)
+                caps != null &&
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            }
+            .flatMap { net -> cm?.getLinkProperties(net)?.dnsServers.orEmpty().asSequence() }
+            .toList()
+        val linkDns = if (nonVpnDnsServers.isNotEmpty()) {
+            nonVpnDnsServers
+        } else {
+            cm?.activeNetwork?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
+        }
 
         val ipv4LinkDns = linkDns.filterIsInstance<Inet4Address>()
             .filterNot { isVirtualOrLoopbackAddress(it) }
@@ -588,13 +610,20 @@ class SmartControlVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        val appCtx = applicationContext
+        val shouldUnbind: Boolean
         synchronized(vpnBindLock) {
+            vpnBindGeneration++
             desiredConfig = null
+            shouldUnbind = isVpnBound || isVpnBinding
             isVpnBound = false
             isVpnBinding = false
             if (activeServiceInstance === this) {
                 activeServiceInstance = null
             }
+        }
+        if (shouldUnbind) {
+            runCatching { appCtx.unbindService(vpnConnection) }
         }
         serviceScope.launch(vpnDispatcher) {
             stopVpnTunnelLocked()
@@ -610,8 +639,11 @@ class SmartControlVpnService : VpnService() {
             runCatching { cm?.unregisterNetworkCallback(dnsCacheResetCallback) }
         }
         synchronized(vpnBindLock) {
+            vpnBindGeneration++
             if (activeServiceInstance === this) {
                 activeServiceInstance = null
+                isVpnBound = false
+                isVpnBinding = false
             }
         }
         synchronized(tunWriteLock) {
@@ -624,6 +656,8 @@ class SmartControlVpnService : VpnService() {
             activeUpstreamSockets.clear()
         }
         packetLoopJob?.cancel()
+        _blockedPackagesFlow.value = emptySet()
+        _blockedDomainsFlow.value = emptySet()
         _isVpnRunning.value = false
         serviceScope.cancel()
         vpnExecutor.shutdownNow()
@@ -664,6 +698,8 @@ class SmartControlVpnService : VpnService() {
         @Volatile
         private var isVpnBinding = false
         @Volatile
+        private var vpnBindGeneration = 0L
+        @Volatile
         private var activeServiceInstance: SmartControlVpnService? = null
         @Volatile
         private var desiredConfig: DesiredVpnConfig? = null
@@ -672,11 +708,21 @@ class SmartControlVpnService : VpnService() {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 val instance = (service as? LocalBinder)?.getService()
                 val config: DesiredVpnConfig?
+                var stale = false
                 synchronized(vpnBindLock) {
-                    isVpnBound = instance != null
-                    isVpnBinding = false
-                    activeServiceInstance = instance
-                    config = desiredConfig
+                    if (!isVpnBinding && !isVpnBound) {
+                        stale = true
+                        config = null
+                    } else {
+                        isVpnBound = instance != null
+                        isVpnBinding = false
+                        activeServiceInstance = instance
+                        config = desiredConfig
+                    }
+                }
+                if (stale) {
+                    instance?.stopTunnelAndSelf()
+                    return
                 }
                 if (instance != null && config != null &&
                     (config.blockedPackages.isNotEmpty() || config.blockedDomains.isNotEmpty())
@@ -758,6 +804,7 @@ class SmartControlVpnService : VpnService() {
                     return
                 }
                 if (isVpnBinding) return
+                vpnBindGeneration++
 
                 val bindIntent = Intent(appCtx, SmartControlVpnService::class.java).apply {
                     action = ACTION_LOCAL_BIND
@@ -788,6 +835,7 @@ class SmartControlVpnService : VpnService() {
             clearLegacyVpnNotifications(appCtx)
             val svcToStop: SmartControlVpnService?
             synchronized(vpnBindLock) {
+                vpnBindGeneration++
                 desiredConfig = null
                 if (isVpnBound || isVpnBinding) {
                     runCatching { appCtx.unbindService(vpnConnection) }

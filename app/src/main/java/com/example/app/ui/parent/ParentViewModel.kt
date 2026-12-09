@@ -80,6 +80,7 @@ data class ParentUiState(
     val deviceProfileError: String? = null,
     val processingBonusRequestIds: Set<String> = emptySet(),
     val securityAlerts: List<SecurityAlert> = emptyList(),
+    val hasUnreadAlerts: Boolean = false,
     val bonusRequests: List<BonusRequest> = emptyList(),
     val sevenDayLogs: List<DailyLogPoint> = emptyList(),
     val activeLiveNotification: ParentLiveNotification? = null,
@@ -118,7 +119,16 @@ class ParentViewModel(
     private var deviceIdsSnapshotBeforePair: Set<String> = emptySet()
 
     @Volatile
+    private var latestKnownRemoteDeviceIds: Set<String> = emptySet()
+
+    @Volatile
     private var pairSheetOpenedAtMs: Long = 0L
+
+    @Volatile
+    private var failedPinAttempts: Int = 0
+
+    @Volatile
+    private var pinLockedUntilElapsedMs: Long = 0L
 
     private val remoteDevicesBaseFlow: Flow<List<ChildDeviceDashboardState>> =
         parentIdFlow.flatMapLatest { pid ->
@@ -207,23 +217,33 @@ class ParentViewModel(
         if (pid.isBlank()) flowOf(0L) else preferences.observeAlertsClearedAtMs(pid)
     }.onStart { emit(0L) }
 
+    private val alertsSeenAtFlow: Flow<Long> = parentIdFlow.flatMapLatest { pid ->
+        if (pid.isBlank()) flowOf(0L) else preferences.observeAlertsSeenAtMs(pid)
+    }.onStart { emit(0L) }
+
+    private fun alertDedupeKey(alert: SecurityAlert): String =
+        "${alert.type.name}|${alert.title}|${alert.detail}|${alert.timestamp / 60_000L}"
+
     private val alertsFlow: Flow<List<SecurityAlert>> = combine(
         deviceAlertsFlow,
         parentActivityAlertsFlow,
         dismissedAlertKeysFlow,
         alertsClearedAtFlow
     ) { deviceAlerts, activityAlerts, dismissedKeys, clearedAt ->
-        (activityAlerts + deviceAlerts)
+        val filteredLocal = activityAlerts.filter { clearedAt <= 0L || it.timestamp > clearedAt }
+        (filteredLocal + deviceAlerts)
             .filter { alert ->
-                val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
-                (clearedAt <= 0L || alert.timestamp > clearedAt) &&
-                    alert.id !in dismissedKeys &&
-                    stableKey !in dismissedKeys
+                val stableKey = alertDedupeKey(alert)
+                alert.id !in dismissedKeys && stableKey !in dismissedKeys
             }
             .sortedByDescending { it.timestamp }
-            .distinctBy { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" }
+            .distinctBy { alertDedupeKey(it) }
             .take(40)
     }.onStart { emit(emptyList()) }
+
+    private val alertsWithReadStateFlow: Flow<Pair<List<SecurityAlert>, Long>> =
+        combine(alertsFlow, alertsSeenAtFlow) { alerts, seenAt -> alerts to seenAt }
+            .onStart { emit(emptyList<SecurityAlert>() to 0L) }
 
     private val bonusRequestsFlow: Flow<List<BonusRequest>> = allPairedChildIdsFlow.flatMapLatest { ids ->
         if (ids.isEmpty()) {
@@ -253,16 +273,18 @@ class ParentViewModel(
     val uiState: StateFlow<ParentUiState> = combine(
         _localState,
         remoteDevicesWithPresence,
-        alertsFlow,
+        alertsWithReadStateFlow,
         bonusRequestsFlow,
         sevenDayLogsFlow
-    ) { state, devices, alerts, requests, logs ->
+    ) { state, devices, alertsPair, requests, logs ->
+        val (alerts, seenAtMs) = alertsPair
         val savedSelection = state.selectedChildId.ifBlank { preferences.getSelectedChildId() }
         val effectiveSelection = devices.firstOrNull { it.policy.childDeviceId == savedSelection }
             ?.policy?.childDeviceId
             ?: devices.firstOrNull()?.policy?.childDeviceId.orEmpty()
 
         val hasDevices = effectiveSelection.isNotBlank()
+        val unreadAlerts = !state.showAlertsSheet && alerts.any { it.timestamp > seenAtMs }
         state.copy(
             pairedDevices = devices,
             selectedChildId = effectiveSelection,
@@ -271,6 +293,7 @@ class ParentViewModel(
             showAllDevicesSheet = if (devices.isNotEmpty()) state.showAllDevicesSheet else false,
             editingChildDeviceId = if (hasDevices) state.editingChildDeviceId else null,
             securityAlerts = alerts,
+            hasUnreadAlerts = unreadAlerts,
             bonusRequests = requests,
             sevenDayLogs = logs
         )
@@ -286,17 +309,30 @@ class ParentViewModel(
             var seededForPid = ""
             val seenPendingRequestIds = LinkedHashSet<String>()
             val seenAlertKeys = LinkedHashSet<String>()
-            combine(parentIdFlow, bonusRequestsFlow, alertsFlow) { pid, requests, alerts ->
-                Triple(pid, requests, alerts)
-            }.collect { (pid, requests, alerts) ->
-                if (pid.isBlank()) {
-                    seededForPid = ""
-                    seenPendingRequestIds.clear()
-                    seenAlertKeys.clear()
+            combine(
+                parentIdFlow,
+                _localState.map { it.authStage }.distinctUntilChanged(),
+                bonusRequestsFlow,
+                alertsFlow
+            ) { pid, authStage, requests, alerts ->
+                listOf(pid, authStage, requests, alerts)
+            }.collect { tuple ->
+                val pid = tuple[0] as String
+                val authStage = tuple[1] as ParentAuthStage
+                @Suppress("UNCHECKED_CAST")
+                val requests = tuple[2] as List<BonusRequest>
+                @Suppress("UNCHECKED_CAST")
+                val alerts = tuple[3] as List<SecurityAlert>
+                if (pid.isBlank() || authStage != ParentAuthStage.AUTHENTICATED) {
+                    if (pid.isBlank()) {
+                        seededForPid = ""
+                        seenPendingRequestIds.clear()
+                        seenAlertKeys.clear()
+                    }
                     return@collect
                 }
                 val currentPending = requests.filter { it.status == BonusRequestStatus.PENDING }
-                val currentAlertKeys = alerts.map { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" }
+                val currentAlertKeys = alerts.map { alertDedupeKey(it) }
 
                 if (pid != seededForPid) {
                     seededForPid = pid
@@ -305,29 +341,37 @@ class ParentViewModel(
                     return@collect
                 }
 
+                if (_localState.value.showAlertsSheet && alerts.isNotEmpty()) {
+                    val latestTs = alerts.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+                    preferences.setAlertsSeenAtMs(pid, maxOf(System.currentTimeMillis(), latestTs))
+                }
+
                 val newPending = currentPending.firstOrNull { it.id !in seenPendingRequestIds }
-                currentPending.forEach { seenPendingRequestIds.add(it.id) }
 
                 val now = System.currentTimeMillis()
                 val newAlert = alerts.firstOrNull { alert ->
-                    val k = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
-                    k !in seenAlertKeys && (now - alert.timestamp) < 120_000L
+                    val k = alertDedupeKey(alert)
+                    k !in seenAlertKeys && kotlin.math.abs(now - alert.timestamp) < 5 * 60_000L
                 }
                 currentAlertKeys.forEach { seenAlertKeys.add(it) }
 
                 if (newPending != null) {
+                    seenPendingRequestIds.add(newPending.id)
                     val deviceLabel = newPending.deviceName.ifBlank {
-                        _localState.value.let { st ->
-                            uiState.value.pairedDevices
-                                .firstOrNull { it.policy.childDeviceId == newPending.childDeviceId }
-                                ?.policy?.deviceName
-                        } ?: "Child Device"
+                        uiState.value.pairedDevices
+                            .firstOrNull { it.policy.childDeviceId == newPending.childDeviceId }
+                            ?.policy?.deviceName
+                            ?: "Child Device"
                     }
                     _localState.update {
                         it.copy(activeLiveNotification = ParentLiveNotification.ExtendRequest(newPending, deviceLabel))
                     }
                 } else if (newAlert != null && _localState.value.activeLiveNotification !is ParentLiveNotification.ExtendRequest) {
-                    val deviceLabel = uiState.value.selectedChild?.policy?.deviceName ?: "Child Device"
+                    val matchingDevice = uiState.value.pairedDevices.firstOrNull { dev ->
+                        newAlert.title.contains(dev.policy.deviceName, ignoreCase = true) ||
+                            newAlert.detail.contains(dev.policy.deviceName, ignoreCase = true)
+                    } ?: uiState.value.pairedDevices.singleOrNull() ?: uiState.value.selectedChild
+                    val deviceLabel = matchingDevice?.policy?.deviceName ?: "Child Device"
                     _localState.update {
                         it.copy(activeLiveNotification = ParentLiveNotification.AlertNotice(newAlert, deviceLabel))
                     }
@@ -337,10 +381,14 @@ class ParentViewModel(
 
         viewModelScope.launch {
             pairAutoCloseFlow.collect { devices ->
+                if (devices.isNotEmpty()) {
+                    latestKnownRemoteDeviceIds = devices.map { it.policy.childDeviceId }.toSet()
+                }
                 if (!_localState.value.showPairSheet || devices.isEmpty()) return@collect
                 val newlyPaired = devices.firstOrNull { dev ->
                     dev.policy.childDeviceId !in deviceIdsSnapshotBeforePair &&
-                        (deviceIdsSnapshotBeforePair.isNotEmpty() || dev.policy.updatedAt >= pairSheetOpenedAtMs - 10_000L)
+                        (dev.policy.pairedAt >= pairSheetOpenedAtMs - 300_000L ||
+                            deviceIdsSnapshotBeforePair.isNotEmpty())
                 } ?: return@collect
 
                 deviceIdsSnapshotBeforePair = devices.map { it.policy.childDeviceId }.toSet()
@@ -709,9 +757,17 @@ class ParentViewModel(
 
     fun verifyParentPin(pin: String) {
         if (_localState.value.isAuthLoading || _localState.value.isPinUnlockAnimating) return
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nowElapsed < pinLockedUntilElapsedMs) {
+            val secs = ((pinLockedUntilElapsedMs - nowElapsed + 999L) / 1000L).coerceAtLeast(1L)
+            _localState.update { it.copy(pinError = "Too many attempts. Try again in ${secs}s") }
+            return
+        }
         val pid = _localState.value.parentId.ifBlank { preferences.getParentId() }
         val expected = preferences.getParentPinHash()
         if (PinHasher.verifyPin(pin, pid, expected)) {
+            failedPinAttempts = 0
+            pinLockedUntilElapsedMs = 0L
             triggerPinUnlockTransition()
             return
         }
@@ -722,9 +778,13 @@ class ParentViewModel(
             _localState.update { it.copy(isAuthLoading = true, pinError = null) }
             val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
             if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
+                failedPinAttempts = 0
+                pinLockedUntilElapsedMs = 0L
                 preferences.setParentPinHash(remoteHash)
                 triggerPinUnlockTransition()
             } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
+                failedPinAttempts = 0
+                pinLockedUntilElapsedMs = 0L
                 _localState.update {
                     it.copy(
                         isAuthLoading = false,
@@ -733,10 +793,18 @@ class ParentViewModel(
                     )
                 }
             } else {
+                failedPinAttempts++
+                val lockedMsg = if (failedPinAttempts >= 5) {
+                    pinLockedUntilElapsedMs = android.os.SystemClock.elapsedRealtime() + 30_000L
+                    failedPinAttempts = 0
+                    "Too many wrong PINs. Wait 30s"
+                } else {
+                    "Incorrect 4-digit Parent PIN"
+                }
                 _localState.update {
                     it.copy(
                         isAuthLoading = false,
-                        pinError = "Incorrect 4-digit Parent PIN"
+                        pinError = lockedMsg
                     )
                 }
             }
@@ -762,6 +830,10 @@ class ParentViewModel(
                 )
             }
         }
+    }
+
+    fun clearPinError() {
+        _localState.update { it.copy(pinError = null) }
     }
 
     fun clearPinResetError() {
@@ -875,7 +947,8 @@ class ParentViewModel(
     }
 
     fun openPairSheet() {
-        deviceIdsSnapshotBeforePair = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
+        val currentIds = uiState.value.pairedDevices.map { it.policy.childDeviceId }.toSet()
+        deviceIdsSnapshotBeforePair = if (currentIds.isNotEmpty()) currentIds else latestKnownRemoteDeviceIds
         pairSheetOpenedAtMs = System.currentTimeMillis()
         _localState.update { it.copy(showPairSheet = true, pairingError = null) }
         regeneratePairingCode()
@@ -887,11 +960,15 @@ class ParentViewModel(
 
     fun regeneratePairingCode() {
         val pid = _localState.value.parentId
-        val pinHash = preferences.getParentPinHash()
         if (pid.isBlank()) return
         viewModelScope.launch {
             _localState.update { it.copy(isGeneratingPairCode = true, pairingError = null) }
-            firebaseRepository.generatePairingSession(pid, pinHash)
+            val resolvedPinHash = preferences.getParentPinHash().ifBlank {
+                firebaseRepository.fetchParentPinHash(pid).orEmpty().also { fetched ->
+                    if (fetched.isNotBlank()) preferences.setParentPinHash(fetched)
+                }
+            }
+            firebaseRepository.generatePairingSession(pid, resolvedPinHash)
                 .onSuccess { session ->
                     _localState.update {
                         it.copy(
@@ -1119,6 +1196,11 @@ class ParentViewModel(
     }
 
     fun openAlertsSheet() {
+        val pid = _localState.value.parentId
+        if (pid.isNotBlank()) {
+            val maxAlertTs = uiState.value.securityAlerts.maxOfOrNull { it.timestamp } ?: 0L
+            preferences.setAlertsSeenAtMs(pid, maxOf(System.currentTimeMillis(), maxAlertTs))
+        }
         _localState.update { it.copy(showAlertsSheet = true, activeLiveNotification = null) }
     }
 
@@ -1140,18 +1222,13 @@ class ParentViewModel(
     }
 
     fun dismissLiveNotification() {
-        val current = _localState.value.activeLiveNotification
-        if (current is ParentLiveNotification.AlertNotice) {
-            dismissAlert(current.alert)
-        } else {
-            _localState.update { it.copy(activeLiveNotification = null) }
-        }
+        _localState.update { it.copy(activeLiveNotification = null) }
     }
 
     fun dismissAlert(alert: SecurityAlert) {
         val pid = _localState.value.parentId
         if (pid.isBlank()) return
-        val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+        val stableKey = alertDedupeKey(alert)
         preferences.addDismissedAlertKey(pid, stableKey)
         if (alert.id.isNotBlank()) {
             preferences.addDismissedAlertKey(pid, alert.id)
@@ -1161,7 +1238,7 @@ class ParentViewModel(
         }
         _localState.update { state ->
             val clearBanner = (state.activeLiveNotification as? ParentLiveNotification.AlertNotice)
-                ?.alert?.let { "${it.type.name}|${it.title}|${it.timestamp / 60_000L}" == stableKey } == true
+                ?.alert?.let { alertDedupeKey(it) == stableKey } == true
             if (clearBanner) state.copy(activeLiveNotification = null) else state
         }
         if (alert.id.isNotBlank() && !alert.id.startsWith("link_") && !alert.id.startsWith("unlink_")) {
@@ -1177,8 +1254,16 @@ class ParentViewModel(
     fun clearAllAlerts() {
         val pid = _localState.value.parentId
         if (pid.isBlank()) return
+        val currentAlerts = uiState.value.securityAlerts
+        currentAlerts.forEach { alert ->
+            if (alert.id.isNotBlank()) {
+                preferences.addDismissedAlertKey(pid, alert.id)
+            }
+            preferences.addDismissedAlertKey(pid, alertDedupeKey(alert))
+        }
         val now = System.currentTimeMillis()
         preferences.setAlertsClearedAtMs(pid, now)
+        preferences.setAlertsSeenAtMs(pid, maxOf(now, currentAlerts.maxOfOrNull { it.timestamp } ?: 0L))
         preferences.clearParentActivityAlerts(pid)
         _localState.update {
             it.copy(
@@ -1344,10 +1429,17 @@ class ParentViewModel(
         preferences.setRole(AppRole.UNASSIGNED)
     }
 
+    fun syncActiveSessionFromAuth() {
+        val fresh = initialState()
+        _localState.value = fresh
+        parentIdFlow.value = fresh.parentId
+    }
+
     fun switchRoleWithoutSignOut() {
         authJob?.cancel()
         pinVerifyJob?.cancel()
         pinUnlockJob?.cancel()
+        parentIdFlow.value = ""
         _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
     }

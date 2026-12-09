@@ -107,8 +107,9 @@ class PolicyEnforcementCoordinator(
             childDeviceId = policy.childDeviceId
         )
 
-        if (shouldLockDevice) {
-            if (!lastLockActiveState || !Settings.canDrawOverlays(appContext)) {
+        if (shouldLockDevice && !preferences.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)) {
+            if (!lastLockActiveState || (!Settings.canDrawOverlays(appContext) && now - lastLockScreenTriggerAtMs >= 60_000L)) {
+                lastLockScreenTriggerAtMs = now
                 DeviceAdminHelper.lockNow(appContext)
             }
             if (!overlayLockManager.isShowing() ||
@@ -203,7 +204,9 @@ class PolicyEnforcementCoordinator(
         }
         val now = System.currentTimeMillis()
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
-        if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
+        if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked) &&
+            !preferences.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)
+        ) {
             val scheduleMsg = if (!policy.isDeviceLocked && scheduleState.isBedtimeLocked) {
                 "Bedtime Lock schedule is active. Enter Parent PIN to unlock early."
             } else {
@@ -230,7 +233,7 @@ class PolicyEnforcementCoordinator(
         }
         val fallbackPolicy = ChildDevicePolicy(
             childDeviceId = preferences.getOrCreateChildDeviceId(),
-            parentId = preferences.getParentId(),
+            parentId = preferences.getChildParentId(),
             requirePinAfterBoot = preferences.isRequirePinAfterBootEnabled(),
             blockPowerMenu = preferences.isBlockPowerMenuEnabled()
         )
@@ -308,9 +311,13 @@ class PolicyEnforcementCoordinator(
         bootAlertSentThisSession = false
     }
 
+    @Volatile
+    private var lastLockScreenTriggerAtMs: Long = 0L
+
     fun handleEmergencyPinUnlock(childDeviceId: String) {
         val now = System.currentTimeMillis()
         val unlockedUntil = now + EMERGENCY_UNLOCK_DURATION_MS
+        preferences.markLocalEmergencyUnlock(unlockedUntil, now)
         preferences.grantContentOverrideBypass(EMERGENCY_UNLOCK_DURATION_MS)
         BootPinGuard.markBootUnlocked(appContext, preferences)
         bootAlertSentThisSession = false
@@ -344,7 +351,10 @@ class PolicyEnforcementCoordinator(
         reason: String = "Limit reached",
         targetPackage: String = ""
     ) {
-        if (childDeviceId.isBlank()) return
+        if (childDeviceId.isBlank()) {
+            overlayLockManager.notifyBonusRequestFailed("Device is not paired.")
+            return
+        }
         scope.launch {
             val now = System.currentTimeMillis()
             val canonicalPkg = if (targetPackage.isNotBlank()) {
@@ -396,14 +406,19 @@ class PolicyEnforcementCoordinator(
                 targetAppUsageMs = appUsageMs,
                 watchedReelsCount = watchedCount,
                 currentLimitValue = limitValue
-            )
+            ).onFailure { err ->
+                overlayLockManager.notifyBonusRequestFailed(
+                    err.message ?: "Could not reach Parent right now."
+                )
+            }
         }
     }
 
     fun onLatestBonusRequestUpdated(request: BonusRequest?) {
         request ?: return
         if (request.status == BonusRequestStatus.PENDING) return
-        overlayLockManager.updateBonusRequestDecision(request.status, request.resolvedAt.takeIf { it > 0L } ?: request.createdAt)
+        val decisionTs = maxOf(request.resolvedAt, request.createdAt)
+        overlayLockManager.updateBonusRequestDecision(request.status, decisionTs)
     }
 
     fun requestBonusReels(

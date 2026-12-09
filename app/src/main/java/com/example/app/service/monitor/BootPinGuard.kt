@@ -54,7 +54,9 @@ object BootPinGuard {
         currentBootCount: Int,
         lastVerifiedBootCount: Int,
         lastTriggeredBootCount: Int,
-        protectionEnabled: Boolean = true
+        protectionEnabled: Boolean = true,
+        currentElapsedMs: Long = -1L,
+        lastVerifiedElapsedMs: Long = -1L
     ): Boolean {
         if (!protectionEnabled) return false
         if (role != AppRole.CHILD || !isChildPaired || !isSetupComplete) return false
@@ -62,6 +64,8 @@ object BootPinGuard {
         if (currentBootCount > 0) {
             if (currentBootCount == lastVerifiedBootCount) return false
             if (currentBootCount == lastTriggeredBootCount) return false
+        } else if (currentElapsedMs >= 0L && lastVerifiedElapsedMs > 0L && currentElapsedMs >= lastVerifiedElapsedMs) {
+            return false
         }
         return true
     }
@@ -76,7 +80,9 @@ object BootPinGuard {
             currentBootCount = currentBootCount,
             lastVerifiedBootCount = preferences.getLastVerifiedBootCount(),
             lastTriggeredBootCount = preferences.getLastTriggeredBootCount(),
-            protectionEnabled = preferences.isProtectionEnabled()
+            protectionEnabled = preferences.isProtectionEnabled(),
+            currentElapsedMs = SystemClock.elapsedRealtime(),
+            lastVerifiedElapsedMs = preferences.getLastVerifiedElapsedMs()
         )
         if (shouldTrigger) {
             preferences.markBootPinPending(currentBootCount)

@@ -254,6 +254,7 @@ fun PinEntryPanel(
     isUnlocked: Boolean = false,
     expandVertically: Boolean = false,
     submitButtonText: String = "Slide to Unlock",
+    onPinInputChanged: () -> Unit = {},
     onPinComplete: (String) -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
@@ -386,17 +387,27 @@ fun PinEntryPanel(
                 Spacer(modifier = Modifier.height(if (expandVertically) 12.dp else 14.dp))
             }
 
+            var isSlideUnlockPending by remember { mutableStateOf(false) }
+            LaunchedEffect(isUnlocked, errorMessage) {
+                if (!isUnlocked || !errorMessage.isNullOrBlank()) {
+                    isSlideUnlockPending = false
+                }
+            }
+
             val handleKeyPress: (String) -> Unit = { key ->
-                when (key) {
-                    "CLR" -> pin = ""
-                    "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                    else -> {
-                        if (pin.length < 4) {
-                            val updated = pin + key
-                            pin = updated
-                            if (!requireManualSubmit && updated.length == 4) {
-                                onPinComplete(updated)
-                                pin = ""
+                if (!isSlideUnlockPending) {
+                    onPinInputChanged()
+                    when (key) {
+                        "CLR" -> pin = ""
+                        "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                        else -> {
+                            if (pin.length < 4) {
+                                val updated = pin + key
+                                pin = updated
+                                if (!requireManualSubmit && updated.length == 4) {
+                                    onPinComplete(updated)
+                                    pin = ""
+                                }
                             }
                         }
                     }
@@ -415,7 +426,7 @@ fun PinEntryPanel(
                     PinDialPadGrid(
                         keyHeight = keyHeight,
                         rowGap = rowGap,
-                        enabled = enabled,
+                        enabled = enabled && !isSlideUnlockPending,
                         isUnlocked = isUnlocked,
                         onKeyPress = handleKeyPress
                     )
@@ -424,7 +435,7 @@ fun PinEntryPanel(
                 PinDialPadGrid(
                     keyHeight = 52.dp,
                     rowGap = 9.dp,
-                    enabled = enabled,
+                    enabled = enabled && !isSlideUnlockPending,
                     isUnlocked = isUnlocked,
                     onKeyPress = handleKeyPress
                 )
@@ -438,7 +449,11 @@ fun PinEntryPanel(
                     enabled = enabled,
                     isUnlocked = isUnlocked,
                     promptText = submitButtonText,
-                    onUnlocked = { onPinComplete(pin) }
+                    onUnlockStarted = { isSlideUnlockPending = true },
+                    onUnlocked = { submittedPin ->
+                        isSlideUnlockPending = false
+                        onPinComplete(submittedPin)
+                    }
                 )
             }
 
@@ -472,7 +487,8 @@ private fun SlideToUnlockBar(
     enabled: Boolean,
     isUnlocked: Boolean,
     promptText: String,
-    onUnlocked: () -> Unit
+    onUnlockStarted: () -> Unit = {},
+    onUnlocked: (String) -> Unit
 ) {
     val canSlide = pin.length == 4 && enabled && !isUnlocked
     val density = LocalDensity.current
@@ -490,6 +506,12 @@ private fun SlideToUnlockBar(
     var isDragging by remember { mutableStateOf(false) }
     var showSlideTip by remember { mutableStateOf(false) }
     var unlockTriggered by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canSlide) {
+        if (!canSlide) {
+            isDragging = false
+        }
+    }
 
     LaunchedEffect(isUnlocked, pin, errorMessage, trackWidthPx) {
         if (isUnlocked && trackWidthPx > 0f) {
@@ -558,6 +580,7 @@ private fun SlideToUnlockBar(
                     if (!canSlide) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            if (unlockTriggered) return@detectHorizontalDragGestures
                             isDragging = true
                             showSlideTip = false
                         },
@@ -565,14 +588,16 @@ private fun SlideToUnlockBar(
                             isDragging = false
                             val ratio = dragOffsetPx.value / maxDragPx
                             if (ratio >= 0.78f && !unlockTriggered) {
+                                val submittedPin = pin
                                 unlockTriggered = true
+                                onUnlockStarted()
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     dragOffsetPx.animateTo(
                                         targetValue = maxDragPx,
                                         animationSpec = spring(stiffness = Spring.StiffnessMedium)
                                     )
-                                    onUnlocked()
+                                    onUnlocked(submittedPin)
                                 }
                             } else if (!unlockTriggered) {
                                 showSlideTip = ratio > 0.1f
@@ -589,11 +614,14 @@ private fun SlideToUnlockBar(
                         },
                         onDragCancel = {
                             isDragging = false
-                            scope.launch {
-                                dragOffsetPx.animateTo(0f, tween(200))
+                            if (!unlockTriggered) {
+                                scope.launch {
+                                    dragOffsetPx.animateTo(0f, tween(200))
+                                }
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
+                            if (unlockTriggered) return@detectHorizontalDragGestures
                             change.consume()
                             val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxDragPx)
                             scope.launch {

@@ -298,6 +298,7 @@ fun PairChildSheet(
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
@@ -306,7 +307,11 @@ fun PairChildSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text(if (copiedJustNow) "Copied!" else "Copy Code")
+                        Text(
+                            text = if (copiedJustNow) "Copied!" else "Copy Code",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     Button(

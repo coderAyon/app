@@ -97,9 +97,12 @@ fun BuiltInQrScannerView(
         )
     }
 
+    var permissionRequested by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        permissionRequested = true
         hasCameraPermission = granted
     }
 
@@ -167,12 +170,39 @@ fun BuiltInQrScannerView(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+                val permanentlyDenied = permissionRequested && !hasCameraPermission && run {
+                    var ctx: android.content.Context = context
+                    while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+                        ctx = ctx.baseContext
+                    }
+                    val act = ctx as? android.app.Activity
+                    act != null && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                        act,
+                        Manifest.permission.CAMERA
+                    )
+                }
                 Button(
-                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    onClick = {
+                        if (permanentlyDenied) {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.fromParts("package", context.packageName, null)
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe)
                 ) {
-                    Text("Enable Camera Scanner", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (permanentlyDenied) "Open Camera Settings" else "Enable Camera Scanner",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -189,6 +219,9 @@ fun BuiltInQrScannerView(
     }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var boundPreviewRef by remember { mutableStateOf<Preview?>(null) }
+    var boundAnalysisRef by remember { mutableStateOf<ImageAnalysis?>(null) }
+    var cameraBindError by remember { mutableStateOf<String?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     val scanLock = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val isDisposed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
@@ -204,7 +237,17 @@ fun BuiltInQrScannerView(
     DisposableEffect(Unit) {
         onDispose {
             isDisposed.set(true)
-            runCatching { cameraProviderRef?.unbindAll() }
+            runCatching { boundAnalysisRef?.clearAnalyzer() }
+            val provider = cameraProviderRef
+            val prev = boundPreviewRef
+            val ana = boundAnalysisRef
+            runCatching {
+                if (provider != null && prev != null && ana != null) {
+                    provider.unbind(prev, ana)
+                } else {
+                    provider?.unbindAll()
+                }
+            }
             runCatching { analysisExecutor.shutdown() }
             runCatching { scanner.close() }
         }
@@ -280,12 +323,17 @@ fun BuiltInQrScannerView(
                     if (!isDisposed.get()) {
                         runCatching {
                             cameraProvider.unbindAll()
+                            boundPreviewRef = preview
+                            boundAnalysisRef = imageAnalysis
                             cameraRef = cameraProvider.bindToLifecycle(
                                 lifecycleOwner,
                                 CameraSelector.DEFAULT_BACK_CAMERA,
                                 preview,
                                 imageAnalysis
                             )
+                            cameraBindError = null
+                        }.onFailure { err ->
+                            cameraBindError = err.message ?: "Camera unavailable on this device."
                         }
                     }
                 }, ContextCompat.getMainExecutor(ctx))
@@ -300,6 +348,24 @@ fun BuiltInQrScannerView(
                 .size((height.value * 0.62f).dp)
                 .border(2.dp, EmeraldSafe, RoundedCornerShape(16.dp))
         )
+
+        cameraBindError?.let { errMsg ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color.Black.copy(alpha = 0.82f)
+            ) {
+                Text(
+                    text = errMsg,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
 
         if (cameraRef?.cameraInfo?.hasFlashUnit() == true) {
             IconButton(
