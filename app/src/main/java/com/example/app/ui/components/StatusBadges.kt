@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -34,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -386,83 +386,48 @@ fun PinEntryPanel(
                 Spacer(modifier = Modifier.height(if (expandVertically) 12.dp else 14.dp))
             }
 
-            val rows = listOf(
-                listOf("1", "2", "3"),
-                listOf("4", "5", "6"),
-                listOf("7", "8", "9"),
-                listOf("CLR", "0", "DEL")
-            )
-
-            Column(
-                modifier = Modifier
-                    .then(if (expandVertically) Modifier.weight(1f) else Modifier)
-                    .fillMaxWidth()
-                    .widthIn(max = 280.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-            ) {
-                for (row in rows) {
-                    Row(
-                        modifier = Modifier
-                            .then(
-                                if (expandVertically) {
-                                    Modifier
-                                        .weight(1f, fill = false)
-                                        .heightIn(min = 42.dp, max = 56.dp)
-                                } else {
-                                    Modifier.height(50.dp)
-                                }
-                            )
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        for (key in row) {
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .alpha(if (enabled && !isUnlocked) 1f else 0.45f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = enabled && !isUnlocked) {
-                                        when (key) {
-                                            "CLR" -> pin = ""
-                                            "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                                            else -> {
-                                                if (pin.length < 4) {
-                                                    val updated = pin + key
-                                                    pin = updated
-                                                    if (!requireManualSubmit && updated.length == 4) {
-                                                        onPinComplete(updated)
-                                                        pin = ""
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MidnightSlate,
-                                border = BorderStroke(1.dp, SlateBorder)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (key == "DEL") {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                            contentDescription = "Backspace",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = key,
-                                            fontSize = if (key == "CLR") 12.sp else 19.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (key == "CLR") TextSecondary else TextPrimary
-                                        )
-                                    }
-                                }
+            val handleKeyPress: (String) -> Unit = { key ->
+                when (key) {
+                    "CLR" -> pin = ""
+                    "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                    else -> {
+                        if (pin.length < 4) {
+                            val updated = pin + key
+                            pin = updated
+                            if (!requireManualSubmit && updated.length == 4) {
+                                onPinComplete(updated)
+                                pin = ""
                             }
                         }
                     }
                 }
+            }
+
+            if (expandVertically) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val rowGap = if (maxHeight >= 260.dp) 11.dp else 8.dp
+                    val keyHeight = ((maxHeight - rowGap * 3 - 8.dp) / 4f).coerceIn(46.dp, 68.dp)
+                    PinDialPadGrid(
+                        keyHeight = keyHeight,
+                        rowGap = rowGap,
+                        enabled = enabled,
+                        isUnlocked = isUnlocked,
+                        onKeyPress = handleKeyPress
+                    )
+                }
+            } else {
+                PinDialPadGrid(
+                    keyHeight = 52.dp,
+                    rowGap = 9.dp,
+                    enabled = enabled,
+                    isUnlocked = isUnlocked,
+                    onKeyPress = handleKeyPress
+                )
             }
 
             if (requireManualSubmit) {
@@ -792,6 +757,70 @@ private fun SlideToUnlockBar(
                         tint = TextMuted,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinDialPadGrid(
+    keyHeight: Dp,
+    rowGap: Dp,
+    enabled: Boolean,
+    isUnlocked: Boolean,
+    onKeyPress: (String) -> Unit
+) {
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9"),
+        listOf("CLR", "0", "DEL")
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 300.dp),
+        verticalArrangement = Arrangement.spacedBy(rowGap)
+    ) {
+        for (row in rows) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(keyHeight),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (key in row) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .alpha(if (enabled && !isUnlocked) 1f else 0.45f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = enabled && !isUnlocked) { onKeyPress(key) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(1.dp, SlateBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (key == "DEL") {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                                    contentDescription = "Backspace",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = key,
+                                    fontSize = if (key == "CLR") 12.5.sp else 21.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (key == "CLR") TextSecondary else TextPrimary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
