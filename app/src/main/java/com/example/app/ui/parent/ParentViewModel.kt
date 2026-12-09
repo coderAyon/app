@@ -68,7 +68,9 @@ data class ParentUiState(
     val requiresBiometricUnlock: Boolean = false,
     val isPinUnlockAnimating: Boolean = false,
     val isResettingPin: Boolean = false,
+    val isSendingResetEmail: Boolean = false,
     val pinResetError: String? = null,
+    val resetEmailMessage: String? = null,
     val pairedDevices: List<ChildDeviceDashboardState> = emptyList(),
     val selectedChildId: String = "",
     val pairingSession: PairingCodeSession? = null,
@@ -993,7 +995,7 @@ class ParentViewModel(
     }
 
     fun clearPinResetError() {
-        _localState.update { it.copy(pinResetError = null) }
+        _localState.update { it.copy(pinResetError = null, resetEmailMessage = null) }
     }
 
     fun changePinWithCurrentPin(
@@ -1077,6 +1079,7 @@ class ParentViewModel(
                         it.copy(
                             isResettingPin = false,
                             pinResetError = null,
+                            resetEmailMessage = null,
                             pinError = null,
                             pinLockoutRemainingSeconds = 0,
                             pinLockoutStage = 0,
@@ -1096,6 +1099,89 @@ class ParentViewModel(
                         it.copy(
                             isResettingPin = false,
                             pinResetError = err.localizedMessage ?: "Password verification failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun resetPinWithFingerprintVerified(
+        newPin: String,
+        onCompleted: () -> Unit = {}
+    ) {
+        if (_localState.value.isResettingPin) return
+        if (!PinHasher.isValidPinFormat(newPin)) {
+            _localState.update { it.copy(pinResetError = "New PIN must be 4 numeric digits.") }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isResettingPin = true, pinResetError = null) }
+            firebaseRepository.resetParentPinAfterDeviceVerification(newPin)
+                .onSuccess { (uid, _) ->
+                    preferences.clearParentPinLockoutState(uid)
+                    pinLockoutTickerJob?.cancel()
+                    parentIdFlow.value = uid
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = null,
+                            resetEmailMessage = null,
+                            pinError = null,
+                            pinLockoutRemainingSeconds = 0,
+                            pinLockoutStage = 0,
+                            requiresBiometricUnlock = false,
+                            parentId = uid,
+                            parentEmail = preferences.getParentEmail(),
+                            parentNickname = preferences.getEffectiveParentDisplayName(),
+                            parentAvatarBase64 = preferences.getParentAvatarBase64(),
+                            authStage = ParentAuthStage.AUTHENTICATED
+                        )
+                    }
+                    showBanner("Parent PIN reset via Fingerprint & synced to child devices!")
+                    onCompleted()
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isResettingPin = false,
+                            pinResetError = err.localizedMessage ?: "Failed to reset PIN"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun sendPasswordResetEmail(emailInput: String) {
+        if (_localState.value.isSendingResetEmail) return
+        val target = emailInput.trim().ifBlank {
+            _localState.value.parentEmail.ifBlank { preferences.getParentEmail() }
+        }
+        viewModelScope.launch {
+            _localState.update {
+                it.copy(
+                    isSendingResetEmail = true,
+                    pinResetError = null,
+                    authError = null,
+                    resetEmailMessage = null
+                )
+            }
+            firebaseRepository.sendPasswordResetEmail(target)
+                .onSuccess { sentEmail ->
+                    _localState.update {
+                        it.copy(
+                            isSendingResetEmail = false,
+                            resetEmailMessage = "Password reset link sent to $sentEmail. Check Inbox/Spam to set a new password.",
+                            statusBanner = "Reset link sent to $sentEmail"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val errText = err.localizedMessage ?: "Failed to send password reset email"
+                    _localState.update {
+                        it.copy(
+                            isSendingResetEmail = false,
+                            pinResetError = errText,
+                            authError = errText
                         )
                     }
                 }
@@ -1580,7 +1666,7 @@ class ParentViewModel(
     }
 
     fun clearAuthError() {
-        _localState.update { it.copy(authError = null) }
+        _localState.update { it.copy(authError = null, resetEmailMessage = null) }
     }
 
     fun signOutAndSwitchRole() {

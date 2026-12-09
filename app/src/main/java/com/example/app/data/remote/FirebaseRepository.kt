@@ -326,6 +326,29 @@ class FirebaseRepository(
         uid to pinHash
     }
 
+    suspend fun resetParentPinAfterDeviceVerification(newPin: String): Result<Pair<String, String>> = runCatching {
+        require(PinHasher.isValidPinFormat(newPin)) { "New PIN must be 4 digits" }
+        val uid = currentAuthUid() ?: preferences.getParentId()
+        require(uid.isNotBlank()) { "Parent account is not signed in" }
+        val pinHash = saveParentPin(uid, newPin).getOrThrow()
+        uid to pinHash
+    }
+
+    suspend fun sendPasswordResetEmail(emailInput: String): Result<String> = runCatching {
+        val targetEmail = emailInput.trim().ifBlank { preferences.getParentEmail().trim() }
+        require(targetEmail.isNotBlank() && targetEmail.contains("@")) {
+            "Enter a valid email address"
+        }
+        if (!isOnline()) {
+            error("Internet offline. Connect to internet to send reset email.")
+        }
+        val firebaseAuth = auth() ?: error("Firebase Auth is not initialized")
+        withTimeout(10_000L) {
+            firebaseAuth.sendPasswordResetEmail(targetEmail).await()
+        }
+        targetEmail
+    }
+
     fun signOutParent() {
         runCatching { auth()?.signOut() }
         preferences.clearParentSession()

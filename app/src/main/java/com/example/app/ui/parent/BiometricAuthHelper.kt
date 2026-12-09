@@ -35,6 +35,7 @@ object BiometricAuthHelper {
 
     fun authenticateDeviceFingerprint(
         context: Context,
+        subtitle: String = "Too many failed PIN attempts. Scan fingerprint to unlock Parent Mode.",
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
         onFallbackCredentialIntent: (Intent) -> Unit
@@ -48,12 +49,13 @@ object BiometricAuthHelper {
             if (canBio == BiometricManager.BIOMETRIC_SUCCESS) {
                 launchFrameworkBiometricPrompt(
                     context = context,
+                    subtitle = subtitle,
                     onSuccess = onSuccess,
                     onError = { code, errMsg ->
                         if (code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT ||
                             code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT
                         ) {
-                            launchKeyguardCredentialFallback(context, onError, onFallbackCredentialIntent)
+                            launchKeyguardCredentialFallback(context, subtitle, onError, onFallbackCredentialIntent)
                         } else {
                             onError(errMsg)
                         }
@@ -66,6 +68,7 @@ object BiometricAuthHelper {
         ) {
             launchFrameworkBiometricPrompt(
                 context = context,
+                subtitle = subtitle,
                 onSuccess = onSuccess,
                 onError = { code, errMsg ->
                     if (code == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
@@ -73,7 +76,7 @@ object BiometricAuthHelper {
                         code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT ||
                         code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT
                     ) {
-                        launchKeyguardCredentialFallback(context, onError, onFallbackCredentialIntent)
+                        launchKeyguardCredentialFallback(context, subtitle, onError, onFallbackCredentialIntent)
                     } else {
                         onError(errMsg)
                     }
@@ -82,12 +85,13 @@ object BiometricAuthHelper {
             return
         }
 
-        launchKeyguardCredentialFallback(context, onError, onFallbackCredentialIntent)
+        launchKeyguardCredentialFallback(context, subtitle, onError, onFallbackCredentialIntent)
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
     private fun launchFrameworkBiometricPrompt(
         context: Context,
+        subtitle: String,
         onSuccess: () -> Unit,
         onError: (code: Int, message: String) -> Unit
     ) {
@@ -95,11 +99,11 @@ object BiometricAuthHelper {
         val cancelSignal = CancellationSignal()
         val builder = BiometricPrompt.Builder(context)
             .setTitle("Verify Device Fingerprint")
-            .setSubtitle("Too many failed PIN attempts. Scan fingerprint to unlock Parent Mode.")
+            .setSubtitle(subtitle)
             .setNegativeButton("Cancel", executor) { _, _ ->
                 onError(
                     BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
-                    "Fingerprint verification cancelled. Tap Verify Fingerprint to try again."
+                    "Fingerprint verification cancelled. Try again."
                 )
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -121,7 +125,7 @@ object BiometricAuthHelper {
                 val msg = if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
                     errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
                 ) {
-                    "Fingerprint verification cancelled. Tap Verify Fingerprint to try again."
+                    "Fingerprint verification cancelled. Try again."
                 } else {
                     errString?.toString()?.takeIf { it.isNotBlank() }
                         ?: "Fingerprint verification failed. Try again."
@@ -138,23 +142,24 @@ object BiometricAuthHelper {
 
     private fun launchKeyguardCredentialFallback(
         context: Context,
+        subtitle: String,
         onError: (String) -> Unit,
         onFallbackCredentialIntent: (Intent) -> Unit
     ) {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (km == null || !km.isDeviceSecure) {
-            onError("No fingerprint or screen lock found on this phone. Use 'Forgot PIN? Reset with Password' below.")
+            onError("No fingerprint or screen lock found on this phone. Use Email / Password reset instead.")
             return
         }
         @Suppress("DEPRECATION")
         val confirmIntent = km.createConfirmDeviceCredentialIntent(
             "Verify Device Owner",
-            "Confirm your device lock / fingerprint to unlock Parent Mode."
+            subtitle
         )
         if (confirmIntent != null) {
             onFallbackCredentialIntent(confirmIntent)
         } else {
-            onError("Unable to verify device lock. Use 'Forgot PIN? Reset with Password' below.")
+            onError("Unable to verify device lock. Use Email / Password reset instead.")
         }
     }
 }

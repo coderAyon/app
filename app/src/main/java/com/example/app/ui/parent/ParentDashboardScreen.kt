@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -71,8 +70,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -109,9 +106,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -188,6 +182,8 @@ fun ParentDashboardScreen(
     onUnlinkChild: () -> Unit,
     onChangePinWithCurrentPin: (currentPin: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _ -> },
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onResetPinWithFingerprint: (newPin: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
+    onSendPasswordResetEmail: (email: String) -> Unit = {},
     onClearPinResetError: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onSwitchRole: () -> Unit,
@@ -836,219 +832,37 @@ fun ParentDashboardScreen(
     }
 
     if (showResetPinDialog) {
-        ChangeOrResetParentPinDialog(
-            email = uiState.parentEmail,
+        ParentPinRecoveryDialog(
+            title = "Reset / Change Parent PIN",
+            initialEmail = uiState.parentEmail,
+            allowCurrentPinMode = true,
             isLoading = uiState.isResettingPin,
+            isSendingResetEmail = uiState.isSendingResetEmail,
+            resetEmailMessage = uiState.resetEmailMessage,
             remoteError = uiState.pinResetError,
             onClearRemoteError = onClearPinResetError,
             onDismiss = {
                 onClearPinResetError()
                 showResetPinDialog = false
             },
-            onChangeWithCurrentPin = { oldPin, newPin ->
+            onSubmitCurrentPin = { oldPin, newPin ->
                 onChangePinWithCurrentPin(oldPin, newPin) {
                     showResetPinDialog = false
                 }
             },
-            onResetWithPassword = { accountEmail, password, newPin ->
+            onSubmitFingerprint = { newPin ->
+                onResetPinWithFingerprint(newPin) {
+                    showResetPinDialog = false
+                }
+            },
+            onSubmitPassword = { accountEmail, password, newPin ->
                 onResetPinWithPassword(accountEmail, password, newPin) {
                     showResetPinDialog = false
                 }
-            }
+            },
+            onSendResetEmail = onSendPasswordResetEmail
         )
     }
-}
-
-@Composable
-private fun ChangeOrResetParentPinDialog(
-    email: String,
-    isLoading: Boolean,
-    remoteError: String?,
-    onClearRemoteError: () -> Unit = {},
-    onDismiss: () -> Unit,
-    onChangeWithCurrentPin: (currentPin: String, newPin: String) -> Unit,
-    onResetWithPassword: (email: String, password: String, newPin: String) -> Unit
-) {
-    var usePasswordRecovery by rememberSaveable { mutableStateOf(false) }
-    var currentPin by rememberSaveable { mutableStateOf("") }
-    var accountEmail by rememberSaveable(email) { mutableStateOf(email) }
-    var accountPassword by rememberSaveable { mutableStateOf("") }
-    var showPassword by rememberSaveable { mutableStateOf(false) }
-    var newPin by rememberSaveable { mutableStateOf("") }
-    var confirmPin by rememberSaveable { mutableStateOf("") }
-    var localError by remember { mutableStateOf<String?>(null) }
-
-    val activeError = localError ?: remoteError
-
-    AlertDialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
-        containerColor = SlateCard,
-        title = { Text("Reset / Change Parent PIN") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = !usePasswordRecovery,
-                        onClick = { usePasswordRecovery = false; localError = null; onClearRemoteError() },
-                        label = {
-                            Text(
-                                text = "Current PIN",
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricIndigo,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                    FilterChip(
-                        selected = usePasswordRecovery,
-                        onClick = { usePasswordRecovery = true; localError = null; onClearRemoteError() },
-                        label = {
-                            Text(
-                                text = "Use Password",
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricIndigo,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                }
-
-                if (!usePasswordRecovery) {
-                    OutlinedTextField(
-                        value = currentPin,
-                        onValueChange = { input ->
-                            currentPin = input.filter { it.isDigit() }.take(4)
-                            localError = null
-                            onClearRemoteError()
-                        },
-                        label = { Text("Current 4-Digit PIN") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = accountEmail,
-                        onValueChange = { accountEmail = it; localError = null; onClearRemoteError() },
-                        label = { Text("Account Email") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = accountPassword,
-                        onValueChange = { accountPassword = it; localError = null; onClearRemoteError() },
-                        label = { Text("Account Password") },
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = { input ->
-                        newPin = input.filter { it.isDigit() }.take(4)
-                        localError = null
-                        onClearRemoteError()
-                    },
-                    label = { Text("New 4-Digit PIN") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = { input ->
-                        confirmPin = input.filter { it.isDigit() }.take(4)
-                        localError = null
-                        onClearRemoteError()
-                    },
-                    label = { Text("Confirm New PIN") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = "Updates your Parent PIN and syncs it automatically to all paired child phones.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-
-                if (!activeError.isNullOrBlank()) {
-                    Text(
-                        text = activeError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonAlert
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !isLoading,
-                onClick = {
-                    when {
-                        !usePasswordRecovery && currentPin.length != 4 ->
-                            localError = "Enter your current 4-digit PIN."
-                        usePasswordRecovery && accountEmail.isBlank() ->
-                            localError = "Enter your account email."
-                        usePasswordRecovery && accountPassword.length < 6 ->
-                            localError = "Enter your account password (min 6 chars)."
-                        newPin.length != 4 ->
-                            localError = "New PIN must be 4 digits."
-                        newPin != confirmPin ->
-                            localError = "New PINs do not match."
-                        usePasswordRecovery ->
-                            onResetWithPassword(accountEmail.trim(), accountPassword, newPin)
-                        else ->
-                            onChangeWithCurrentPin(currentPin, newPin)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe)
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text("Update & Sync PIN", fontWeight = FontWeight.Bold)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !isLoading, onClick = onDismiss) {
-                Text("Cancel", color = TextPrimary)
-            }
-        }
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

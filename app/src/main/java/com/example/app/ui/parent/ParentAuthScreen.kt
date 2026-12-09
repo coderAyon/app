@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,9 +41,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
@@ -76,9 +80,12 @@ import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
+import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightDeep
@@ -99,6 +106,8 @@ fun ParentAuthScreen(
     onBiometricVerified: () -> Unit = {},
     onBiometricError: (String) -> Unit = {},
     onResetPinWithPassword: (email: String, password: String, newPin: String, onCompleted: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onResetPinWithFingerprint: (newPin: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
+    onSendPasswordResetEmail: (email: String) -> Unit = {},
     onClearPinError: () -> Unit = {},
     onClearPinResetError: () -> Unit = {},
     onBackToRoles: () -> Unit,
@@ -268,6 +277,56 @@ fun ParentAuthScreen(
                             unfocusedTextColor = TextPrimary
                         )
 
+                        if (selectedTab == 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        onClearAuthError()
+                                        onSendPasswordResetEmail(email)
+                                    },
+                                    enabled = !uiState.isAuthLoading && !uiState.isSendingResetEmail,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    if (uiState.isSendingResetEmail) {
+                                        CircularProgressIndicator(
+                                            color = IndigoSoft,
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                    }
+                                    Text(
+                                        text = "Forgot Password? Send Reset Email",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IndigoSoft,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            if (!uiState.resetEmailMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(EmeraldBg.copy(alpha = 0.7f))
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.resetEmailMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EmeraldSafe
+                                    )
+                                }
+                            }
+                        }
+
                         if (selectedTab == 1) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -333,6 +392,56 @@ fun ParentAuthScreen(
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        if (selectedTab == 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        onClearAuthError()
+                                        onSendPasswordResetEmail(email)
+                                    },
+                                    enabled = !uiState.isAuthLoading && !uiState.isSendingResetEmail,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    if (uiState.isSendingResetEmail) {
+                                        CircularProgressIndicator(
+                                            color = IndigoSoft,
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                    }
+                                    Text(
+                                        text = "Forgot Password? Send Reset Email",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IndigoSoft,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            if (!uiState.resetEmailMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(EmeraldBg.copy(alpha = 0.7f))
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.resetEmailMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EmeraldSafe
+                                    )
+                                }
+                            }
+                        }
 
                         if (selectedTab == 1) {
                             Spacer(modifier = Modifier.height(12.dp))
@@ -643,7 +752,7 @@ fun ParentAuthScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = "Forgot PIN? Reset with Password",
+                                text = "Forgot PIN? Reset Now",
                                 color = IndigoSoft,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -652,20 +761,30 @@ fun ParentAuthScreen(
                         }
 
                         if (showForgotPinDialog) {
-                            ForgotPinResetDialog(
+                            ParentPinRecoveryDialog(
+                                title = "Reset Parent PIN",
                                 initialEmail = uiState.parentEmail,
+                                allowCurrentPinMode = false,
                                 isLoading = uiState.isResettingPin,
+                                isSendingResetEmail = uiState.isSendingResetEmail,
+                                resetEmailMessage = uiState.resetEmailMessage,
                                 remoteError = uiState.pinResetError,
                                 onClearRemoteError = onClearPinResetError,
                                 onDismiss = {
                                     onClearPinResetError()
                                     showForgotPinDialog = false
                                 },
-                                onSubmit = { resetEmail, accountPassword, newPin ->
+                                onSubmitFingerprint = { newPin ->
+                                    onResetPinWithFingerprint(newPin) {
+                                        showForgotPinDialog = false
+                                    }
+                                },
+                                onSubmitPassword = { resetEmail, accountPassword, newPin ->
                                     onResetPinWithPassword(resetEmail, accountPassword, newPin) {
                                         showForgotPinDialog = false
                                     }
-                                }
+                                },
+                                onSendResetEmail = onSendPasswordResetEmail
                             )
                         }
                     }
@@ -677,69 +796,262 @@ fun ParentAuthScreen(
     }
 }
 
+internal enum class PinRecoveryMode(val label: String) {
+    CURRENT_PIN("Current PIN"),
+    FINGERPRINT("Fingerprint"),
+    EMAIL_PASSWORD("Email / Password")
+}
+
 @Composable
-private fun ForgotPinResetDialog(
+internal fun ParentPinRecoveryDialog(
+    title: String,
     initialEmail: String,
+    allowCurrentPinMode: Boolean,
     isLoading: Boolean,
+    isSendingResetEmail: Boolean,
+    resetEmailMessage: String?,
     remoteError: String?,
     onClearRemoteError: () -> Unit = {},
     onDismiss: () -> Unit,
-    onSubmit: (email: String, password: String, newPin: String) -> Unit
+    onSubmitCurrentPin: ((currentPin: String, newPin: String) -> Unit)? = null,
+    onSubmitFingerprint: (newPin: String) -> Unit,
+    onSubmitPassword: (email: String, password: String, newPin: String) -> Unit,
+    onSendResetEmail: (email: String) -> Unit
 ) {
+    val context = LocalContext.current
+    val canUseFingerprint = remember(context) {
+        BiometricAuthHelper.canUseDeviceBiometricOrCredential(context)
+    }
+    var selectedModeName by rememberSaveable(allowCurrentPinMode, canUseFingerprint) {
+        mutableStateOf(
+            when {
+                allowCurrentPinMode -> PinRecoveryMode.CURRENT_PIN.name
+                canUseFingerprint -> PinRecoveryMode.FINGERPRINT.name
+                else -> PinRecoveryMode.EMAIL_PASSWORD.name
+            }
+        )
+    }
+    val mode = PinRecoveryMode.entries.firstOrNull { it.name == selectedModeName }
+        ?: if (allowCurrentPinMode) PinRecoveryMode.CURRENT_PIN else PinRecoveryMode.FINGERPRINT
+
+    var currentPin by rememberSaveable { mutableStateOf("") }
     var resetEmail by rememberSaveable(initialEmail) { mutableStateOf(initialEmail) }
     var accountPassword by rememberSaveable { mutableStateOf("") }
     var newPin by rememberSaveable { mutableStateOf("") }
     var confirmPin by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var pendingFingerprintPin by remember { mutableStateOf<String?>(null) }
+
+    val credentialLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pinToApply = pendingFingerprintPin
+        pendingFingerprintPin = null
+        if (result.resultCode == Activity.RESULT_OK && pinToApply != null) {
+            onSubmitFingerprint(pinToApply)
+        } else {
+            localError = "Device lock verification cancelled."
+        }
+    }
 
     val activeError = localError ?: remoteError
+    val modes = remember(allowCurrentPinMode) {
+        if (allowCurrentPinMode) {
+            PinRecoveryMode.entries
+        } else {
+            listOf(PinRecoveryMode.FINGERPRINT, PinRecoveryMode.EMAIL_PASSWORD)
+        }
+    }
+
+    fun clearTransientErrors() {
+        localError = null
+        if (!remoteError.isNullOrBlank()) {
+            onClearRemoteError()
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
+        onDismissRequest = { if (!isLoading && !isSendingResetEmail) onDismiss() },
         containerColor = SlateCard,
-        title = { Text("Reset Parent PIN") },
+        title = { Text(title) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Verify your Firebase account password to set a new 4-digit PIN (automatically syncs to paired child phones).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                OutlinedTextField(
-                    value = resetEmail,
-                    onValueChange = { resetEmail = it; localError = null; onClearRemoteError() },
-                    label = { Text("Account Email") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = accountPassword,
-                    onValueChange = { accountPassword = it; localError = null; onClearRemoteError() },
-                    label = { Text("Account Password") },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    modes.forEach { option ->
+                        FilterChip(
+                            selected = mode == option,
+                            onClick = {
+                                selectedModeName = option.name
+                                localError = null
+                                onClearRemoteError()
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = when (option) {
+                                        PinRecoveryMode.CURRENT_PIN -> Icons.Rounded.Pin
+                                        PinRecoveryMode.FINGERPRINT -> Icons.Rounded.Fingerprint
+                                        PinRecoveryMode.EMAIL_PASSWORD -> Icons.Rounded.Email
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(option.label, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricIndigo,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White
                             )
+                        )
+                    }
+                }
+
+                when (mode) {
+                    PinRecoveryMode.CURRENT_PIN -> {
+                        OutlinedTextField(
+                            value = currentPin,
+                            onValueChange = { input ->
+                                currentPin = input.filter { it.isDigit() }.take(4)
+                                clearTransientErrors()
+                            },
+                            label = { Text("Current 4-Digit PIN") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    PinRecoveryMode.FINGERPRINT -> {
+                        Text(
+                            text = "Verify your device fingerprint (no account password needed) to set a new 4-digit PIN.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        if (!canUseFingerprint) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CrimsonBg.copy(alpha = 0.65f))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "No fingerprint or screen lock found on this phone. Switch to Email / Password tab or enable screen lock in device Settings.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AmberWarn
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    }
+
+                    PinRecoveryMode.EMAIL_PASSWORD -> {
+                        Text(
+                            text = "Verify your account password, or send a password reset link to your email first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = resetEmail,
+                            onValueChange = {
+                                resetEmail = it
+                                clearTransientErrors()
+                            },
+                            label = { Text("Account Email") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                clearTransientErrors()
+                                val targetEmail = resetEmail.trim()
+                                if (targetEmail.isBlank() || !targetEmail.contains("@")) {
+                                    localError = "Enter a valid account email first."
+                                } else {
+                                    onSendResetEmail(targetEmail)
+                                }
+                            },
+                            enabled = !isLoading && !isSendingResetEmail,
+                            border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSendingResetEmail) {
+                                CircularProgressIndicator(
+                                    color = IndigoSoft,
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Sending Reset Email...", color = IndigoSoft)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Email,
+                                    contentDescription = null,
+                                    tint = IndigoSoft,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = "Send Password Reset Email",
+                                    color = IndigoSoft,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (!resetEmailMessage.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(EmeraldBg.copy(alpha = 0.7f))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = resetEmailMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldSafe
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = accountPassword,
+                            onValueChange = {
+                                accountPassword = it
+                                clearTransientErrors()
+                            },
+                            label = { Text("Account Password") },
+                            singleLine = true,
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = newPin,
                     onValueChange = { input ->
                         newPin = input.filter { it.isDigit() }.take(4)
-                        localError = null
-                        onClearRemoteError()
+                        clearTransientErrors()
                     },
                     label = { Text("New 4-Digit PIN") },
                     singleLine = true,
@@ -751,14 +1063,18 @@ private fun ForgotPinResetDialog(
                     value = confirmPin,
                     onValueChange = { input ->
                         confirmPin = input.filter { it.isDigit() }.take(4)
-                        localError = null
-                        onClearRemoteError()
+                        clearTransientErrors()
                     },
                     label = { Text("Confirm 4-Digit PIN") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Updates your Parent PIN and syncs automatically to paired child phones.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
                 )
                 if (!activeError.isNullOrBlank()) {
                     Text(
@@ -771,17 +1087,65 @@ private fun ForgotPinResetDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isLoading,
+                enabled = !isLoading && !isSendingResetEmail,
                 onClick = {
-                    when {
-                        resetEmail.isBlank() -> localError = "Enter your account email."
-                        accountPassword.length < 6 -> localError = "Password must be at least 6 characters."
-                        newPin.length != 4 -> localError = "Enter a 4-digit numeric PIN."
-                        newPin != confirmPin -> localError = "PIN entries do not match."
-                        else -> onSubmit(resetEmail.trim(), accountPassword, newPin)
+                    if (newPin.length != 4) {
+                        localError = "Enter a 4-digit numeric PIN."
+                        return@Button
+                    }
+                    if (newPin != confirmPin) {
+                        localError = "PIN entries do not match."
+                        return@Button
+                    }
+                    when (mode) {
+                        PinRecoveryMode.CURRENT_PIN -> {
+                            if (currentPin.length != 4) {
+                                localError = "Enter your current 4-digit PIN."
+                            } else {
+                                onSubmitCurrentPin?.invoke(currentPin, newPin)
+                            }
+                        }
+
+                        PinRecoveryMode.FINGERPRINT -> {
+                            if (!canUseFingerprint) {
+                                localError = "No fingerprint or screen lock found on this phone. Use Email / Password reset instead."
+                            } else {
+                                pendingFingerprintPin = newPin
+                                BiometricAuthHelper.authenticateDeviceFingerprint(
+                                    context = context,
+                                    subtitle = "Verify your device fingerprint to reset your Parent PIN.",
+                                    onSuccess = {
+                                        pendingFingerprintPin = null
+                                        onSubmitFingerprint(newPin)
+                                    },
+                                    onError = { errMsg ->
+                                        pendingFingerprintPin = null
+                                        localError = errMsg
+                                    },
+                                    onFallbackCredentialIntent = { credentialIntent ->
+                                        runCatching {
+                                            credentialLauncher.launch(credentialIntent)
+                                        }.onFailure {
+                                            pendingFingerprintPin = null
+                                            localError = "Unable to open device lock verification prompt."
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        PinRecoveryMode.EMAIL_PASSWORD -> {
+                            when {
+                                resetEmail.isBlank() -> localError = "Enter your account email."
+                                accountPassword.length < 6 -> localError = "Password must be at least 6 characters."
+                                else -> onSubmitPassword(resetEmail.trim(), accountPassword, newPin)
+                            }
+                        }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (mode == PinRecoveryMode.FINGERPRINT) EmeraldSafe else ElectricIndigo
+                )
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -790,12 +1154,19 @@ private fun ForgotPinResetDialog(
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Reset & Unlock", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = when (mode) {
+                            PinRecoveryMode.FINGERPRINT -> "Verify & Reset PIN"
+                            PinRecoveryMode.CURRENT_PIN -> "Update & Sync PIN"
+                            PinRecoveryMode.EMAIL_PASSWORD -> if (allowCurrentPinMode) "Update & Sync PIN" else "Reset & Unlock"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         },
         dismissButton = {
-            TextButton(enabled = !isLoading, onClick = onDismiss) {
+            TextButton(enabled = !isLoading && !isSendingResetEmail, onClick = onDismiss) {
                 Text("Cancel", color = TextPrimary)
             }
         }
