@@ -66,4 +66,36 @@ class PolicyStudyUnlockRegressionTest {
         )
         assertTrue("Expired temp unlock must restore Study Mode block", "youtube.com" in blockedWhenExpired)
     }
+
+    @Test
+    fun pendingChildSetupStatePreservedByPolicyEntityToDomain() {
+        val entity = com.example.app.data.local.PolicyEntity(
+            childDeviceId = "SG-TEST",
+            parentId = "p1",
+            deviceName = "Child",
+            parentPinHash = "hash",
+            reelsLimit = 100,
+            isDeviceLocked = false,
+            studyModeEnabled = false,
+            cutAllSocialInternet = false,
+            blockedPackagesCsv = "",
+            internetBlockedPackagesCsv = "",
+            emergencyUnlockedUntilMs = 0L,
+            dnsFilterEnabled = true,
+            blockSocialWeb = false,
+            blockAdultDomains = true,
+            protectionEnabled = false,
+            childSetupComplete = false,
+            updatedAt = 1_000L
+        )
+        val domain = entity.toDomain()
+        assertFalse(domain.childSetupComplete)
+        assertFalse(domain.protectionEnabled)
+        assertFalse(domain.blockSocialWeb)
+
+        val defaultPolicy = ChildDevicePolicy(childDeviceId = "SG-TEST", parentId = "p1")
+        assertTrue(defaultPolicy.childSetupComplete)
+        assertTrue(defaultPolicy.protectionEnabled)
+        assertFalse(defaultPolicy.blockSocialWeb)
+    }
 }

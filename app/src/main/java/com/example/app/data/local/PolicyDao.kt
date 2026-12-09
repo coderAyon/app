@@ -51,11 +51,15 @@ interface PolicyDao {
             existing.emergencyUnlockedUntilMs > nowMs &&
             existing.emergencyUnlockedUntilMs > remote.emergencyUnlockedUntilMs
 
+        val keepLocalSetupActivated = existing.childSetupComplete && !remote.childSetupComplete
+
         upsertPolicy(
             remote.copy(
                 mindfulBreakUntilMs = preservedMindfulBreak,
                 lockUpdatedAt = maxOf(remote.lockUpdatedAt, existing.lockUpdatedAt),
                 lockSequence = maxOf(remote.lockSequence, existing.lockSequence),
+                childSetupComplete = existing.childSetupComplete || remote.childSetupComplete,
+                protectionEnabled = if (keepLocalSetupActivated) existing.protectionEnabled else remote.protectionEnabled,
                 emergencyUnlockedUntilMs = if (keepLocalEmergencyUnlock) {
                     existing.emergencyUnlockedUntilMs
                 } else {

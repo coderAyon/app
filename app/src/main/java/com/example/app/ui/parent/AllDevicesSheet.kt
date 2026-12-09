@@ -136,6 +136,8 @@ fun AllDevicesSheet(
                             batteryLevel = device.presence.batteryLevel,
                             isSelected = device.policy.childDeviceId == selectedChildId,
                             showSelectionHighlight = true,
+                            protectionEnabled = device.policy.protectionEnabled,
+                            childSetupComplete = device.policy.childSetupComplete,
                             onSelect = {
                                 onSelectChild(device.policy.childDeviceId)
                                 onDismiss()

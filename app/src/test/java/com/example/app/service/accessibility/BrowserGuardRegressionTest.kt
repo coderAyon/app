@@ -142,4 +142,41 @@ class BrowserGuardRegressionTest {
         )
         assertTrue("Non-unlocked Instagram stays blocked in browser during Study Mode", igDecision.blocked)
     }
+
+    @Test
+    fun defaultSafeBrowsingAllowsFacebookAndYoutubeWhileBlockingAdultSites() {
+        val defaultSafeBrowsingPolicy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            schedules = ScheduleRule.defaults().map { it.copy(enabled = false) }
+        )
+        assertFalse("Default blockSocialWeb must be false", defaultSafeBrowsingPolicy.blockSocialWeb)
+
+        val fbDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Facebook"),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf("https://www.facebook.com/")
+            ),
+            policy = defaultSafeBrowsingPolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Default Safe Browsing must not block facebook.com", fbDecision.blocked)
+
+        val adultDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Pornhub"),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf("https://www.pornhub.com/")
+            ),
+            policy = defaultSafeBrowsingPolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue("Default Safe Browsing must still block adult sites", adultDecision.blocked)
+        assertTrue(adultDecision.isAdultContent)
+    }
 }

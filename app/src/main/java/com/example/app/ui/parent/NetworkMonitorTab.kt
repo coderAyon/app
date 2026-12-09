@@ -199,11 +199,11 @@ fun NetworkMonitorTab(
                     }
                     Column {
                         Text(
-                            text = "Safe Browsing & Web Shield",
+                            text = "Safe Browsing (Adult & Porn Filter)",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Blocks adult searches, sites & social bypasses in Chrome & Incognito",
+                            text = "Blocks adult sites, porn & nudity searches in browsers & Incognito",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -243,7 +243,7 @@ fun NetworkMonitorTab(
                                 policy.blockedDomains
                             )
                         },
-                        label = { Text("Block Social Web") },
+                        label = { Text("Block Social Web (Extra)") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElectricIndigo,
                             selectedLabelColor = Color.White
@@ -259,7 +259,7 @@ fun NetworkMonitorTab(
                                 policy.blockedDomains
                             )
                         },
-                        label = { Text("Adult & Gambling") },
+                        label = { Text("Porn, Nudity & Adult") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CrimsonAlert,
                             selectedLabelColor = Color.White

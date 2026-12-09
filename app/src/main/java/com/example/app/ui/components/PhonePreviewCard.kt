@@ -68,13 +68,15 @@ fun DevicePreviewCard(
     showSelectionHighlight: Boolean,
     modifier: Modifier = Modifier,
     protectionEnabled: Boolean = true,
+    childSetupComplete: Boolean = true,
     onToggleProtection: ((Boolean) -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onEditClick: (() -> Unit)? = null
 ) {
     val cardColor = Color(0xFF151822)
+    val effectiveProtectionOn = childSetupComplete && protectionEnabled
     val borderStroke = when {
-        !protectionEnabled -> BorderStroke(1.4.dp, AmberWarn.copy(alpha = 0.65f))
+        !effectiveProtectionOn -> BorderStroke(1.4.dp, AmberWarn.copy(alpha = 0.65f))
         showSelectionHighlight && isSelected -> BorderStroke(1.6.dp, IndigoSoft)
         else -> BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f))
     }
@@ -194,15 +196,22 @@ fun DevicePreviewCard(
                 }
             }
 
-            if (onToggleProtection != null) {
+            if (!childSetupComplete || onToggleProtection != null) {
                 HorizontalDivider(
                     color = SlateBorder.copy(alpha = 0.55f),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+                val rowCanToggle = childSetupComplete && onToggleProtection != null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onToggleProtection(!protectionEnabled) }
+                        .then(
+                            if (rowCanToggle) {
+                                Modifier.clickable { onToggleProtection!!(!protectionEnabled) }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -216,20 +225,30 @@ fun DevicePreviewCard(
                             modifier = Modifier
                                 .size(9.dp)
                                 .clip(CircleShape)
-                                .background(if (protectionEnabled) EmeraldSafe else AmberWarn)
+                                .background(
+                                    when {
+                                        !childSetupComplete -> AmberWarn
+                                        protectionEnabled -> EmeraldSafe
+                                        else -> AmberWarn
+                                    }
+                                )
                         )
                         Column {
                             Text(
-                                text = if (protectionEnabled) "Protection ON" else "Protection OFF (Paused)",
+                                text = when {
+                                    !childSetupComplete -> "Allow permission from child"
+                                    protectionEnabled -> "Protection ON"
+                                    else -> "Protection OFF (Paused)"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (protectionEnabled) EmeraldSafe else AmberWarn
+                                color = if (effectiveProtectionOn) EmeraldSafe else AmberWarn
                             )
                             Text(
-                                text = if (protectionEnabled) {
-                                    "All locks, limits & filters active"
-                                } else {
-                                    "Device stays linked • guards temporarily off"
+                                text = when {
+                                    !childSetupComplete -> "Grant all permissions on child device to auto-activate"
+                                    protectionEnabled -> "All locks, limits & filters active"
+                                    else -> "Device stays linked • guards temporarily off"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
@@ -238,17 +257,24 @@ fun DevicePreviewCard(
                             )
                         }
                     }
-                    Switch(
-                        checked = protectionEnabled,
-                        onCheckedChange = onToggleProtection,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = EmeraldSafe,
-                            uncheckedThumbColor = AmberWarn,
-                            uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
-                            uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f)
+                    if (onToggleProtection != null) {
+                        Switch(
+                            checked = effectiveProtectionOn,
+                            enabled = childSetupComplete,
+                            onCheckedChange = onToggleProtection,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = EmeraldSafe,
+                                uncheckedThumbColor = AmberWarn,
+                                uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
+                                uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f),
+                                disabledCheckedThumbColor = Color.White,
+                                disabledUncheckedThumbColor = AmberWarn.copy(alpha = 0.7f),
+                                disabledUncheckedTrackColor = AmberWarn.copy(alpha = 0.12f),
+                                disabledUncheckedBorderColor = AmberWarn.copy(alpha = 0.45f)
+                            )
                         )
-                    )
+                    }
                 }
             }
         }

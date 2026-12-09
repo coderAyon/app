@@ -338,8 +338,22 @@ class ChildViewModel(
         pairingJob = viewModelScope.launch {
             firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
                 .onSuccess {
+                    preferences.setProtectionEnabled(false)
                     BootPinGuard.markBootUnlocked(appContext, preferences)
                     refreshPermissions()
+                    viewModelScope.launch {
+                        val installed = withContext(Dispatchers.IO) {
+                            runCatching { usageStatsCollector.listInstalledMonitoredPackages() }.getOrDefault(emptyMap())
+                        }
+                        if (installed.isNotEmpty()) {
+                            firebaseRepository.syncChildSetupActivated(
+                                childDeviceId = childId,
+                                setupComplete = false,
+                                protectionEnabled = false,
+                                installedApps = installed
+                            )
+                        }
+                    }
                     _transientState.update {
                         it.copy(
                             isPairingLoading = false,
@@ -372,7 +386,32 @@ class ChildViewModel(
         preferences.clearTamperBypass()
         BootPinGuard.markBootUnlocked(appContext, preferences)
         preferences.setChildSetupComplete(true)
+        preferences.setProtectionEnabled(true)
         _transientState.update { it.copy(inSetupReview = false, justPairedRevealPending = false) }
+        val childId = preferences.getOrCreateChildDeviceId()
+        viewModelScope.launch {
+            val currentLocal = policyDao.getPolicy()
+            if (currentLocal != null) {
+                policyDao.upsertPolicy(
+                    currentLocal.copy(
+                        childSetupComplete = true,
+                        protectionEnabled = true,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            if (childId.isNotBlank()) {
+                val installed = withContext(Dispatchers.IO) {
+                    runCatching { usageStatsCollector.listInstalledMonitoredPackages() }.getOrDefault(emptyMap())
+                }
+                firebaseRepository.syncChildSetupActivated(
+                    childDeviceId = childId,
+                    setupComplete = true,
+                    protectionEnabled = true,
+                    installedApps = installed
+                )
+            }
+        }
         runCatching { GuardianForegroundService.start(appContext) }
     }
 

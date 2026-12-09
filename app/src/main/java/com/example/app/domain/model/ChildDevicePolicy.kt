@@ -132,7 +132,7 @@ data class ChildDevicePolicy(
     val internetBlockedPackages: Set<String> = emptySet(),
     val emergencyUnlockedUntilMs: Long = 0L,
     val dnsFilterEnabled: Boolean = true,
-    val blockSocialWeb: Boolean = true,
+    val blockSocialWeb: Boolean = false,
     val blockAdultDomains: Boolean = true,
     val blockedDomains: Set<String> = emptySet(),
     val doomscrollGuardEnabled: Boolean = true,
@@ -140,6 +140,7 @@ data class ChildDevicePolicy(
     val hideAppIcon: Boolean = false,
     val hideAppMode: HideAppMode = if (hideAppIcon) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE,
     val protectionEnabled: Boolean = true,
+    val childSetupComplete: Boolean = true,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val lockUpdatedAt: Long = 0L,
@@ -372,7 +373,8 @@ data class ChildDeviceDashboardState(
     val socialAppUsageMs: Map<String, Long> = emptyMap(),
     val appNetworkStats: List<AppNetworkStats> = emptyList(),
     val wellbeingScore: Int = 100,
-    val lastTelemetryAt: Long = 0L
+    val lastTelemetryAt: Long = 0L,
+    val latestBonusRequest: BonusRequest? = null
 )
 
 data class PairingCodeSession(

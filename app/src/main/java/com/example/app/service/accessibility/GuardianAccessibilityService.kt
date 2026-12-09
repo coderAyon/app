@@ -415,6 +415,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             val todayKey = AppPreferences.todayDateKey(now)
             val todayUsage = container.dailyUsageDao.getByDate(todayKey)
             val currentReels = todayUsage?.dailyReelsCount ?: 0
+            val perAppCounts = todayUsage?.perAppReelsMap().orEmpty()
 
             val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
             if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
@@ -458,7 +459,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
                 !container.preferences.isContentOverrideActive()
             ) {
-                evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
+                evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, perAppCounts, now)
             }
 
             if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isContentOverrideActive()) {
@@ -556,7 +557,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (container.preferences.isContentOverrideActive()) return@launch
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val currentReels = todayUsage?.dailyReelsCount ?: 0
-            evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, now)
+            val perAppCounts = todayUsage?.perAppReelsMap().orEmpty()
+            evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, perAppCounts, now)
         }
     }
 
@@ -565,6 +567,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         uiContext: ScreenUiContext,
         policy: com.example.app.domain.model.ChildDevicePolicy,
         currentReels: Int,
+        perAppReelsCount: Map<String, Int>,
         now: Long
     ) {
         val decision = BrowserGuardDetector.evaluate(
@@ -572,7 +575,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             uiContext = uiContext,
             policy = policy,
             dailyReelsCount = currentReels,
-            nowMs = now
+            nowMs = now,
+            perAppReelsCount = perAppReelsCount
         )
         if (!decision.blocked) return
 

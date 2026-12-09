@@ -12,10 +12,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -250,9 +253,9 @@ class OverlayLockManager(
             badgeText = if (isAdultContent) "SAFE BROWSING GUARD" else "WEBSITE RESTRICTED",
             headline = if (isAdultContent) "Adult Content Blocked" else "Site Blocked by Parent",
             subtitle = if (isAdultContent) {
-                "Safe browsing & incognito guard blocked \"$cleanTarget\". Ask your parent if you need help."
+                "Safe browsing blocked adult content or nudity (\"$cleanTarget\"). Ask your parent if you need help."
             } else {
-                "\"$cleanTarget\" is blocked under your parent's web safety rules."
+                "\"$cleanTarget\" is restricted under your parent's web rules."
             },
             showReturnHomeButton = true,
             showBonusRequestButton = false,
@@ -671,24 +674,39 @@ class OverlayLockManager(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, dp(8))
             }
-            listOf(10, 15, 30).forEach { preset ->
-                val chip = TextView(appContext).apply {
-                    text = "+$preset$unitLabel"
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    background = roundedDrawable(
-                        fillColor = Color.parseColor("#132D29"),
-                        strokeColor = Color.parseColor("#10B981"),
-                        strokeWidthPx = dp(1),
+            val presets = listOf(10, 15, 30)
+            val presetChipViews = LinkedHashMap<Int, TextView>()
+            fun updatePresetChipStyles(activeValue: Int?) {
+                presetChipViews.forEach { (preset, tv) ->
+                    val isSelected = activeValue == preset
+                    tv.text = if (isSelected) "✓ +$preset $unitLabel" else "+$preset $unitLabel"
+                    tv.setTextColor(
+                        if (isSelected) Color.parseColor("#FFFFFF") else Color.parseColor("#CBD5E1")
+                    )
+                    tv.background = roundedDrawable(
+                        fillColor = Color.parseColor(if (isSelected) "#059669" else "#0F172A"),
+                        strokeColor = Color.parseColor(if (isSelected) "#6EE7B7" else "#334155"),
+                        strokeWidthPx = dp(if (isSelected) 2 else 1),
                         cornerRadiusPx = dp(10).toFloat()
                     )
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                }
+            }
+            presets.forEach { preset ->
+                val chip = TextView(appContext).apply {
+                    text = "+$preset $unitLabel"
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(9), dp(7), dp(9), dp(7))
                     setOnClickListener {
+                        runCatching { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
                         amountInput.setText(preset.toString())
+                        amountInput.setSelection(amountInput.text?.length ?: 0)
+                        updatePresetChipStyles(preset)
                     }
                 }
+                presetChipViews[preset] = chip
                 chipsRow.addView(
                     chip,
                     LinearLayout.LayoutParams(
@@ -697,6 +715,15 @@ class OverlayLockManager(
                     ).apply { marginEnd = dp(6) }
                 )
             }
+            amountInput.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    val typed = s?.toString()?.trim()?.toIntOrNull()
+                    updatePresetChipStyles(if (typed in presets) typed else null)
+                }
+            })
+            updatePresetChipStyles(defaultAmount)
             chipsRow.addView(
                 amountInput,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

@@ -245,14 +245,34 @@ class ParentViewModel(
         combine(alertsFlow, alertsSeenAtFlow) { alerts, seenAt -> alerts to seenAt }
             .onStart { emit(emptyList<SecurityAlert>() to 0L) }
 
-    private val bonusRequestsFlow: Flow<List<BonusRequest>> = allPairedChildIdsFlow.flatMapLatest { ids ->
+    private val subcollectionBonusRequestsFlow: Flow<List<BonusRequest>> = allPairedChildIdsFlow.flatMapLatest { ids ->
         if (ids.isEmpty()) {
             flowOf(emptyList())
         } else {
             combine(ids.map { cid -> firebaseRepository.observeBonusRequests(cid) }) { lists ->
-                lists.flatMap { it }.sortedByDescending { it.createdAt }
+                lists.flatMap { it }
             }
         }
+    }.onStart { emit(emptyList()) }
+
+    private val bonusRequestsFlow: Flow<List<BonusRequest>> = combine(
+        remoteDevicesBaseFlow,
+        subcollectionBonusRequestsFlow
+    ) { devices, subRequests ->
+        val deviceDocRequests = devices.mapNotNull { it.latestBonusRequest }
+        val mergedById = LinkedHashMap<String, BonusRequest>()
+        for (req in (subRequests + deviceDocRequests)) {
+            val prev = mergedById[req.id]
+            if (prev == null) {
+                mergedById[req.id] = req
+            } else {
+                val pickNew = (req.status != BonusRequestStatus.PENDING && prev.status == BonusRequestStatus.PENDING) ||
+                    (req.resolvedAt > prev.resolvedAt) ||
+                    (req.createdAt > prev.createdAt)
+                if (pickNew) mergedById[req.id] = req
+            }
+        }
+        mergedById.values.sortedByDescending { it.createdAt }
     }.onStart { emit(emptyList()) }
 
     private val sevenDayLogsFlow: Flow<List<DailyLogPoint>> = activeSelectedChildIdFlow.flatMapLatest { cid ->
@@ -1024,6 +1044,10 @@ class ParentViewModel(
 
     fun setProtectionEnabled(enabled: Boolean) {
         val child = uiState.value.selectedChild ?: return
+        if (!child.policy.childSetupComplete) {
+            showBanner("Allow all required permissions on ${child.policy.deviceName} first.")
+            return
+        }
         viewModelScope.launch {
             firebaseRepository.setProtectionEnabled(child.policy.childDeviceId, enabled)
                 .onSuccess {

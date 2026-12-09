@@ -83,11 +83,11 @@ import com.example.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 private enum class AppFilterTab(val label: String) {
-    ALL("All Monitored"),
-    REELS_VIDEO("Reels & Video"),
+    ALL("All"),
+    REELS_VIDEO("Reels"),
     SOCIAL("Social"),
     MESSAGING("Messaging"),
-    BROWSERS_RISKY("Browsers & Risk")
+    BROWSERS_RISKY("Other")
 }
 
 private data class ManagedAppRowModel(
@@ -123,7 +123,7 @@ fun SocialControlTab(
         SocialAppCatalog.expandWithAliases(policy.blockedPackages)
     }
 
-    LaunchedEffect(policy.reelsLimit) {
+    LaunchedEffect(policy.childDeviceId, policy.reelsLimit) {
         val synced = policy.reelsLimit.coerceIn(1, 500)
         draftLimit = synced
         numberText = synced.toString()
@@ -176,17 +176,18 @@ fun SocialControlTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Default Daily Reels / Shorts Limit",
+                        text = "All-Over Reels & Shorts",
                         style = MaterialTheme.typography.titleLarge
                     )
                     val customLimitSummary = if (policy.perAppReelsLimits.isNotEmpty()) {
-                        "Default cap (1–500) • ${policy.perAppReelsLimits.size} custom app rule(s) active below"
+                        "Combined cap • ${policy.perAppReelsLimits.size} custom app rule(s)"
                     } else {
-                        "Default cap across Reels & Shorts • Tap any video app below to set a custom limit"
+                        "Combined daily limit across all social media"
                     }
                     Text(
                         text = customLimitSummary,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
                 }
                 Surface(
@@ -317,31 +318,24 @@ fun SocialControlTab(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             val allowedCount = allApps.count { app ->
                 val locked = app.packageName in expandedBlockedPackages ||
                     (policy.studyModeEnabled && app.isCatalogSocial)
                 !locked
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Individual App Controls (${allApps.size})",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "$allowedCount ON • ${allApps.size - allowedCount} OFF",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = IndigoSoft
-                )
-            }
             Text(
-                text = "Turn each app ON (allowed) or OFF (blocked on child phone). Set custom Reels caps per video app.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                text = "App Controls & Custom Reels (${allApps.size})",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = "$allowedCount ON • ${allApps.size - allowedCount} OFF",
+                style = MaterialTheme.typography.labelMedium,
+                color = IndigoSoft
             )
         }
 
@@ -367,7 +361,7 @@ fun SocialControlTab(
                     }
                 }
             },
-            placeholder = { Text("Search Snapchat, TikTok, games, browsers...") },
+            placeholder = { Text("Search apps...") },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = ElectricIndigo,
                 unfocusedBorderColor = SlateBorder,
@@ -400,13 +394,17 @@ fun SocialControlTab(
         if (filteredApps.isEmpty()) {
             GuardianCard {
                 Text(
-                    text = "No matching apps found",
-                    style = MaterialTheme.typography.titleMedium
+                    text = if (allApps.isEmpty()) "No apps synced yet" else "No matching apps",
+                    style = MaterialTheme.typography.titleSmall
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Try a different filter or wait for child device telemetry to report newly installed apps.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = if (allApps.isEmpty()) {
+                        "Allow permissions on child device to sync installed apps."
+                    } else {
+                        "Try another filter or search term."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
             }
@@ -517,9 +515,9 @@ fun SocialControlTab(
                                 ) {
                                     Text(
                                         text = if (isCustom) {
-                                            "Reels: $appReelsCount / $effectiveLimit • Custom (Edit)"
+                                            "Custom: $appReelsCount / $effectiveLimit Reels"
                                         } else {
-                                            "Reels: $appReelsCount / $effectiveLimit (Default) • Set Custom"
+                                            "Reels: $appReelsCount • Set Custom"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,

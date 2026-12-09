@@ -17,16 +17,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -74,6 +73,7 @@ import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.WellbeingScorer
 import com.example.app.ui.components.CircularGauge
 import com.example.app.ui.components.DevicePreviewCard
@@ -94,6 +94,7 @@ import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverviewTab(
     child: ChildDeviceDashboardState,
@@ -332,6 +333,58 @@ fun OverviewTab(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            if (policy.perAppReelsLimits.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f))
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Custom App Limits",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = IndigoSoft
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    policy.perAppReelsLimits.entries
+                        .sortedBy { (pkg, _) ->
+                            SocialAppCatalog.findByPackage(pkg)?.displayName ?: pkg
+                        }
+                        .forEach { (pkg, cap) ->
+                            val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+                            val label = SocialAppCatalog.findByPackage(canonical)?.displayName
+                                ?: child.installedApps[canonical]
+                                ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                            val used = child.perAppReelsCount[canonical] ?: 0
+                            val ratio = used.toFloat() / cap.coerceAtLeast(1).toFloat()
+                            val chipAccent = when {
+                                ratio >= 1f -> CrimsonAlert
+                                ratio >= 0.75f -> AmberWarn
+                                else -> EmeraldSafe
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = chipAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "$label: $used / $cap",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = chipAccent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                }
+            }
         }
 
         // Live active app slim strip
@@ -441,8 +494,12 @@ fun OverviewTab(
                 )
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
-                    title = "Safe Browsing & Incognito",
-                    subtitle = if (safeBrowsingOn) "Blocking adult search & sites" else "Filter adult searches & web",
+                    title = "Safe Browsing & Adult Filter",
+                    subtitle = when {
+                        policy.blockSocialWeb -> "Adult filter + social web active"
+                        safeBrowsingOn -> "Blocks adult content, porn & nudity"
+                        else -> "Filter adult sites, porn & nudity"
+                    },
                     icon = Icons.Rounded.Search,
                     checked = safeBrowsingOn,
                     activeColor = EmeraldSafe,
@@ -702,139 +759,74 @@ private fun QuickActionToggleCard(
 private fun PairedDevicesPreviewSection(
     devices: List<ChildDeviceDashboardState>,
     selectedChildId: String,
-    onSelectChild: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onToggleProtection: (Boolean) -> Unit,
     onOpenAllDevices: () -> Unit
 ) {
     if (devices.isEmpty()) return
 
-    if (devices.size == 1) {
-        val single = devices.first()
-        DevicePreviewCard(
-            profile = single.policy.resolvePhoneProfile(),
-            devicePhotoBase64 = single.policy.devicePhotoBase64,
-            isOnline = single.presence.online,
-            batteryLevel = single.presence.batteryLevel,
-            isSelected = true,
-            showSelectionHighlight = false,
-            protectionEnabled = single.policy.protectionEnabled,
-            onToggleProtection = onToggleProtection,
-            onEditClick = { onEditDevice(single.policy.childDeviceId) },
-            modifier = Modifier.fillMaxWidth()
-        )
-        return
-    }
-
-    val listState = rememberLazyListState()
-    val selectedIndex = devices.indexOfFirst { it.policy.childDeviceId == selectedChildId }
-    LaunchedEffect(devices.size, selectedIndex, selectedChildId) {
-        if (selectedIndex >= 0) {
-            listState.animateScrollToItem(selectedIndex)
-        }
-    }
-
-    val cardWidth = ((windowWidthDp().coerceAtMost(720.dp) - 32.dp) * 0.85f)
-        .coerceIn(272.dp, 336.dp)
+    val activeDevice = devices.firstOrNull { it.policy.childDeviceId == selectedChildId }
+        ?: devices.first()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Paired Devices (${devices.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = ElectricIndigo.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenAllDevices)
+        if (devices.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    text = "Active Device (${devices.indexOf(activeDevice) + 1} of ${devices.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ElectricIndigo.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenAllDevices)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = IndigoSoft,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "View All (${devices.size})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = IndigoSoft
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = IndigoSoft,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "View All (${devices.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IndigoSoft
+                        )
+                    }
                 }
             }
         }
 
-        // Lightweight search launcher bar avoids first-frame IME/TextField overhead while opening the full finder sheet
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, SlateBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onOpenAllDevices)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Search child by name, model, or ID...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(
-                items = devices,
-                key = { it.policy.childDeviceId }
-            ) { device ->
-                val isSelected = device.policy.childDeviceId == selectedChildId
-                DevicePreviewCard(
-                    profile = device.policy.resolvePhoneProfile(),
-                    devicePhotoBase64 = device.policy.devicePhotoBase64,
-                    isOnline = device.presence.online,
-                    batteryLevel = device.presence.batteryLevel,
-                    isSelected = isSelected,
-                    showSelectionHighlight = true,
-                    protectionEnabled = device.policy.protectionEnabled,
-                    onToggleProtection = if (isSelected) onToggleProtection else null,
-                    onSelect = { onSelectChild(device.policy.childDeviceId) },
-                    onEditClick = { onEditDevice(device.policy.childDeviceId) },
-                    modifier = Modifier.width(cardWidth)
-                )
-            }
-        }
+        DevicePreviewCard(
+            profile = activeDevice.policy.resolvePhoneProfile(),
+            devicePhotoBase64 = activeDevice.policy.devicePhotoBase64,
+            isOnline = activeDevice.presence.online,
+            batteryLevel = activeDevice.presence.batteryLevel,
+            isSelected = true,
+            showSelectionHighlight = false,
+            protectionEnabled = activeDevice.policy.protectionEnabled,
+            childSetupComplete = activeDevice.policy.childSetupComplete,
+            onToggleProtection = onToggleProtection,
+            onEditClick = { onEditDevice(activeDevice.policy.childDeviceId) },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

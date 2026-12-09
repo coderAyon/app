@@ -256,6 +256,17 @@ fun ChildSetupWizardScreen(
                 uiState.permissions.filter { !it.isGranted || it.type in settlingGrantedTypes }
             }
 
+            // Auto-activate protection once all required permissions are allowed on first-time setup (or after missing permissions were restored).
+            val readyToAutoActivate = uiState.allMandatoryGranted &&
+                !showBackToProtection &&
+                !uiState.justPairedRevealPending
+            LaunchedEffect(readyToAutoActivate, uiState.childDeviceId) {
+                if (readyToAutoActivate) {
+                    delay(850L)
+                    onCompleteSetup()
+                }
+            }
+
             // Staggered one-by-one reveal when entering checklist after pairing animation.
             var revealedSlots by remember(uiState.childDeviceId) { mutableIntStateOf(0) }
             LaunchedEffect(visiblePendingPermissions.size, showRevealScreen) {
@@ -552,7 +563,11 @@ fun ChildSetupWizardScreen(
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "${allowedPermissions.size} permissions saved inside ⋮ Allowed Permissions",
+                                        text = if (showBackToProtection) {
+                                            "${allowedPermissions.size} permissions saved inside ⋮ Allowed Permissions"
+                                        } else {
+                                            "Activating ShieldGuard protection automatically..."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )

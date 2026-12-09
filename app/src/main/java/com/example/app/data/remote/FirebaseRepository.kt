@@ -466,6 +466,9 @@ class FirebaseRepository(
                         blockedPackages = emptySet(),
                         internetBlockedPackages = emptySet(),
                         emergencyUnlockedUntilMs = 0L,
+                        blockSocialWeb = false,
+                        protectionEnabled = false,
+                        childSetupComplete = false,
                         updatedAt = now
                     )
 
@@ -526,6 +529,7 @@ class FirebaseRepository(
         preferences.setChildParentPinHash(initialPolicy.parentPinHash)
         preferences.setChildParentProfile(initialPolicy.parentNickname, initialPolicy.parentAvatarBase64)
         preferences.setChildDeviceName(deviceName)
+        preferences.setProtectionEnabled(initialPolicy.protectionEnabled)
         preferences.setBootSecuritySettings(
             requirePinAfterBoot = initialPolicy.requirePinAfterBoot,
             blockPowerMenu = initialPolicy.blockPowerMenu
@@ -559,15 +563,17 @@ class FirebaseRepository(
             "blockedPackages" to emptyList<String>(),
             "internetBlockedPackages" to emptyList<String>(),
             "emergencyUnlockedUntilMs" to 0L,
-            "dnsFilterEnabled" to true,
-            "blockSocialWeb" to true,
-            "blockAdultDomains" to true,
+            "dnsFilterEnabled" to policy.dnsFilterEnabled,
+            "blockSocialWeb" to false,
+            "blockSocialWebExplicit" to false,
+            "blockAdultDomains" to policy.blockAdultDomains,
             "blockedDomains" to emptyList<String>(),
             "doomscrollGuardEnabled" to true,
             "mindfulBreakUntilMs" to 0L,
             "hideAppIcon" to false,
             "hideAppMode" to HideAppMode.VISIBLE.name,
-            "protectionEnabled" to true,
+            "protectionEnabled" to policy.protectionEnabled,
+            "childSetupComplete" to policy.childSetupComplete,
             "requirePinAfterBoot" to true,
             "blockPowerMenu" to true,
             "lockUpdatedAt" to 0L,
@@ -954,6 +960,7 @@ class FirebaseRepository(
             mapOf(
                 "dnsFilterEnabled" to enabled,
                 "blockSocialWeb" to blockSocialWeb,
+                "blockSocialWebExplicit" to true,
                 "blockAdultDomains" to blockAdultDomains,
                 "blockedDomains" to blockedDomains.sorted(),
                 "updatedAt" to System.currentTimeMillis()
@@ -1012,6 +1019,23 @@ class FirebaseRepository(
             fields["isDeviceLocked"] = false
             fields["mindfulBreakUntilMs"] = 0L
             fields["lockUpdatedAt"] = now
+        }
+        return updateDeviceFields(childDeviceId, fields)
+    }
+
+    suspend fun syncChildSetupActivated(
+        childDeviceId: String,
+        setupComplete: Boolean,
+        protectionEnabled: Boolean,
+        installedApps: Map<String, String> = emptyMap()
+    ): Result<Unit> {
+        val fields = mutableMapOf<String, Any>(
+            "childSetupComplete" to setupComplete,
+            "protectionEnabled" to protectionEnabled,
+            "updatedAt" to System.currentTimeMillis()
+        )
+        if (installedApps.isNotEmpty()) {
+            fields["installedMonitoredApps"] = installedApps
         }
         return updateDeviceFields(childDeviceId, fields)
     }
@@ -1125,6 +1149,9 @@ class FirebaseRepository(
                                 reg?.remove()
                                 reg = null
                             }
+                            if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                return@addSnapshotListener
+                            }
                             val waitMs = retryDelayMs
                             retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
                             launch {
@@ -1161,16 +1188,47 @@ class FirebaseRepository(
             awaitClose {}
             return@callbackFlow
         }
-        var reg: ListenerRegistration? = null
+        var docReg: ListenerRegistration? = null
+        var subReg: ListenerRegistration? = null
         val regLock = Any()
-        var retryDelayMs = 4_000L
+        var subRetryDelayMs = 4_000L
+        var docLatest: BonusRequest? = null
+        var subLatest: BonusRequest? = null
 
-        fun attach() {
+        fun emitNewest() {
+            val candidates = listOfNotNull(docLatest, subLatest)
+                .filter { req -> requestTypeFilter == null || req.requestType == requestTypeFilter }
+            val picked = candidates.maxWithOrNull(
+                compareBy<BonusRequest> { maxOf(it.resolvedAt, it.createdAt) }
+                    .thenBy { if (it.status != BonusRequestStatus.PENDING) 1 else 0 }
+            )
+            trySend(picked)
+        }
+
+        fun attachDocListener() {
             synchronized(regLock) {
                 if (!isActive) return
-                reg?.remove()
+                docReg?.remove()
+                docReg = db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .addSnapshotListener { docSnap, error ->
+                        if (error != null || docSnap == null || !docSnap.exists()) return@addSnapshotListener
+                        val pendingMap = docSnap.get("pendingBonusRequest") as? Map<*, *>
+                        val parsed = parseBonusRequestMap(pendingMap, fallbackId = "", fallbackChildId = childDeviceId)
+                        synchronized(regLock) {
+                            docLatest = parsed
+                            emitNewest()
+                        }
+                    }
+            }
+        }
+
+        fun attachSubListener() {
+            synchronized(regLock) {
+                if (!isActive) return
+                subReg?.remove()
                 val queryLimit = if (requestTypeFilter == null) 2L else 8L
-                reg = db.collection(COLLECTION_DEVICES)
+                subReg = db.collection(COLLECTION_DEVICES)
                     .document(childDeviceId)
                     .collection(SUBCOLLECTION_BONUS_REQUESTS)
                     .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -1178,61 +1236,81 @@ class FirebaseRepository(
                     .addSnapshotListener { snapshots, error ->
                         if (error != null) {
                             synchronized(regLock) {
-                                reg?.remove()
-                                reg = null
+                                subReg?.remove()
+                                subReg = null
                             }
-                            val waitMs = retryDelayMs
-                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(20_000L)
+                            if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                return@addSnapshotListener
+                            }
+                            val waitMs = subRetryDelayMs
+                            subRetryDelayMs = (subRetryDelayMs * 2).coerceAtMost(20_000L)
                             launch {
                                 delay(waitMs)
-                                if (isActive) attach()
+                                if (isActive) attachSubListener()
                             }
                             return@addSnapshotListener
                         }
                         if (snapshots == null) return@addSnapshotListener
-                        retryDelayMs = 4_000L
+                        subRetryDelayMs = 4_000L
                         val latest = snapshots.documents
                             .asSequence()
                             .mapNotNull { doc -> parseBonusRequestDoc(doc, childDeviceId) }
                             .firstOrNull { req -> requestTypeFilter == null || req.requestType == requestTypeFilter }
-                        trySend(latest)
+                        synchronized(regLock) {
+                            subLatest = latest
+                            emitNewest()
+                        }
                     }
             }
         }
-        attach()
+        attachDocListener()
+        attachSubListener()
         awaitClose {
             synchronized(regLock) {
-                reg?.remove()
-                reg = null
+                docReg?.remove()
+                docReg = null
+                subReg?.remove()
+                subReg = null
             }
         }
     }
 
     private fun parseBonusRequestDoc(doc: DocumentSnapshot, fallbackChildId: String): BonusRequest? {
+        return parseBonusRequestMap(doc.data, fallbackId = doc.id, fallbackChildId = fallbackChildId)
+    }
+
+    private fun parseBonusRequestMap(
+        raw: Map<*, *>?,
+        fallbackId: String,
+        fallbackChildId: String
+    ): BonusRequest? {
+        if (raw == null) return null
         return runCatching {
-            val status = runCatching {
-                BonusRequestStatus.valueOf(doc.getString("status") ?: BonusRequestStatus.PENDING.name)
-            }.getOrDefault(BonusRequestStatus.PENDING)
-            val requestType = runCatching {
-                BonusRequestType.valueOf(doc.getString("requestType") ?: BonusRequestType.REELS_EXTENSION.name)
-            }.getOrDefault(BonusRequestType.REELS_EXTENSION)
+            val statusRaw = raw["status"] as? String ?: BonusRequestStatus.PENDING.name
+            val status = runCatching { BonusRequestStatus.valueOf(statusRaw) }
+                .getOrDefault(BonusRequestStatus.PENDING)
+            val typeRaw = raw["requestType"] as? String ?: BonusRequestType.REELS_EXTENSION.name
+            val requestType = runCatching { BonusRequestType.valueOf(typeRaw) }
+                .getOrDefault(BonusRequestType.REELS_EXTENSION)
+            val id = (raw["id"] as? String)?.trim().orEmpty().ifBlank { fallbackId }
+            if (id.isBlank()) return@runCatching null
             BonusRequest(
-                id = doc.id,
-                childDeviceId = doc.getString("childDeviceId") ?: fallbackChildId,
-                requestedReels = (doc.getLong("requestedReels") ?: 15L).toInt().coerceAtLeast(0),
-                requestedMinutes = (doc.getLong("requestedMinutes") ?: 0L).toInt().coerceAtLeast(0),
+                id = id,
+                childDeviceId = (raw["childDeviceId"] as? String)?.takeIf { it.isNotBlank() } ?: fallbackChildId,
+                requestedReels = ((raw["requestedReels"] as? Number)?.toInt() ?: 15).coerceAtLeast(0),
+                requestedMinutes = ((raw["requestedMinutes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                 requestType = requestType,
-                reason = doc.getString("reason").orEmpty(),
-                targetPackage = doc.getString("targetPackage").orEmpty(),
-                deviceName = doc.getString("deviceName").orEmpty(),
-                targetAppName = doc.getString("targetAppName").orEmpty(),
-                usedTodayScreenTimeMs = (doc.getLong("usedTodayScreenTimeMs") ?: 0L).coerceAtLeast(0L),
-                targetAppUsageMs = (doc.getLong("targetAppUsageMs") ?: 0L).coerceAtLeast(0L),
-                watchedReelsCount = (doc.getLong("watchedReelsCount") ?: 0L).toInt().coerceAtLeast(0),
-                currentLimitValue = (doc.getLong("currentLimitValue") ?: 0L).toInt().coerceAtLeast(0),
+                reason = (raw["reason"] as? String).orEmpty(),
+                targetPackage = (raw["targetPackage"] as? String).orEmpty(),
+                deviceName = (raw["deviceName"] as? String).orEmpty(),
+                targetAppName = (raw["targetAppName"] as? String).orEmpty(),
+                usedTodayScreenTimeMs = ((raw["usedTodayScreenTimeMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                targetAppUsageMs = ((raw["targetAppUsageMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                watchedReelsCount = ((raw["watchedReelsCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                currentLimitValue = ((raw["currentLimitValue"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                 status = status,
-                createdAt = doc.getLong("createdAt") ?: 0L,
-                resolvedAt = doc.getLong("resolvedAt") ?: 0L
+                createdAt = (raw["createdAt"] as? Number)?.toLong() ?: 0L,
+                resolvedAt = (raw["resolvedAt"] as? Number)?.toLong() ?: 0L
             )
         }.getOrNull()
     }
@@ -1264,30 +1342,50 @@ class FirebaseRepository(
         if (!isOnline()) {
             error("Internet offline. Connect to internet to send request to Parent.")
         }
+        val firebaseAuth = auth()
+        if (firebaseAuth != null && firebaseAuth.currentUser == null) {
+            runCatching {
+                withTimeout(5_000L) {
+                    firebaseAuth.signInAnonymously().await()
+                }
+            }
+        }
+        val requestId = "req_${now}_${childDeviceId.takeLast(6)}"
+        val payload = mapOf(
+            "id" to requestId,
+            "childDeviceId" to childDeviceId,
+            "requestedReels" to cleanReels,
+            "requestedMinutes" to cleanMinutes,
+            "requestType" to requestType.name,
+            "reason" to reason,
+            "targetPackage" to canonicalTarget,
+            "deviceName" to deviceName,
+            "targetAppName" to targetAppName,
+            "usedTodayScreenTimeMs" to usedTodayScreenTimeMs.coerceAtLeast(0L),
+            "targetAppUsageMs" to targetAppUsageMs.coerceAtLeast(0L),
+            "watchedReelsCount" to watchedReelsCount.coerceAtLeast(0),
+            "currentLimitValue" to currentLimitValue.coerceAtLeast(0),
+            "status" to BonusRequestStatus.PENDING.name,
+            "createdAt" to now,
+            "resolvedAt" to 0L
+        )
+        val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
         withTimeout(FIRESTORE_TRANSACTION_TIMEOUT_MS) {
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .collection(SUBCOLLECTION_BONUS_REQUESTS)
-                .add(
-                    mapOf(
-                        "childDeviceId" to childDeviceId,
-                        "requestedReels" to cleanReels,
-                        "requestedMinutes" to cleanMinutes,
-                        "requestType" to requestType.name,
-                        "reason" to reason,
-                        "targetPackage" to canonicalTarget,
-                        "deviceName" to deviceName,
-                        "targetAppName" to targetAppName,
-                        "usedTodayScreenTimeMs" to usedTodayScreenTimeMs.coerceAtLeast(0L),
-                        "targetAppUsageMs" to targetAppUsageMs.coerceAtLeast(0L),
-                        "watchedReelsCount" to watchedReelsCount.coerceAtLeast(0),
-                        "currentLimitValue" to currentLimitValue.coerceAtLeast(0),
-                        "status" to BonusRequestStatus.PENDING.name,
-                        "createdAt" to now,
-                        "resolvedAt" to 0L
-                    )
+            deviceRef.update(
+                mapOf(
+                    "pendingBonusRequest" to payload,
+                    "updatedAt" to now
                 )
-                .await()
+            ).await()
+        }
+        // Best-effort history copy in subcollection (if Firestore rules allow subcollection writes)
+        runCatching {
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                deviceRef.collection(SUBCOLLECTION_BONUS_REQUESTS)
+                    .document(requestId)
+                    .set(payload)
+                    .await()
+            }
         }
     }
 
@@ -1302,38 +1400,59 @@ class FirebaseRepository(
         val now = System.currentTimeMillis()
         val newStatus = if (approved) BonusRequestStatus.APPROVED else BonusRequestStatus.DECLINED
         val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
-        val reqRef = deviceRef.collection(SUBCOLLECTION_BONUS_REQUESTS).document(request.id)
 
         withTimeout(FIRESTORE_TRANSACTION_TIMEOUT_MS) {
             db.runTransaction { tx ->
-                val reqSnap = tx.get(reqRef)
-                if (!reqSnap.exists()) return@runTransaction
-                val existingStatus = reqSnap.getString("status") ?: BonusRequestStatus.PENDING.name
-                if (existingStatus != BonusRequestStatus.PENDING.name) {
-                    return@runTransaction
+                val deviceSnap = tx.get(deviceRef)
+                if (!deviceSnap.exists()) return@runTransaction
+                val rawPending = deviceSnap.get("pendingBonusRequest") as? Map<*, *>
+                val pendingId = (rawPending?.get("id") as? String)?.trim().orEmpty()
+                if (pendingId == request.id) {
+                    val existingStatus = (rawPending?.get("status") as? String) ?: BonusRequestStatus.PENDING.name
+                    if (existingStatus != BonusRequestStatus.PENDING.name) {
+                        return@runTransaction
+                    }
                 }
-                val deviceSnap = if (approved) tx.get(deviceRef) else null
-                val rawTarget = (reqSnap.getString("targetPackage") ?: request.targetPackage).trim()
-                val canonicalTarget = if (rawTarget.isNotBlank()) {
-                    SocialAppCatalog.canonicalPackageFor(rawTarget)
-                } else {
-                    ""
-                }
-                val resolvedType = runCatching {
-                    BonusRequestType.valueOf(reqSnap.getString("requestType") ?: request.requestType.name)
-                }.getOrDefault(request.requestType)
-                val reqReels = (reqSnap.getLong("requestedReels")?.toInt() ?: request.requestedReels).coerceAtLeast(1)
-                val reqMins = (reqSnap.getLong("requestedMinutes")?.toInt() ?: request.requestedMinutes).coerceAtLeast(1)
 
-                tx.update(
-                    reqRef,
-                    mapOf(
-                        "status" to newStatus.name,
-                        "resolvedAt" to now
-                    )
-                )
-                if (approved && deviceSnap != null && deviceSnap.exists()) {
-                    if (resolvedType == BonusRequestType.APP_ACCESS_MINUTES && canonicalTarget.isNotBlank()) {
+                val updatedPendingMap = HashMap<String, Any>().apply {
+                    if (pendingId == request.id && rawPending != null) {
+                        for ((k, v) in rawPending) {
+                            val key = k as? String ?: continue
+                            if (v != null) put(key, v)
+                        }
+                    } else {
+                        put("id", request.id)
+                        put("childDeviceId", childDeviceId)
+                        put("requestedReels", request.requestedReels)
+                        put("requestedMinutes", request.requestedMinutes)
+                        put("requestType", request.requestType.name)
+                        put("reason", request.reason)
+                        put("targetPackage", request.targetPackage)
+                        put("deviceName", request.deviceName)
+                        put("targetAppName", request.targetAppName)
+                        put("usedTodayScreenTimeMs", request.usedTodayScreenTimeMs)
+                        put("targetAppUsageMs", request.targetAppUsageMs)
+                        put("watchedReelsCount", request.watchedReelsCount)
+                        put("currentLimitValue", request.currentLimitValue)
+                        put("createdAt", request.createdAt)
+                    }
+                    put("status", newStatus.name)
+                    put("resolvedAt", now)
+                }
+
+                val canonicalTarget = request.targetPackage.trim()
+                    .takeIf { it.isNotBlank() }
+                    ?.let { SocialAppCatalog.canonicalPackageFor(it) }
+                    .orEmpty()
+                val reqReels = request.requestedReels.coerceAtLeast(1)
+                val reqMins = request.requestedMinutes.coerceAtLeast(1)
+
+                val updates = HashMap<String, Any>()
+                updates["pendingBonusRequest"] = updatedPendingMap
+                updates["updatedAt"] = now
+
+                if (approved) {
+                    if (request.requestType == BonusRequestType.APP_ACCESS_MINUTES && canonicalTarget.isNotBlank()) {
                         val rawUnlocks = deviceSnap.get("perAppTempUnlockUntilMs") as? Map<*, *>
                         val updatedUnlocks = LinkedHashMap<String, Long>()
                         if (rawUnlocks != null) {
@@ -1357,15 +1476,9 @@ class FirebaseRepository(
                                 }
                             }
                         }
-                        updatedGrants[canonicalTarget] = "${reqSnap.id}:${reqMins * 60_000L}"
-                        tx.update(
-                            deviceRef,
-                            mapOf(
-                                "perAppTempUnlockUntilMs" to updatedUnlocks,
-                                "perAppTempUnlockGrants" to updatedGrants,
-                                "updatedAt" to now
-                            )
-                        )
+                        updatedGrants[canonicalTarget] = "${request.id}:${reqMins * 60_000L}"
+                        updates["perAppTempUnlockUntilMs"] = updatedUnlocks
+                        updates["perAppTempUnlockGrants"] = updatedGrants
                     } else {
                         val rawLimits = deviceSnap.get("perAppReelsLimits") as? Map<*, *>
                         val customLimits = LinkedHashMap<String, Int>()
@@ -1381,27 +1494,32 @@ class FirebaseRepository(
                         val currentCustom = if (canonicalTarget.isNotBlank()) customLimits[canonicalTarget] else null
                         if (currentCustom != null) {
                             customLimits[canonicalTarget] = (currentCustom + reqReels).coerceIn(1, 500)
-                            tx.update(
-                                deviceRef,
-                                mapOf(
-                                    "perAppReelsLimits" to customLimits,
-                                    "updatedAt" to now
-                                )
-                            )
+                            updates["perAppReelsLimits"] = customLimits
                         } else {
                             val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
                             val newLimit = (serverLimit + reqReels).coerceIn(1, 500)
-                            tx.update(
-                                deviceRef,
-                                mapOf(
-                                    "reelsLimit" to newLimit,
-                                    "updatedAt" to now
-                                )
-                            )
+                            updates["reelsLimit"] = newLimit
                         }
                     }
                 }
+                tx.update(deviceRef, updates)
             }.await()
+        }
+
+        // Best-effort subcollection status sync if rules allow subcollection writes
+        runCatching {
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                deviceRef.collection(SUBCOLLECTION_BONUS_REQUESTS)
+                    .document(request.id)
+                    .set(
+                        mapOf(
+                            "status" to newStatus.name,
+                            "resolvedAt" to now
+                        ),
+                        SetOptions.merge()
+                    )
+                    .await()
+            }
         }
     }
 
@@ -1917,6 +2035,10 @@ class FirebaseRepository(
         }
         val schedulesJson = doc.getString("schedulesJson").orEmpty()
 
+        val explicitSocialWeb = doc.getBoolean("blockSocialWebExplicit") ?: false
+        val blockSocialWeb = explicitSocialWeb && (doc.getBoolean("blockSocialWeb") ?: false)
+        val childSetupComplete = doc.getBoolean("childSetupComplete") ?: true
+
         return ChildDevicePolicy(
             childDeviceId = childId,
             parentId = parentId,
@@ -1940,7 +2062,7 @@ class FirebaseRepository(
             internetBlockedPackages = internetBlockedList,
             emergencyUnlockedUntilMs = doc.getLong("emergencyUnlockedUntilMs") ?: 0L,
             dnsFilterEnabled = doc.getBoolean("dnsFilterEnabled") ?: true,
-            blockSocialWeb = doc.getBoolean("blockSocialWeb") ?: true,
+            blockSocialWeb = blockSocialWeb,
             blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
             blockedDomains = blockedDomainsList,
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
@@ -1951,6 +2073,7 @@ class FirebaseRepository(
                 fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
             ),
             protectionEnabled = doc.getBoolean("protectionEnabled") ?: true,
+            childSetupComplete = childSetupComplete,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,
@@ -2028,6 +2151,12 @@ class FirebaseRepository(
             100
         }
 
+        val latestBonusRequest = parseBonusRequestMap(
+            raw = doc.get("pendingBonusRequest") as? Map<*, *>,
+            fallbackId = "",
+            fallbackChildId = doc.id
+        )
+
         return ChildDeviceDashboardState(
             policy = policy,
             presence = presence,
@@ -2038,7 +2167,8 @@ class FirebaseRepository(
             socialAppUsageMs = socialUsage,
             appNetworkStats = networkStats,
             wellbeingScore = wellbeingScore,
-            lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L
+            lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L,
+            latestBonusRequest = latestBonusRequest
         )
     }
 

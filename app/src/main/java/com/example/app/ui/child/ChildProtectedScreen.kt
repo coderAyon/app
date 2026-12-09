@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Settings
@@ -285,10 +286,29 @@ fun ChildProtectedScreen(
                                     selected = selected,
                                     onClick = { customReelsText = preset.toString() },
                                     enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                                    leadingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     label = { Text("+$preset", fontWeight = FontWeight.SemiBold) },
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = !isPendingWaiting && !uiState.isRequestingBonus,
+                                        selected = selected,
+                                        borderColor = SlateBorder,
+                                        selectedBorderColor = EmeraldSafe,
+                                        selectedBorderWidth = 1.5.dp
+                                    ),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ElectricIndigo,
-                                        selectedLabelColor = Color.White,
+                                        selectedContainerColor = EmeraldSafe,
+                                        selectedLabelColor = MidnightDeep,
+                                        selectedLeadingIconColor = MidnightDeep,
                                         containerColor = MidnightSlate,
                                         labelColor = TextSecondary
                                     )
