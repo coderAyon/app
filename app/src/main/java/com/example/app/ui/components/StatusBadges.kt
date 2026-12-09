@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -22,9 +23,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +34,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,10 +46,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,15 +72,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
@@ -92,6 +98,7 @@ import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
@@ -238,14 +245,15 @@ fun PinEntryPanel(
     title: String,
     subtitle: String,
     errorMessage: String?,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onDismiss: (() -> Unit)? = null,
     secondaryActionText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     requireManualSubmit: Boolean = false,
     isUnlocked: Boolean = false,
-    compactHeader: Boolean = false,
-    submitButtonText: String = "Unlock",
+    expandVertically: Boolean = false,
+    submitButtonText: String = "Slide to Unlock",
     onPinComplete: (String) -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
@@ -284,7 +292,7 @@ fun PinEntryPanel(
         label = "lockIconTint"
     )
     val lockPopScale by animateFloatAsState(
-        targetValue = if (isUnlocked) 1.14f else 1f,
+        targetValue = if (isUnlocked) 1.12f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -294,63 +302,33 @@ fun PinEntryPanel(
     val hasError = !errorMessage.isNullOrBlank() && pin.isEmpty() && !isUnlocked
 
     Surface(
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = SlateCard,
-        border = BorderStroke(1.dp, if (isUnlocked) EmeraldSafe.copy(alpha = 0.65f) else SlateBorder)
+        border = BorderStroke(1.dp, if (isUnlocked) EmeraldSafe.copy(alpha = 0.7f) else SlateBorder)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = tween(200))
-                .padding(horizontal = 18.dp, vertical = 18.dp),
+                .then(
+                    if (expandVertically) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = tween(200))
+                    }
+                )
+                .padding(horizontal = 18.dp, vertical = if (expandVertically) 14.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (compactHeader) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PinLockBadge(
-                        size = 42.dp,
-                        iconSize = 20.dp,
-                        requireManualSubmit = requireManualSubmit,
-                        isUnlocked = isUnlocked,
-                        containerColor = lockBadgeContainerColor,
-                        borderColor = lockBadgeBorderColor,
-                        iconTint = lockIconTint,
-                        popScale = lockPopScale
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    PinDotsRow(
-                        pinLength = pin.length,
-                        isUnlocked = isUnlocked,
-                        hasError = hasError,
-                        dotSize = 14.dp,
-                        spacing = 8.dp
-                    )
-                }
-            } else {
+            // Fixed slot reserves headroom so unlock scale bounce never crowds title text.
+            Box(
+                modifier = Modifier.size(if (expandVertically) 64.dp else 56.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 PinLockBadge(
-                    size = 46.dp,
-                    iconSize = 22.dp,
+                    size = if (expandVertically) 54.dp else 46.dp,
+                    iconSize = if (expandVertically) 24.dp else 21.dp,
                     requireManualSubmit = requireManualSubmit,
                     isUnlocked = isUnlocked,
                     containerColor = lockBadgeContainerColor,
@@ -358,47 +336,54 @@ fun PinEntryPanel(
                     iconTint = lockIconTint,
                     popScale = lockPopScale
                 )
+            }
 
-                Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
+            Text(
+                text = if (isUnlocked && requireManualSubmit) "Unlocked!" else title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isUnlocked && requireManualSubmit) EmeraldSafe else TextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                if (subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                PinDotsRow(
-                    pinLength = pin.length,
-                    isUnlocked = isUnlocked,
-                    hasError = hasError,
-                    dotSize = 15.dp,
-                    spacing = 14.dp
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (expandVertically) 1 else 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+
+            PinDotsRow(
+                pinLength = pin.length,
+                isUnlocked = isUnlocked,
+                hasError = hasError,
+                dotSize = 15.dp,
+                spacing = 14.dp
+            )
+
             if (!errorMessage.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = errorMessage,
                     style = MaterialTheme.typography.labelMedium,
                     color = CrimsonAlert,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             } else {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (expandVertically) 12.dp else 14.dp))
             }
 
             val rows = listOf(
@@ -410,20 +395,31 @@ fun PinEntryPanel(
 
             Column(
                 modifier = Modifier
+                    .then(if (expandVertically) Modifier.weight(1f) else Modifier)
                     .fillMaxWidth()
-                    .widthIn(max = 276.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .widthIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
             ) {
                 for (row in rows) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .then(
+                                if (expandVertically) {
+                                    Modifier
+                                        .weight(1f, fill = false)
+                                        .heightIn(min = 42.dp, max = 56.dp)
+                                } else {
+                                    Modifier.height(50.dp)
+                                }
+                            )
+                            .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         for (key in row) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(52.dp)
+                                    .fillMaxHeight()
                                     .alpha(if (enabled && !isUnlocked) 1f else 0.45f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable(enabled = enabled && !isUnlocked) {
@@ -470,134 +466,15 @@ fun PinEntryPanel(
             }
 
             if (requireManualSubmit) {
-                Spacer(modifier = Modifier.height(16.dp))
-                val canSubmit = pin.length == 4 && enabled && !isUnlocked
-                val scope = rememberCoroutineScope()
-                val haptic = LocalHapticFeedback.current
-                val holdAnim = remember { Animatable(if (isUnlocked) 1f else 0f) }
-                var isHolding by remember { mutableStateOf(false) }
-                var showHoldTip by remember { mutableStateOf(false) }
-
-                LaunchedEffect(isUnlocked, pin, errorMessage) {
-                    if (isUnlocked) {
-                        holdAnim.animateTo(1f, tween(200))
-                        showHoldTip = false
-                    } else if (pin.length < 4 || !errorMessage.isNullOrBlank()) {
-                        holdAnim.snapTo(0f)
-                        isHolding = false
-                        showHoldTip = false
-                    }
-                }
-
-                val fillRatio = holdAnim.value.coerceIn(0f, 1f)
-                val borderTint by animateColorAsState(
-                    targetValue = when {
-                        isUnlocked -> EmeraldSafe
-                        isHolding -> EmeraldSafe.copy(alpha = 0.9f)
-                        canSubmit -> IndigoSoft.copy(alpha = 0.85f)
-                        else -> SlateBorder
-                    },
-                    animationSpec = tween(180),
-                    label = "holdUnlockBorder"
+                Spacer(modifier = Modifier.height(12.dp))
+                SlideToUnlockBar(
+                    pin = pin,
+                    errorMessage = errorMessage,
+                    enabled = enabled,
+                    isUnlocked = isUnlocked,
+                    promptText = submitButtonText,
+                    onUnlocked = { onPinComplete(pin) }
                 )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .scale(if (isHolding) 0.985f else 1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .pointerInput(pin, enabled, isUnlocked) {
-                            if (!canSubmit) return@pointerInput
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                isHolding = true
-                                showHoldTip = false
-                                var completed = false
-                                val chargeJob = scope.launch {
-                                    holdAnim.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = tween(durationMillis = 560, easing = LinearEasing)
-                                    )
-                                    if (isHolding && !completed) {
-                                        completed = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        isHolding = false
-                                        onPinComplete(pin)
-                                    }
-                                }
-                                val up = waitForUpOrCancellation()
-                                isHolding = false
-                                if (!completed && (up != null || holdAnim.value < 0.99f)) {
-                                    chargeJob.cancel()
-                                    showHoldTip = true
-                                    scope.launch {
-                                        holdAnim.animateTo(0f, tween(160))
-                                    }
-                                }
-                            }
-                        },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (canSubmit || isUnlocked) MidnightDeep else MidnightSlate,
-                    border = BorderStroke(1.2.dp, borderTint)
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (canSubmit && !isUnlocked && fillRatio == 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(ElectricIndigo.copy(alpha = 0.24f))
-                            )
-                        }
-                        if (fillRatio > 0.01f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth(fillRatio)
-                                    .fillMaxHeight()
-                                    .background(
-                                        if (isUnlocked) {
-                                            Brush.horizontalGradient(listOf(EmeraldSafe, EmeraldSafe))
-                                        } else {
-                                            Brush.horizontalGradient(
-                                                listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
-                                            )
-                                        }
-                                    )
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    isUnlocked -> Icons.Rounded.LockOpen
-                                    canSubmit -> Icons.Rounded.TouchApp
-                                    else -> Icons.Rounded.Lock
-                                },
-                                contentDescription = null,
-                                tint = if (canSubmit || isUnlocked) Color.White else TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = when {
-                                    isUnlocked -> "Unlocked!"
-                                    isHolding -> "Hold to Unlock (${(fillRatio * 100).toInt()}%)"
-                                    showHoldTip -> "Keep holding to unlock"
-                                    canSubmit -> submitButtonText
-                                    else -> "Enter 4-Digit PIN"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (canSubmit || isUnlocked) Color.White else TextMuted
-                            )
-                        }
-                    }
-                }
             }
 
             if ((secondaryActionText != null && onSecondaryAction != null) || onDismiss != null) {
@@ -617,6 +494,304 @@ fun PinEntryPanel(
                             Text(secondaryActionText, color = IndigoSoft)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlideToUnlockBar(
+    pin: String,
+    errorMessage: String?,
+    enabled: Boolean,
+    isUnlocked: Boolean,
+    promptText: String,
+    onUnlocked: () -> Unit
+) {
+    val canSlide = pin.length == 4 && enabled && !isUnlocked
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val thumbDiameter = 44.dp
+    val trackPadding = 4.dp
+    val thumbPx = with(density) { thumbDiameter.toPx() }
+    val edgePaddingPx = with(density) { trackPadding.toPx() }
+
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    val maxDragPx = (trackWidthPx - thumbPx - edgePaddingPx * 2f).coerceAtLeast(1f)
+    val dragOffsetPx = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var showSlideTip by remember { mutableStateOf(false) }
+    var unlockTriggered by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isUnlocked, pin, errorMessage, trackWidthPx) {
+        if (isUnlocked && trackWidthPx > 0f) {
+            isDragging = false
+            showSlideTip = false
+            dragOffsetPx.animateTo(
+                targetValue = maxDragPx,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            )
+        } else if (pin.length < 4 || !errorMessage.isNullOrBlank()) {
+            isDragging = false
+            showSlideTip = false
+            unlockTriggered = false
+            dragOffsetPx.animateTo(0f, tween(200))
+        } else if (!isUnlocked) {
+            unlockTriggered = false
+        }
+    }
+
+    val slideProgress = (dragOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
+    val hintTransition = rememberInfiniteTransition(label = "slideHint")
+    val shimmerFraction by hintTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerSweep"
+    )
+    val chevronOffset by hintTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "chevronBounce"
+    )
+
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isUnlocked -> EmeraldSafe
+            isDragging -> EmeraldSafe.copy(alpha = 0.85f)
+            canSlide -> IndigoSoft.copy(alpha = 0.8f)
+            else -> SlateBorder
+        },
+        animationSpec = tween(200),
+        label = "slideTrackBorder"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat() },
+        shape = RoundedCornerShape(26.dp),
+        color = MidnightDeep,
+        border = BorderStroke(1.3.dp, borderColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(26.dp))
+                .pointerInput(canSlide, maxDragPx) {
+                    if (!canSlide) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            showSlideTip = false
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            val ratio = dragOffsetPx.value / maxDragPx
+                            if (ratio >= 0.78f && !unlockTriggered) {
+                                unlockTriggered = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch {
+                                    dragOffsetPx.animateTo(
+                                        targetValue = maxDragPx,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    )
+                                    onUnlocked()
+                                }
+                            } else if (!unlockTriggered) {
+                                showSlideTip = ratio > 0.1f
+                                scope.launch {
+                                    dragOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            scope.launch {
+                                dragOffsetPx.animateTo(0f, tween(200))
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxDragPx)
+                            scope.launch {
+                                dragOffsetPx.snapTo(next)
+                            }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Animated shimmer pass along the idle ready track.
+            if (canSlide && !isDragging && slideProgress < 0.05f && trackWidthPx > 0f) {
+                val shimmerOffset = (shimmerFraction * trackWidthPx).roundToInt()
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(shimmerOffset, 0) }
+                        .width(72.dp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.08f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+
+            // Dynamic progress fill trail behind the thumb.
+            val fillWidthPx = if (isUnlocked) {
+                trackWidthPx
+            } else {
+                (edgePaddingPx + dragOffsetPx.value + thumbPx * 0.55f).coerceAtLeast(0f)
+            }
+            if ((slideProgress > 0.01f || isUnlocked) && trackWidthPx > 0f) {
+                val fillFraction = (fillWidthPx / trackWidthPx).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fillFraction)
+                        .fillMaxHeight()
+                        .background(
+                            if (isUnlocked) {
+                                Brush.horizontalGradient(listOf(EmeraldSafe, EmeraldSafe))
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
+                                )
+                            }
+                        )
+                )
+            }
+
+            // Center label + animated chevron hint.
+            val labelAlpha = if (isUnlocked) 1f else (1f - slideProgress * 1.4f).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (isUnlocked) 0.dp else 36.dp, end = if (isUnlocked) 36.dp else 12.dp)
+                    .alpha(labelAlpha),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when {
+                        isUnlocked -> "Unlocked!"
+                        showSlideTip -> "Slide all the way"
+                        canSlide -> promptText
+                        else -> "Enter 4-Digit PIN"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when {
+                        isUnlocked -> Color.White
+                        canSlide -> TextPrimary
+                        else -> TextMuted
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (canSlide && !isUnlocked) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier.offset { IntOffset(chevronOffset.roundToInt(), 0) },
+                        horizontalArrangement = Arrangement.spacedBy((-7).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = IndigoSoft,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = EmeraldSafe,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Draggable glowing slider thumb.
+            val thumbOffsetX = if (isUnlocked) {
+                maxDragPx.roundToInt()
+            } else {
+                dragOffsetPx.value.roundToInt()
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = trackPadding)
+                    .offset { IntOffset(thumbOffsetX, 0) }
+                    .size(thumbDiameter)
+                    .scale(if (isDragging) 1.05f else 1f)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isUnlocked -> Brush.linearGradient(listOf(Color.White, Color.White))
+                            canSlide -> Brush.linearGradient(
+                                listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
+                            )
+                            else -> Brush.linearGradient(listOf(SlateCardElevated, SlateCardElevated))
+                        }
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (canSlide || isUnlocked) Color.White.copy(alpha = 0.45f) else SlateBorder,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isUnlocked -> Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Unlocked",
+                        tint = EmeraldSafe,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    canSlide -> Row(
+                        horizontalArrangement = Arrangement.spacedBy((-8).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    else -> Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

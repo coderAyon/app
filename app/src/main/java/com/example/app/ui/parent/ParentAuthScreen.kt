@@ -10,12 +10,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -152,15 +152,21 @@ fun ParentAuthScreen(
             .safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        val viewportMinHeight = maxHeight
+        val useFixedPinGateLayout = isPinGate && maxHeight >= 520.dp
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .then(if (isPinGate) Modifier.heightIn(min = viewportMinHeight) else Modifier)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = if (isPinGate) Arrangement.SpaceBetween else Arrangement.Top
+                .then(
+                    if (useFixedPinGateLayout) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    }
+                )
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.Top
         ) {
             if (!isPinGate) {
                 Row(
@@ -396,12 +402,12 @@ fun ParentAuthScreen(
                 ParentAuthStage.CREATE_PIN -> {
                     PinEntryPanel(
                         title = "Set 4-Digit Parent PIN",
-                        subtitle = "Hold button below after entering PIN.",
+                        subtitle = "Enter 4 digits, then slide below to save.",
                         errorMessage = uiState.pinError,
                         enabled = !uiState.isAuthLoading,
                         onDismiss = onSignOut,
                         requireManualSubmit = true,
-                        submitButtonText = "Hold to Save PIN",
+                        submitButtonText = "Slide to Save PIN",
                         onPinComplete = onCreatePin
                     )
                 }
@@ -410,96 +416,99 @@ fun ParentAuthScreen(
                     var showForgotPinDialog by rememberSaveable { mutableStateOf(false) }
                     val gateInteractive = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            enabled = gateInteractive,
+                            onClick = onBackToRoles
                         ) {
-                            IconButton(
-                                enabled = gateInteractive,
-                                onClick = onBackToRoles
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = TextPrimary
-                                )
-                            }
-                            Text(
-                                text = "Parent Mode",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = TextPrimary
                             )
                         }
+                        Text(
+                            text = "Parent Mode",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = SlateCard,
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SlateCard,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                CircularParentAvatar(
-                                    nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
-                                    avatarBase64 = uiState.parentAvatarBase64,
-                                    size = 56.dp
+                            CircularParentAvatar(
+                                nickname = uiState.parentNickname.ifBlank { uiState.parentEmail },
+                                avatarBase64 = uiState.parentAvatarBase64,
+                                size = 54.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Welcome back, ${uiState.parentNickname.ifBlank { "Parent" }}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = uiState.parentEmail.ifBlank { uiState.parentId },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    onClick = onSignOut,
-                                    enabled = gateInteractive,
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MidnightSlate,
-                                    border = BorderStroke(1.dp, SlateBorder),
-                                    modifier = Modifier.alpha(if (gateInteractive) 1f else 0.5f)
-                                ) {
-                                    Text(
-                                        text = "Switch",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = IndigoSoft,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                    )
-                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = uiState.parentEmail.ifBlank { uiState.parentId },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                onClick = onSignOut,
+                                enabled = gateInteractive,
+                                shape = RoundedCornerShape(10.dp),
+                                color = MidnightSlate,
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier.alpha(if (gateInteractive) 1f else 0.5f)
+                            ) {
+                                Text(
+                                    text = "Switch",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = IndigoSoft,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     PinEntryPanel(
                         title = "Enter Parent PIN",
                         subtitle = "4-digit security code",
                         errorMessage = uiState.pinError,
+                        modifier = if (useFixedPinGateLayout) Modifier.weight(1f) else Modifier,
                         enabled = gateInteractive,
                         onPinComplete = onVerifyPin,
                         requireManualSubmit = true,
                         isUnlocked = uiState.isPinUnlockAnimating,
-                        compactHeader = true,
-                        submitButtonText = "Hold to Unlock"
+                        expandVertically = useFixedPinGateLayout,
+                        submitButtonText = "Slide to Unlock"
                     )
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Box(
                         modifier = Modifier.fillMaxWidth(),
@@ -510,7 +519,8 @@ fun ParentAuthScreen(
                                 onClearPinResetError()
                                 showForgotPinDialog = true
                             },
-                            enabled = !uiState.isAuthLoading && !uiState.isResettingPin
+                            enabled = !uiState.isAuthLoading && !uiState.isResettingPin,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LockReset,
@@ -522,7 +532,9 @@ fun ParentAuthScreen(
                             Text(
                                 text = "Forgot PIN? Reset with Password",
                                 color = IndigoSoft,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
