@@ -914,8 +914,7 @@ class OverlayLockManager(
             enteredPin += digit
             refreshDots()
             if (enteredPin.length == 4) {
-                val parentId = preferences.getChildParentId()
-                val pinHash = preferences.getChildParentPinHash()
+                val (parentId, pinHash) = preferences.resolveEffectiveParentAuthPair()
                 val valid = if (pinHash.isNotBlank() && parentId.isNotBlank()) {
                     PinHasher.verifyPin(enteredPin, parentId, pinHash)
                 } else {

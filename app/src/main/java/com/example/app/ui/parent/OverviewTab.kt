@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -135,6 +136,8 @@ fun OverviewTab(
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     onClearAppReelsLimit: (String) -> Unit = {},
+    isParentTamperGuardReady: Boolean = false,
+    onOpenParentTamperGuard: () -> Unit = {},
     onOpenSchedules: () -> Unit
 ) {
     val policy = child.policy
@@ -662,6 +665,67 @@ fun OverviewTab(
                         tint = TextMuted,
                         modifier = Modifier.size(20.dp)
                     )
+                }
+
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+
+                val guardAccent = if (isParentTamperGuardReady) EmeraldSafe else AmberWarn
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenParentTamperGuard)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(guardAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = guardAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Uninstall & Clear Data Guard",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isParentTamperGuardReady) {
+                                "Parent phone protected in App Manager & Launcher"
+                            } else {
+                                "Tap to lock Uninstall & Clear Data with PIN"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = guardAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, guardAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = if (isParentTamperGuardReady) "Active" else "Enable",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = guardAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }

@@ -150,10 +150,20 @@ class GuardianAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val prefs = container.preferences
-        if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired() || !prefs.isChildSetupComplete()) return
+        val isChildMonitoringRole = prefs.getRole() == AppRole.CHILD &&
+            prefs.isChildPaired() &&
+            prefs.isChildSetupComplete()
+        val isTamperProtected = prefs.isTamperGuardSetupActive()
+        if (!isChildMonitoringRole && !isTamperProtected) return
 
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
+
+        if (!isChildMonitoringRole) {
+            handleParentTamperOnlyEvent(event, eventPkg, nowElapsed)
+            return
+        }
+
         val protectionPaused = !prefs.isProtectionEnabled()
 
         if (protectionPaused) {
@@ -269,8 +279,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         AntiTamperDetector.isPlayStorePackage(activePkg) ||
                         AntiTamperDetector.isPlayStorePackage(eventPkg)
                 if (needsImmediateTamperCheck ||
-                    AntiTamperDetector.isLauncherUninstallContext(eventPkg, extractEventTexts(event))
+                    AntiTamperDetector.isLauncherPackage(eventPkg)
                 ) {
+                    val eventTexts = extractEventTexts(event)
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
@@ -284,6 +295,23 @@ class GuardianAccessibilityService : AccessibilityService() {
                             activePkg
                         }
                         checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                    } else if (
+                        AntiTamperDetector.isLauncherTamperActionClick(
+                            packageName = eventPkg,
+                            clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
+                            isSetupComplete = prefs.isTamperGuardSetupActive(),
+                            isTamperBypassActive = prefs.isTamperBypassActive(),
+                            lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
+                            nowElapsedMs = nowElapsed
+                        )
+                    ) {
+                        triggerAntiTamperPrompt(
+                            pkg = eventPkg,
+                            actionLabel = "app uninstall",
+                            nowElapsed = nowElapsed
+                        )
+                    } else {
+                        checkAntiTamper(eventPkg, uiContext, nowElapsed)
                     }
                 } else if (!protectionPaused && BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
@@ -317,7 +345,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (AntiTamperDetector.isSettingsOrInstallerPackage(activePkg) ||
                     AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
                     AntiTamperDetector.isPlayStorePackage(activePkg) ||
-                    AntiTamperDetector.isPlayStorePackage(eventPkg)
+                    AntiTamperDetector.isPlayStorePackage(eventPkg) ||
+                    AntiTamperDetector.isLauncherPackage(eventPkg)
                 ) {
                     if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) {
                         return
@@ -325,7 +354,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (
                         AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
-                        AntiTamperDetector.isPlayStorePackage(eventPkg)
+                        AntiTamperDetector.isPlayStorePackage(eventPkg) ||
+                        AntiTamperDetector.isLauncherPackage(eventPkg)
                     ) {
                         eventPkg
                     } else {
@@ -669,25 +699,108 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun handleParentTamperOnlyEvent(
+        event: AccessibilityEvent,
+        eventPkg: String,
+        nowElapsed: Long
+    ) {
+        if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
+        val prefs = container.preferences
+        val isTamperOverlayShowing = container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+            com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
+        if (isTamperOverlayShowing) return
+
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                currentForegroundPackage = eventPkg
+                if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) {
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
+                    checkAntiTamper(eventPkg, uiContext, nowElapsed)
+                } else {
+                    lastShieldGuardContextElapsedMs = 0L
+                }
+            }
+
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
+                    AntiTamperDetector.isTamperSurfacePackage(activePkg)
+                ) {
+                    val eventTexts = extractEventTexts(event)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
+                    trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    if (AntiTamperDetector.isLauncherTamperActionClick(
+                            packageName = eventPkg,
+                            clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
+                            isSetupComplete = prefs.isTamperGuardSetupActive(),
+                            isTamperBypassActive = prefs.isTamperBypassActive(),
+                            lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
+                            nowElapsedMs = nowElapsed
+                        )
+                    ) {
+                        triggerAntiTamperPrompt(
+                            pkg = eventPkg,
+                            actionLabel = "app uninstall",
+                            nowElapsed = nowElapsed
+                        )
+                    } else {
+                        val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                        checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                    }
+                }
+            }
+
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
+                    AntiTamperDetector.isTamperSurfacePackage(activePkg)
+                ) {
+                    if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
+                    lastSettingsScanElapsedMs = nowElapsed
+                    val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
     private fun checkAntiTamper(
         pkg: String,
         uiContext: ScreenUiContext,
         nowElapsed: Long
     ) {
         val prefs = container.preferences
+        val isChildRole = prefs.getRole() == AppRole.CHILD &&
+            prefs.isChildPaired() &&
+            prefs.isChildSetupComplete()
         val isTamper = AntiTamperDetector.isTamperAttempt(
             packageName = pkg,
             screenTexts = uiContext.textsAndDescriptions,
-            isSetupComplete = prefs.isChildSetupComplete(),
+            isSetupComplete = prefs.isTamperGuardSetupActive(),
             isTamperBypassActive = prefs.isTamperBypassActive(),
             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
-            nowElapsedMs = nowElapsed
+            nowElapsedMs = nowElapsed,
+            restrictDeviceSettings = isChildRole
         )
         if (!isTamper) return
+        val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
+        triggerAntiTamperPrompt(pkg, actionLabel, nowElapsed)
+    }
+
+    private fun triggerAntiTamperPrompt(
+        pkg: String,
+        actionLabel: String,
+        nowElapsed: Long
+    ) {
+        val prefs = container.preferences
         if (nowElapsed - lastTamperActionElapsedMs < 1_200L) return
         lastTamperActionElapsedMs = nowElapsed
-
-        val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
 
         mainHandler.post {
             // Dismiss any system confirmation modal ("Delete app data?" / "Uninstall?") immediately.
@@ -718,6 +831,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
 
+        val isChildRole = prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()
+        if (!isChildRole) return
         if (nowElapsed - lastTamperAlertElapsedMs < TAMPER_ALERT_COOLDOWN_MS) return
         lastTamperAlertElapsedMs = nowElapsed
 

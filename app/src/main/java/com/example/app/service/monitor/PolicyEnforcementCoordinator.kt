@@ -46,7 +46,7 @@ class PolicyEnforcementCoordinator(
     init {
         overlayLockManager.onPinBruteForceAttempt = { attempts ->
             val childId = preferences.getOrCreateChildDeviceId()
-            if (preferences.isChildPaired() && childId.isNotBlank()) {
+            if (preferences.getRole() == AppRole.CHILD && preferences.isChildPaired() && childId.isNotBlank()) {
                 scope.launch {
                     firebaseRepository.pushSecurityAlert(
                         childDeviceId = childId,

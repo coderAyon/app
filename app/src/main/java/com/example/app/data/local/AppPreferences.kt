@@ -100,6 +100,30 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(KEY_PARENT_PIN_HASH, hash).apply()
     }
 
+    fun resolveEffectiveParentAuthPair(): Pair<String, String> {
+        if (getRole() == AppRole.CHILD) {
+            val childParentId = getChildParentId()
+            val childPinHash = getChildParentPinHash()
+            if (childParentId.isNotBlank() && childPinHash.isNotBlank()) {
+                return childParentId to childPinHash
+            }
+        }
+        val parentId = getParentId()
+        val parentPinHash = getParentPinHash()
+        if (parentId.isNotBlank() && parentPinHash.isNotBlank()) {
+            return parentId to parentPinHash
+        }
+        return getChildParentId() to getChildParentPinHash()
+    }
+
+    fun isTamperGuardSetupActive(): Boolean {
+        if (getRole() == AppRole.CHILD) {
+            return isChildPaired() && isChildSetupComplete()
+        }
+        val (pid, phash) = resolveEffectiveParentAuthPair()
+        return pid.isNotBlank() && phash.isNotBlank()
+    }
+
     fun getOrCreateChildDeviceId(): String = synchronized(PREFS_LOCK) {
         val existing = prefs.getString(KEY_CHILD_DEVICE_ID, null)
         if (!existing.isNullOrBlank()) return existing

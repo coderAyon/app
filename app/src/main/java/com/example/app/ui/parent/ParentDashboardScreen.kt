@@ -1,5 +1,11 @@
 package com.example.app.ui.parent
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -42,14 +48,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
@@ -60,6 +71,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -92,6 +104,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -105,12 +118,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
@@ -119,6 +136,8 @@ import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.service.accessibility.GuardianAccessibilityService
+import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
@@ -194,8 +213,34 @@ fun ParentDashboardScreen(
     var showUnlinkConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showHideAppConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showResetPinDialog by rememberSaveable { mutableStateOf(false) }
+    var showTamperGuardDialog by rememberSaveable { mutableStateOf(false) }
     var overviewReplayTick by remember { mutableIntStateOf(0) }
     var hadOpenOverlay by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasParentOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasParentAccessibility by remember { mutableStateOf(GuardianAccessibilityService.isServiceEnabled(context)) }
+    var hasParentDeviceAdmin by remember { mutableStateOf(DeviceAdminHelper.isAdminActive(context)) }
+
+    fun refreshParentTamperPermissions() {
+        hasParentOverlay = Settings.canDrawOverlays(context)
+        hasParentAccessibility = GuardianAccessibilityService.isServiceEnabled(context)
+        hasParentDeviceAdmin = DeviceAdminHelper.isAdminActive(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshParentTamperPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isParentTamperGuardReady = hasParentOverlay && hasParentAccessibility
+
     val anyOverlayOpen = uiState.showPairSheet ||
         uiState.showProfileSheet ||
         uiState.showAlertsSheet ||
@@ -203,6 +248,7 @@ fun ParentDashboardScreen(
         uiState.showAllDevicesSheet ||
         uiState.editingChildDeviceId != null ||
         showResetPinDialog ||
+        showTamperGuardDialog ||
         showUnlinkConfirmDialog ||
         showHideAppConfirmDialog
     LaunchedEffect(anyOverlayOpen, selectedTab) {
@@ -456,6 +502,29 @@ fun ParentDashboardScreen(
                                                         showResetPinDialog = true
                                                     }
                                                 )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            if (isParentTamperGuardReady) {
+                                                                "Uninstall & Data Guard (Active)"
+                                                            } else {
+                                                                "Enable Uninstall & Data Guard"
+                                                            }
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.VerifiedUser,
+                                                            contentDescription = null,
+                                                            tint = if (isParentTamperGuardReady) EmeraldSafe else AmberWarn
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        refreshParentTamperPermissions()
+                                                        showTamperGuardDialog = true
+                                                    }
+                                                )
                                                 if (uiState.selectedChild != null) {
                                                     val hideMode = uiState.selectedChild?.policy?.effectiveHideAppMode() ?: HideAppMode.VISIBLE
                                                     val isAppHidden = hideMode != HideAppMode.VISIBLE
@@ -609,6 +678,11 @@ fun ParentDashboardScreen(
                 if (activeChild == null) {
                     EmptyPairedDevicesState(
                         onPairNow = onOpenPairSheet,
+                        isTamperGuardReady = isParentTamperGuardReady,
+                        onOpenTamperGuard = {
+                            refreshParentTamperPermissions()
+                            showTamperGuardDialog = true
+                        },
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
@@ -662,6 +736,11 @@ fun ParentDashboardScreen(
                                 onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                 onToggleBlockPowerMenu = onToggleBlockPowerMenu,
                                 onClearAppReelsLimit = { pkg -> onSetAppReelsLimit(pkg, null) },
+                                isParentTamperGuardReady = isParentTamperGuardReady,
+                                onOpenParentTamperGuard = {
+                                    refreshParentTamperPermissions()
+                                    showTamperGuardDialog = true
+                                },
                                 onOpenSchedules = onOpenSchedulesSheet
                             )
                             1 -> SocialControlTab(
@@ -967,6 +1046,188 @@ fun ParentDashboardScreen(
             onSendResetEmail = onSendPasswordResetEmail
         )
     }
+
+    if (showTamperGuardDialog) {
+        ParentTamperGuardDialog(
+            hasOverlay = hasParentOverlay,
+            hasAccessibility = hasParentAccessibility,
+            hasDeviceAdmin = hasParentDeviceAdmin,
+            onRefreshStatus = { refreshParentTamperPermissions() },
+            onDismiss = { showTamperGuardDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ParentTamperGuardDialog(
+    hasOverlay: Boolean,
+    hasAccessibility: Boolean,
+    hasDeviceAdmin: Boolean,
+    onRefreshStatus: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        onRefreshStatus()
+    }
+    val allRequiredGranted = hasOverlay && hasAccessibility
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        title = { Text("Uninstall & Clear Data Guard") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (allRequiredGranted) {
+                        "Active on this Parent phone. Clearing app data or uninstalling from App List or Settings App Manager requires your 4-digit Parent PIN."
+                    } else {
+                        "Allow the 2 guards below so Clear Data & Uninstall from App List or Settings App Manager always require your 4-digit Parent PIN."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (allRequiredGranted) EmeraldSafe else TextSecondary
+                )
+
+                ParentGuardPermissionCard(
+                    title = "1. Display Over Other Apps",
+                    subtitle = "Shows the PIN lock overlay over Settings & Uninstall dialogs.",
+                    icon = Icons.Rounded.Layers,
+                    isGranted = hasOverlay,
+                    onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        runCatching { launcher.launch(intent) }.onFailure { openParentAppInfo(context) }
+                    }
+                )
+
+                ParentGuardPermissionCard(
+                    title = "2. Accessibility PIN Guard",
+                    subtitle = "Detects Clear Data & Uninstall attempts in Settings & App List.",
+                    icon = Icons.Rounded.AccessibilityNew,
+                    isGranted = hasAccessibility,
+                    onClick = {
+                        runCatching { launcher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                            .onFailure { openParentAppInfo(context) }
+                    }
+                )
+
+                if (!hasAccessibility) {
+                    OutlinedButton(
+                        onClick = { openParentAppInfo(context) },
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = AmberWarn,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Android 13+: Allow Restricted Settings",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AmberWarn
+                        )
+                    }
+                }
+
+                ParentGuardPermissionCard(
+                    title = "3. Device Admin Lock (Optional)",
+                    subtitle = "Blocks uninstall button at OS level until PIN is verified.",
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    isGranted = hasDeviceAdmin,
+                    onClick = {
+                        runCatching {
+                            launcher.launch(DeviceAdminHelper.createActivationIntent(context))
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (allRequiredGranted) EmeraldSafe else ElectricIndigo
+                )
+            ) {
+                Text(if (allRequiredGranted) "Done" else "Close", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ParentGuardPermissionCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isGranted: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = if (isGranted) EmeraldSafe else ElectricIndigo
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isGranted) EmeraldBg.copy(alpha = 0.3f) else MidnightSlate,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isGranted) 0.55f else 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = !isGranted, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (isGranted) Icons.Rounded.CheckCircle else icon,
+                contentDescription = null,
+                tint = if (isGranted) EmeraldSafe else IndigoSoft,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            Text(
+                text = if (isGranted) "Active" else "Allow",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isGranted) EmeraldSafe else IndigoSoft
+            )
+        }
+    }
+}
+
+private fun openParentAppInfo(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1402,6 +1663,8 @@ private fun ExtendInfoRow(
 @Composable
 private fun EmptyPairedDevicesState(
     onPairNow: () -> Unit,
+    isTamperGuardReady: Boolean = false,
+    onOpenTamperGuard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     GuardianCard(
@@ -1452,6 +1715,33 @@ private fun EmptyPairedDevicesState(
                 Icon(Icons.Rounded.QrCode2, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Generate Pairing QR & Code", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenTamperGuard,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    (if (isTamperGuardReady) EmeraldSafe else AmberWarn).copy(alpha = 0.5f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isTamperGuardReady) {
+                        "Uninstall & Data PIN Guard Active"
+                    } else {
+                        "Enable Uninstall & Data PIN Guard"
+                    },
+                    color = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

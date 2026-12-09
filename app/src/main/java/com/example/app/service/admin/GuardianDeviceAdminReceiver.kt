@@ -26,8 +26,8 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         val prefs = (context.applicationContext as? GuardianApplication)?.container?.preferences
             ?: AppPreferences(context)
-        if (prefs.isChildSetupComplete() && !prefs.isTamperBypassActive()) {
-            return "ShieldGuard Device Protection is managed by a Parent PIN."
+        if (prefs.isTamperGuardSetupActive() && !prefs.isTamperBypassActive()) {
+            return "ShieldGuard Uninstall & Data Protection is managed by a Parent PIN."
         }
         return "Disabling Device Admin will remove remote lock protection."
     }

@@ -51,11 +51,16 @@ object AntiTamperDetector {
         "clear storage",
         "clear all data",
         "clear user data",
+        "clear app data",
+        "clear cache & storage",
         "delete app data",
+        "delete data",
         "erase all data",
         "storage & cache",
         "storage and cache",
         "manage space",
+        "uninstall shieldguard",
+        "remove shieldguard",
         "device admin",
         "deactivate",
         "remove active admin",
@@ -98,11 +103,15 @@ object AntiTamperDetector {
     private val CONFIRMATION_DIALOG_MARKERS = listOf(
         "do you want to uninstall",
         "uninstall this app",
+        "uninstall shieldguard",
+        "remove shieldguard",
         "delete app data",
         "clear all data",
+        "clear app data",
         "clear user data",
         "clear storage",
         "clear data",
+        "delete data",
         "erase all data",
         "force stop?",
         "if you force stop",
@@ -118,12 +127,29 @@ object AntiTamperDetector {
     fun isSettingsOrInstallerPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         return packageName in MONITORED_SETTINGS_PACKAGES ||
+            packageName.endsWith(".settings") ||
+            packageName.contains("appdetail") ||
+            packageName.contains("appmanager") ||
             packageName.contains("packageinstaller") ||
             packageName.contains("permissioncontroller")
     }
 
     fun isPlayStorePackage(packageName: String?): Boolean =
         packageName == "com.android.vending"
+
+    fun isLauncherPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        val lower = packageName.lowercase(java.util.Locale.ROOT)
+        return lower.contains("launcher") ||
+            lower == "com.miui.home" ||
+            lower.contains("trebuchet") ||
+            lower.contains("quickstep")
+    }
+
+    fun isTamperSurfacePackage(packageName: String?): Boolean =
+        isSettingsOrInstallerPackage(packageName) ||
+            isPlayStorePackage(packageName) ||
+            isLauncherPackage(packageName)
 
     fun isPowerMenuPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
@@ -139,15 +165,37 @@ object AntiTamperDetector {
     }
 
     fun isLauncherUninstallContext(packageName: String?, screenTexts: List<String>): Boolean {
-        if (packageName.isNullOrBlank()) return false
-        val isLauncher = packageName.contains("launcher") || packageName == "com.miui.home"
-        if (!isLauncher) return false
+        if (!isLauncherPackage(packageName)) return false
         val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
         val mentionsApp = normalized.any { text -> APP_IDENTIFIERS.any { text.contains(it) } }
         val hasUninstallOrInfo = normalized.any { text ->
             text.contains("uninstall") || text.contains("app info")
         }
         return mentionsApp && hasUninstallOrInfo
+    }
+
+    fun isLauncherTamperActionClick(
+        packageName: String?,
+        clickedTexts: List<String>,
+        isSetupComplete: Boolean,
+        isTamperBypassActive: Boolean,
+        lastShieldGuardContextElapsedMs: Long = 0L,
+        nowElapsedMs: Long = 0L
+    ): Boolean {
+        if (!isSetupComplete || isTamperBypassActive || !isLauncherPackage(packageName)) return false
+        val normalized = clickedTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
+        if (normalized.isEmpty()) return false
+        val mentionsApp = normalized.any { text -> APP_IDENTIFIERS.any { text.contains(it) } }
+        val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
+            nowElapsedMs >= lastShieldGuardContextElapsedMs &&
+            (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
+        if (!mentionsApp && !hasStickyContext) return false
+        return normalized.any { text ->
+            text == "uninstall" ||
+                text.contains("uninstall shieldguard") ||
+                text.contains("uninstall app") ||
+                text.contains("remove shieldguard")
+        }
     }
 
     fun describeTamperAction(screenTexts: List<String>): String {
@@ -189,22 +237,39 @@ object AntiTamperDetector {
         isSetupComplete: Boolean,
         isTamperBypassActive: Boolean,
         lastShieldGuardContextElapsedMs: Long = 0L,
-        nowElapsedMs: Long = 0L
+        nowElapsedMs: Long = 0L,
+        restrictDeviceSettings: Boolean = true
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive) return false
         val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
         val mentionsOurApp = normalized.any { text ->
             APP_IDENTIFIERS.any { id -> text.contains(id) }
         }
+        val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
+            nowElapsedMs >= lastShieldGuardContextElapsedMs &&
+            (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
 
         if (isPlayStorePackage(packageName)) {
             return mentionsOurApp && normalized.any { it.contains("uninstall") }
         }
 
+        if (isLauncherPackage(packageName)) {
+            if (!mentionsOurApp && !hasStickyContext) return false
+            return normalized.any { text ->
+                text.contains("do you want to uninstall") ||
+                    text.contains("uninstall this app") ||
+                    text.contains("uninstall shieldguard") ||
+                    text.contains("remove shieldguard") ||
+                    (mentionsOurApp && text == "uninstall?")
+            }
+        }
+
         if (!isSettingsOrInstallerPackage(packageName)) return false
 
-        if (isDateTimeTamperNormalized(normalized)) return true
-        if (isPrivateDnsTamperNormalized(normalized)) return true
+        if (restrictDeviceSettings) {
+            if (isDateTimeTamperNormalized(normalized)) return true
+            if (isPrivateDnsTamperNormalized(normalized)) return true
+        }
 
         if (mentionsOurApp) {
             return normalized.any { text ->
@@ -212,9 +277,6 @@ object AntiTamperDetector {
             }
         }
 
-        val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
-            nowElapsedMs >= lastShieldGuardContextElapsedMs &&
-            (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
         if (!hasStickyContext) return false
 
         return normalized.any { text ->
