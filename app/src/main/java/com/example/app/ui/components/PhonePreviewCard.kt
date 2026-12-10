@@ -272,7 +272,7 @@ fun DevicePreviewCard(
                             )
                             Text(
                                 text = when {
-                                    !childSetupComplete -> "Grant all permissions on child device to auto-activate"
+                                    !childSetupComplete -> "Allow permissions & slide to activate on child"
                                     protectionEnabled -> "All locks, limits & filters active"
                                     else -> "Device stays linked • guards temporarily off"
                                 },

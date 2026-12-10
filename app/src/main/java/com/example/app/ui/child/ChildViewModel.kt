@@ -38,9 +38,11 @@ import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.monitor.ShieldNotificationHiderService
 import com.example.app.service.vpn.SmartControlVpnService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +117,10 @@ class ChildViewModel(
 
     private val todayKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var pairingJob: Job? = null
+    private val activationSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var lastActivationSelfHealElapsedMs: Long = 0L
 
     init {
         if (preferences.isChildPaired() && preferences.isChildSetupComplete()) {
@@ -162,14 +168,41 @@ class ChildViewModel(
                             policyDao.upsertRemotePolicyPreservingLocalWindows(
                                 PolicyEntity.fromDomain(remotePolicy)
                             )
-                            val updatedLocal = policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val rawLocal = policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val localSetupCompleted = preferences.isChildSetupComplete()
+                            val needsRemoteHeal = localSetupCompleted && !remotePolicy.childSetupComplete
+                            val updatedLocal = if (needsRemoteHeal) {
+                                // Remote still holds pre-activation (setup=false, protection=false) state;
+                                // keep protection ON until remote acknowledges setup completion.
+                                if (!preferences.isProtectionEnabled()) {
+                                    preferences.setProtectionEnabled(true)
+                                }
+                                val healed = rawLocal.copy(
+                                    childSetupComplete = true,
+                                    protectionEnabled = true
+                                )
+                                policyDao.upsertPolicy(PolicyEntity.fromDomain(healed))
+                                healed
+                            } else {
+                                preferences.setProtectionEnabled(rawLocal.protectionEnabled)
+                                rawLocal
+                            }
+                            if (needsRemoteHeal) {
+                                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                                if (nowElapsed - lastActivationSelfHealElapsedMs >= 8_000L) {
+                                    lastActivationSelfHealElapsedMs = nowElapsed
+                                    triggerRemoteActivationSync(
+                                        childId = preferences.getOrCreateChildDeviceId(),
+                                        includeInstalledApps = false
+                                    )
+                                }
+                            }
                             val effectiveHideMode = updatedLocal.effectiveHideAppMode()
                             preferences.setChildHideAppMode(effectiveHideMode)
-                            preferences.setProtectionEnabled(updatedLocal.protectionEnabled)
                             if (!updatedLocal.protectionEnabled) {
                                 SmartControlVpnService.stop(appContext)
                             }
-                            if (preferences.isChildSetupComplete()) {
+                            if (localSetupCompleted) {
                                 runCatching { GuardianForegroundService.syncProtectionState(appContext) }
                             }
                             withContext(Dispatchers.IO) {
@@ -393,30 +426,65 @@ class ChildViewModel(
         preferences.setProtectionEnabled(true)
         _transientState.update { it.copy(inSetupReview = false, justPairedRevealPending = false) }
         val childId = preferences.getOrCreateChildDeviceId()
-        viewModelScope.launch {
-            val currentLocal = policyDao.getPolicy()
-            if (currentLocal != null) {
-                policyDao.upsertPolicy(
-                    currentLocal.copy(
-                        childSetupComplete = true,
-                        protectionEnabled = true,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                )
-            }
-            if (childId.isNotBlank()) {
-                val installed = withContext(Dispatchers.IO) {
-                    runCatching { usageStatsCollector.listInstalledMonitoredPackages() }.getOrDefault(emptyMap())
-                }
+        activationSyncScope.launch {
+            val currentLocal = policyDao.getPolicy()?.toDomain()
+            val updatedPolicy = (currentLocal ?: ChildDevicePolicy(
+                childDeviceId = childId,
+                parentId = preferences.getChildParentId(),
+                deviceName = preferences.getChildDeviceName()
+            )).copy(
+                childSetupComplete = true,
+                protectionEnabled = true,
+                updatedAt = System.currentTimeMillis()
+            )
+            policyDao.upsertPolicy(PolicyEntity.fromDomain(updatedPolicy))
+            triggerRemoteActivationSyncInternal(childId, protectionEnabled = true, includeInstalledApps = true)
+        }
+        runCatching { GuardianForegroundService.start(appContext) }
+    }
+
+    private fun triggerRemoteActivationSync(
+        childId: String,
+        includeInstalledApps: Boolean
+    ) {
+        if (childId.isBlank() || !preferences.isChildPaired() || !preferences.isChildSetupComplete()) return
+        val enabled = preferences.isProtectionEnabled()
+        activationSyncScope.launch {
+            triggerRemoteActivationSyncInternal(childId, protectionEnabled = enabled, includeInstalledApps = includeInstalledApps)
+        }
+    }
+
+    private suspend fun triggerRemoteActivationSyncInternal(
+        childId: String,
+        protectionEnabled: Boolean,
+        includeInstalledApps: Boolean
+    ) {
+        if (childId.isBlank() || !preferences.isChildPaired() || !preferences.isChildSetupComplete()) return
+        val primary = firebaseRepository.syncChildSetupActivated(
+            childDeviceId = childId,
+            setupComplete = true,
+            protectionEnabled = protectionEnabled
+        )
+        if (primary.isFailure) {
+            delay(2_500L)
+            firebaseRepository.syncChildSetupActivated(
+                childDeviceId = childId,
+                setupComplete = true,
+                protectionEnabled = preferences.isProtectionEnabled()
+            )
+        }
+        if (includeInstalledApps) {
+            val installed = runCatching { usageStatsCollector.listInstalledMonitoredPackages() }
+                .getOrDefault(emptyMap())
+            if (installed.isNotEmpty()) {
                 firebaseRepository.syncChildSetupActivated(
                     childDeviceId = childId,
                     setupComplete = true,
-                    protectionEnabled = true,
+                    protectionEnabled = preferences.isProtectionEnabled(),
                     installedApps = installed
                 )
             }
         }
-        runCatching { GuardianForegroundService.start(appContext) }
     }
 
     @Volatile
@@ -475,6 +543,10 @@ class ChildViewModel(
         return if (preferences.isChildSetupComplete() && uiState.value.allMandatoryGranted) {
             preferences.clearTamperBypass()
             _transientState.update { it.copy(inSetupReview = false) }
+            triggerRemoteActivationSync(
+                childId = preferences.getOrCreateChildDeviceId(),
+                includeInstalledApps = false
+            )
             true
         } else {
             false

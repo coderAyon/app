@@ -1344,15 +1344,25 @@ class FirebaseRepository(
         protectionEnabled: Boolean,
         installedApps: Map<String, String> = emptyMap()
     ): Result<Unit> {
-        val fields = mutableMapOf<String, Any>(
+        val coreFields = mapOf<String, Any>(
             "childSetupComplete" to setupComplete,
             "protectionEnabled" to protectionEnabled,
             "updatedAt" to System.currentTimeMillis()
         )
+        val coreResult = updateDeviceFieldsWithRetry(childDeviceId, coreFields, maxAttempts = 3)
+        if (coreResult.isFailure) return coreResult
+
         if (installedApps.isNotEmpty()) {
-            fields["installedMonitoredApps"] = installedApps
+            // Sync installed app inventory non-fatally so core activation state is never blocked by large app maps.
+            updateDeviceFields(
+                childDeviceId,
+                mapOf(
+                    "installedMonitoredApps" to installedApps,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            )
         }
-        return updateDeviceFields(childDeviceId, fields)
+        return coreResult
     }
 
     suspend fun setRequirePinAfterBoot(childDeviceId: String, enabled: Boolean): Result<Unit> {
@@ -2318,8 +2328,37 @@ class FirebaseRepository(
         return "alert_${type}_${ts}_$hash"
     }
 
+    private suspend fun ensureAnonymousUserSignedIn() {
+        val firebaseAuth = auth() ?: return
+        if (firebaseAuth.currentUser == null) {
+            runCatching {
+                withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                    firebaseAuth.signInAnonymously().await()
+                }
+            }
+        }
+    }
+
+    private suspend fun updateDeviceFieldsWithRetry(
+        childDeviceId: String,
+        fields: Map<String, Any>,
+        maxAttempts: Int = 3
+    ): Result<Unit> {
+        var lastResult: Result<Unit> = Result.failure(IllegalStateException("Update not attempted"))
+        val attempts = maxAttempts.coerceAtLeast(1)
+        for (attempt in 0 until attempts) {
+            lastResult = updateDeviceFields(childDeviceId, fields)
+            if (lastResult.isSuccess) return lastResult
+            if (attempt + 1 < attempts) {
+                delay(450L * (attempt + 1))
+            }
+        }
+        return lastResult
+    }
+
     private suspend fun updateDeviceFields(childDeviceId: String, fields: Map<String, Any>): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
+        ensureAnonymousUserSignedIn()
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.collection(COLLECTION_DEVICES)
                 .document(childDeviceId)

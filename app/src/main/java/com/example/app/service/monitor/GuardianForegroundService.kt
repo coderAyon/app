@@ -64,6 +64,9 @@ class GuardianForegroundService : Service() {
     @Volatile
     private var lastInstalledAppsRefreshElapsedMs: Long = 0L
 
+    @Volatile
+    private var lastSelfHealActivationElapsedMs: Long = 0L
+
     private var packageChangeReceiverRegistered = false
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
@@ -293,7 +296,33 @@ class GuardianForegroundService : Service() {
                             container.policyDao.upsertRemotePolicyPreservingLocalWindows(
                                 PolicyEntity.fromDomain(remotePolicy)
                             )
-                            val updatedLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val rawLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
+                            val localSetupCompleted = container.preferences.isChildSetupComplete()
+                            val needsRemoteHeal = localSetupCompleted && !remotePolicy.childSetupComplete
+                            val updatedLocal = if (needsRemoteHeal) {
+                                if (!container.preferences.isProtectionEnabled()) {
+                                    container.preferences.setProtectionEnabled(true)
+                                }
+                                val healed = rawLocal.copy(
+                                    childSetupComplete = true,
+                                    protectionEnabled = true
+                                )
+                                container.policyDao.upsertPolicy(PolicyEntity.fromDomain(healed))
+                                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                                if (nowElapsed - lastSelfHealActivationElapsedMs >= 8_000L) {
+                                    lastSelfHealActivationElapsedMs = nowElapsed
+                                    serviceScope.launch(Dispatchers.IO) {
+                                        container.firebaseRepository.syncChildSetupActivated(
+                                            childDeviceId = childId,
+                                            setupComplete = true,
+                                            protectionEnabled = true
+                                        )
+                                    }
+                                }
+                                healed
+                            } else {
+                                rawLocal
+                            }
                             if (updatedLocal.parentNickname.isNotBlank() || updatedLocal.parentAvatarBase64.isNotBlank()) {
                                 container.preferences.setChildParentProfile(
                                     updatedLocal.parentNickname,
