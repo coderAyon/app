@@ -245,7 +245,7 @@ fun ParentDashboardScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val isParentTamperGuardReady = hasParentAccessibility
+    val isParentTamperGuardReady = hasParentDeviceAdmin || hasParentAccessibility
 
     val anyOverlayOpen = uiState.showPairSheet ||
         uiState.showProfileSheet ||
@@ -1165,7 +1165,8 @@ private fun ParentTamperGuardDialog(
     ) {
         onRefreshStatus()
     }
-    val allRequiredGranted = hasAccessibility
+    val hasUninstallGuard = hasDeviceAdmin || hasAccessibility
+    val hasFullDataAndUninstallGuard = hasAccessibility && hasOverlay
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1177,20 +1178,25 @@ private fun ParentTamperGuardDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (allRequiredGranted && hasOverlay) {
-                        "Full PIN protection is active. Clearing app data or uninstalling from App List or Settings App Manager requires your 4-digit Parent PIN."
-                    } else if (allRequiredGranted) {
-                        "Accessibility PIN Guard is active (locks Uninstall & Clear Data with a PIN screen). Allow Display Over Other Apps too for instant overlay lock."
-                    } else {
-                        "Enable Accessibility PIN Guard below so Clear Data & Uninstall from App List or Settings App Manager always require your 4-digit Parent PIN."
+                    text = when {
+                        hasFullDataAndUninstallGuard ->
+                            "Full PIN protection is active. Clearing app data or uninstalling requires your 4-digit Parent PIN."
+                        hasDeviceAdmin && hasOverlay ->
+                            "Uninstall PIN Lock is active via Device Admin + Overlay (no Restricted Settings needed). Accessibility below is only needed for in-Settings Clear Data lock."
+                        hasAccessibility ->
+                            "Accessibility PIN Guard is active (locks Uninstall & Clear Data). Allow Display Over Other Apps (1) for instant overlay lock."
+                        hasDeviceAdmin ->
+                            "Device Admin Uninstall Lock is active. Allow Display Over Other Apps (1) so the Parent PIN prompt pops up automatically on uninstall attempts."
+                        else ->
+                            "Allow Display Over Other Apps + Device Admin Uninstall Lock below so uninstalling requires your 4-digit Parent PIN (works without Android 13+ Restricted Settings)."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (allRequiredGranted) EmeraldSafe else TextSecondary
+                    color = if (hasUninstallGuard) EmeraldSafe else TextSecondary
                 )
 
                 ParentGuardPermissionCard(
                     title = "1. Display Over Other Apps (Recommended)",
-                    subtitle = "Shows the PIN lock overlay instantly over Settings & Uninstall dialogs.",
+                    subtitle = "Shows the Parent PIN lock immediately over Settings & Uninstall prompts.",
                     icon = Icons.Rounded.Layers,
                     isGranted = hasOverlay,
                     onClick = {
@@ -1203,8 +1209,20 @@ private fun ParentTamperGuardDialog(
                 )
 
                 ParentGuardPermissionCard(
-                    title = "2. Accessibility PIN Guard (Required)",
-                    subtitle = "Detects Clear Data & Uninstall attempts in Settings, PackageInstaller & App List.",
+                    title = "2. Device Admin Uninstall Lock (Works on Android 13+)",
+                    subtitle = "Locks uninstall at OS level & triggers Parent PIN prompt without Restricted Settings.",
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    isGranted = hasDeviceAdmin,
+                    onClick = {
+                        runCatching {
+                            launcher.launch(DeviceAdminHelper.createActivationIntent(context))
+                        }
+                    }
+                )
+
+                ParentGuardPermissionCard(
+                    title = "3. Accessibility PIN Guard (Optional Clear Data)",
+                    subtitle = "Also guards in-Settings Clear Data & App List actions. Android 13+ sideloads may require Restricted Settings.",
                     icon = Icons.Rounded.AccessibilityNew,
                     isGranted = hasAccessibility,
                     onClick = {
@@ -1228,24 +1246,12 @@ private fun ParentTamperGuardDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Android 13+: Allow Restricted Settings",
+                            text = "Optional: Allow Restricted Settings (⋮ menu in App Info)",
                             style = MaterialTheme.typography.labelMedium,
                             color = AmberWarn
                         )
                     }
                 }
-
-                ParentGuardPermissionCard(
-                    title = "3. Device Admin Lock (Optional)",
-                    subtitle = "Blocks uninstall button at OS level until PIN is verified.",
-                    icon = Icons.Rounded.AdminPanelSettings,
-                    isGranted = hasDeviceAdmin,
-                    onClick = {
-                        runCatching {
-                            launcher.launch(DeviceAdminHelper.createActivationIntent(context))
-                        }
-                    }
-                )
 
                 if (pairedDeviceCount > 0) {
                     OutlinedButton(
@@ -1273,10 +1279,10 @@ private fun ParentTamperGuardDialog(
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (allRequiredGranted) EmeraldSafe else ElectricIndigo
+                    containerColor = if (hasUninstallGuard) EmeraldSafe else ElectricIndigo
                 )
             ) {
-                Text(if (allRequiredGranted) "Done" else "Close", fontWeight = FontWeight.Bold)
+                Text(if (hasUninstallGuard) "Done" else "Close", fontWeight = FontWeight.Bold)
             }
         }
     )

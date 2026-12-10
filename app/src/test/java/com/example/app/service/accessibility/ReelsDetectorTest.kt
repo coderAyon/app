@@ -445,4 +445,128 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `counts YouTube Shorts with bottom nav bar present and Facebook Reels without original audio`() {
+        // Real 2025/2026 YouTube Shorts keep bottom nav ("Home", "Shorts", "Subscriptions") in the tree and often hide "Remix"
+        val ytShortsWithBottomNav = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Home", "Shorts", "Subscriptions", "@creatorOne", "Like", "Dislike", "Comments", "Share", "Subscribe"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView", "android.view.SurfaceView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = ytShortsWithBottomNav,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 3_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 850
+            )
+        )
+
+        // Facebook Reels with licensed music/no "Original audio" string and LithoView + Like/Comment/Share
+        val fbReelsNoOriginalAudio = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Creator Name", "Follow", "Like", "Comment", "Share"),
+            classNames = listOf("com.facebook.litho.LithoView", "androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbReelsNoOriginalAudio,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 6_000L,
+                scrollDeltaX = 0,
+                scrollDeltaY = 920
+            )
+        )
+    }
+
+    @Test
+    fun `counts Litho content-advance transitions without scroll event and avoids double counting`() {
+        val reel1 = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "@alice", "Morning coffee routine"),
+            classNames = listOf("com.facebook.litho.LithoView", "androidx.viewpager2.widget.ViewPager2")
+        )
+        // Initial open establishes baseline without counting
+        assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1, nowElapsedMs = 1_000L))
+
+        // Playback clock ticks / floating hint without replacing creator & caption must NOT count
+        val reel1WithOverlayTick = reel1.copy(
+            textsAndDescriptions = reel1.textsAndDescriptions + listOf("0:05", "Tap to unmute")
+        )
+        assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1WithOverlayTick, nowElapsedMs = 3_000L))
+
+        // Swiping to a different reel replaces @alice + caption -> counts once
+        val reel2 = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "@bob", "Street food tour"),
+            classNames = listOf("com.facebook.litho.LithoView", "androidx.viewpager2.widget.ViewPager2")
+        )
+        assertTrue(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel2, nowElapsedMs = 5_000L))
+
+        // Immediate second content change within 1.5s debounce must NOT double-count
+        val reel2Rapid = reel2.copy(
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "@charlie", "Night train")
+        )
+        assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel2Rapid, nowElapsedMs = 5_400L))
+    }
+
+    @Test
+    fun `counts custom app reels only when allowCustomFeedMode is enabled`() {
+        val customAppFeed1 = ScreenUiContext(
+            viewIds = listOf("com.custom.shortvideos:id/feed_list"),
+            textsAndDescriptions = listOf("@creator1", "Dance challenge", "Follow"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.custom.shortvideos",
+                uiContext = customAppFeed1,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 750,
+                nowElapsedMs = 2_000L,
+                allowCustomFeedMode = false
+            )
+        )
+
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.custom.shortvideos",
+                uiContext = customAppFeed1,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 750,
+                nowElapsedMs = 2_000L,
+                allowCustomFeedMode = true
+            )
+        )
+
+        val customAppFeed2 = customAppFeed1.copy(
+            textsAndDescriptions = listOf("@creator2", "Funny puppy clips", "Follow")
+        )
+        assertTrue(
+            detector.checkContentAdvanceAndShouldCount(
+                packageName = "com.custom.shortvideos",
+                uiContext = customAppFeed2,
+                nowElapsedMs = 4_000L,
+                allowCustomFeedMode = true
+            )
+        )
+    }
 }

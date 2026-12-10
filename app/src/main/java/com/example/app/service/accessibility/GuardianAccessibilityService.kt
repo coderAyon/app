@@ -63,6 +63,23 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var pendingTamperRescanRunnable: Runnable? = null
 
     @Volatile
+    private var customReelsPackages: Set<String> = emptySet()
+
+    private var customReelsObserveJob: Job? = null
+
+    private fun isCustomAppReelsMode(pkg: String): Boolean {
+        val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+        return canonical in customReelsPackages && SocialAppCatalog.findByPackage(canonical) == null
+    }
+
+    private fun isReelsTrackingPackage(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+        return SocialAppCatalog.isShortFormCapablePackage(canonical) ||
+            canonical in customReelsPackages
+    }
+
+    @Volatile
     private var lastShieldGuardContextElapsedMs: Long = 0L
 
     @Volatile
@@ -132,11 +149,24 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
+        customReelsObserveJob?.cancel()
+        customReelsObserveJob = serviceScope.launch {
+            container.policyDao.observePolicy().collect { entity ->
+                customReelsPackages = entity?.toDomain()?.perAppReelsLimits?.keys
+                    ?.map { SocialAppCatalog.canonicalPackageFor(it) }
+                    ?.toSet()
+                    .orEmpty()
+            }
+        }
         val prefs = container.preferences
         com.example.app.service.monitor.GuardianForegroundService.clearAllAppNotifications(applicationContext)
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
             serviceScope.launch {
                 val policy = container.policyDao.getPolicy()?.toDomain()
+                customReelsPackages = policy?.perAppReelsLimits?.keys
+                    ?.map { SocialAppCatalog.canonicalPackageFor(it) }
+                    ?.toSet()
+                    .orEmpty()
                 val mode = policy?.effectiveHideAppMode() ?: prefs.getChildHideAppMode()
                 prefs.setChildHideAppMode(mode)
                 com.example.app.service.monitor.AppIconManager.syncLauncherVisibility(
@@ -270,7 +300,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 }
                 val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = isTamperSurface)
-                val reelsUiContext = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
+                val reelsUiContext = if (isReelsTrackingPackage(eventPkg)) {
                     extractReelsUiContext(
                         targetPkg = eventPkg,
                         root = rootInActiveWindow,
@@ -447,16 +477,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
 
                 val browserTargetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
-                val reelsTargetPkg = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) eventPkg else activePkg
+                val reelsTargetPkg = if (isReelsTrackingPackage(eventPkg)) eventPkg else activePkg
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(browserTargetPkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(browserTargetPkg, uiContext)
                     }
-                } else if (SocialAppCatalog.isShortFormCapablePackage(reelsTargetPkg)) {
+                } else if (isReelsTrackingPackage(reelsTargetPkg)) {
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
+                        val allowCustomMode = isCustomAppReelsMode(reelsTargetPkg)
                         val eventSource = runCatching { event.source }.getOrNull()
                         val uiContext = extractReelsUiContext(
                             targetPkg = reelsTargetPkg,
@@ -464,7 +495,21 @@ class GuardianAccessibilityService : AccessibilityService() {
                             eventSource = eventSource,
                             eventClassName = event.className?.toString()
                         )
-                        if (reelsDetector.updateConfirmedContext(reelsTargetPkg, uiContext, nowElapsed)) {
+                        if (reelsDetector.checkContentAdvanceAndShouldCount(
+                                packageName = reelsTargetPkg,
+                                uiContext = uiContext,
+                                nowElapsedMs = nowElapsed,
+                                allowCustomFeedMode = allowCustomMode
+                            )
+                        ) {
+                            recordReelWatchedAndEnforce(reelsTargetPkg, nowElapsed)
+                        } else if (reelsDetector.updateConfirmedContext(
+                                packageName = reelsTargetPkg,
+                                uiContext = uiContext,
+                                nowElapsedMs = nowElapsed,
+                                allowCustomFeedMode = allowCustomMode
+                            )
+                        ) {
                             checkReelsLimitReachedAsync(reelsTargetPkg)
                         }
                     }
@@ -473,13 +518,14 @@ class GuardianAccessibilityService : AccessibilityService() {
 
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 if (protectionPaused) return
-                val activePkg = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
+                val activePkg = if (isReelsTrackingPackage(eventPkg)) {
                     eventPkg
                 } else {
                     currentForegroundPackage
                 }
-                if (!SocialAppCatalog.isShortFormCapablePackage(activePkg)) return
+                if (!isReelsTrackingPackage(activePkg)) return
 
+                val allowCustomMode = isCustomAppReelsMode(activePkg)
                 val eventSource = runCatching { event.source }.getOrNull()
                 val uiContext = extractReelsUiContext(
                     targetPkg = activePkg,
@@ -499,7 +545,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     scrollY = event.scrollY,
                     nowElapsedMs = nowElapsed,
                     scrollDeltaX = scrollDeltaX,
-                    scrollDeltaY = scrollDeltaY
+                    scrollDeltaY = scrollDeltaY,
+                    allowCustomFeedMode = allowCustomMode
                 )
                 if (shouldCount) {
                     recordReelWatchedAndEnforce(activePkg, nowElapsed)
@@ -524,6 +571,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            customReelsPackages = policy.perAppReelsLimits.keys
+                .map { SocialAppCatalog.canonicalPackageFor(it) }
+                .toSet()
             if (!policy.protectionEnabled) {
                 val overlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
                 if (overlayMode != null &&
@@ -584,12 +634,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                 evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, perAppCounts, now)
             }
 
-            if (SocialAppCatalog.isShortFormCapablePackage(pkg) && !container.preferences.isContentOverrideActive()) {
+            if (isReelsTrackingPackage(pkg) && !container.preferences.isContentOverrideActive()) {
                 if (policy.isMindfulBreakActive(now)) {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
                 }
-                val inShortForm = reelsDetector.updateConfirmedContext(pkg, reelsUiContext, nowElapsed)
+                val inShortForm = reelsDetector.updateConfirmedContext(
+                    packageName = pkg,
+                    uiContext = reelsUiContext,
+                    nowElapsedMs = nowElapsed,
+                    allowCustomFeedMode = isCustomAppReelsMode(pkg)
+                )
                 if (inShortForm) {
                     val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
                     if (policy.isReelsLimitExceededForApp(pkg, currentReels, perAppMap)) {
@@ -1917,7 +1972,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 maxNodes = 120,
                 maxDepth = 20,
                 recycleRoot = true,
-                skipInvisible = true
+                skipInvisible = false
             )
         }
 
@@ -2208,7 +2263,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             return liveForegroundPackage to name
         }
         private const val MAX_INSPECTED_DEPTH = 12
-        private const val CONTENT_SCAN_THROTTLE_MS = 320L
+        private const val CONTENT_SCAN_THROTTLE_MS = 220L
         private const val BROWSER_SCAN_THROTTLE_MS = 180L
         private const val SETTINGS_SCAN_THROTTLE_MS = 120L
         private const val POWER_MENU_SCAN_THROTTLE_MS = 150L

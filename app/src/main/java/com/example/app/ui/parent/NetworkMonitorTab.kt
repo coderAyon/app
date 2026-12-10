@@ -30,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Wifi
@@ -171,10 +173,21 @@ fun NetworkMonitorTab(
             }
         }
 
-        // Browser Bypass & DNS Domain Blocker Card (clean & minimal)
+        // Browser Bypass & DNS Domain Blocker Card (minimal by default, expandable)
         GuardianCard(
             borderColor = if (policy.dnsFilterEnabled) EmeraldSafe.copy(alpha = 0.55f) else SlateBorder
         ) {
+            var isSafeBrowsingExpanded by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+            val safeSummaryText = if (!policy.dnsFilterEnabled) {
+                "Off"
+            } else {
+                buildList {
+                    if (policy.blockAdultDomains) add("Safe filter on")
+                    if (policy.blockSocialWeb) add("Social web blocked")
+                    if (policy.blockedDomains.isNotEmpty()) add("${policy.blockedDomains.size} custom site(s)")
+                }.joinToString(" • ").ifBlank { "Active" }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -203,127 +216,157 @@ fun NetworkMonitorTab(
                             text = "Safe Browsing",
                             style = MaterialTheme.typography.titleMedium
                         )
+                        Text(
+                            text = safeSummaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                Switch(
-                    checked = policy.dnsFilterEnabled,
-                    onCheckedChange = { enabled ->
-                        onUpdateDnsShield(
-                            enabled,
-                            policy.blockSocialWeb,
-                            policy.blockAdultDomains,
-                            policy.blockedDomains
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { isSafeBrowsingExpanded = !isSafeBrowsingExpanded }
+                    ) {
+                        Icon(
+                            imageVector = if (isSafeBrowsingExpanded) {
+                                Icons.Rounded.KeyboardArrowUp
+                            } else {
+                                Icons.Rounded.KeyboardArrowDown
+                            },
+                            contentDescription = if (isSafeBrowsingExpanded) {
+                                "Hide Safe Browsing options"
+                            } else {
+                                "Expand Safe Browsing options"
+                            },
+                            tint = IndigoSoft
                         )
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = EmeraldSafe
-                    )
-                )
-            }
+                    }
 
-            if (policy.dnsFilterEnabled) {
-                Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    FilterChip(
-                        selected = policy.blockSocialWeb,
-                        onClick = {
+                    Switch(
+                        checked = policy.dnsFilterEnabled,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) isSafeBrowsingExpanded = false
                             onUpdateDnsShield(
-                                true,
-                                !policy.blockSocialWeb,
+                                enabled,
+                                policy.blockSocialWeb,
                                 policy.blockAdultDomains,
                                 policy.blockedDomains
                             )
                         },
-                        label = { Text("Social Web") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricIndigo,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                    FilterChip(
-                        selected = policy.blockAdultDomains,
-                        onClick = {
-                            onUpdateDnsShield(
-                                true,
-                                policy.blockSocialWeb,
-                                !policy.blockAdultDomains,
-                                policy.blockedDomains
-                            )
-                        },
-                        label = { Text("Safe Filter") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CrimsonAlert,
-                            selectedLabelColor = Color.White
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = EmeraldSafe
                         )
                     )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val submitDomain = {
-                    val normalized = BlockedDomainsCatalog.normalizeDomain(domainInput)
-                    if (normalized.isNotBlank()) {
-                        onAddBlockedDomain(normalized)
-                        domainInput = ""
-                    } else if (domainInput.isNotBlank()) {
-                        onAddBlockedDomain(domainInput)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = domainInput,
-                        onValueChange = { domainInput = it },
-                        placeholder = { Text("Block website (e.g. site.com)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submitDomain() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricIndigo,
-                            unfocusedBorderColor = SlateBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    IconButton(onClick = submitDomain) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add domain",
-                            tint = IndigoSoft
-                        )
-                    }
-                }
-
-                if (policy.blockedDomains.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
+            AnimatedVisibility(visible = isSafeBrowsingExpanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        policy.blockedDomains.sorted().forEach { domain ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onRemoveBlockedDomain(domain) },
-                                label = { Text(domain) },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Remove",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                        FilterChip(
+                            selected = policy.blockSocialWeb,
+                            onClick = {
+                                onUpdateDnsShield(
+                                    true,
+                                    !policy.blockSocialWeb,
+                                    policy.blockAdultDomains,
+                                    policy.blockedDomains
+                                )
+                            },
+                            label = { Text("Social Web") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricIndigo,
+                                selectedLabelColor = Color.White
                             )
+                        )
+                        FilterChip(
+                            selected = policy.blockAdultDomains,
+                            onClick = {
+                                onUpdateDnsShield(
+                                    true,
+                                    policy.blockSocialWeb,
+                                    !policy.blockAdultDomains,
+                                    policy.blockedDomains
+                                )
+                            },
+                            label = { Text("Safe Filter") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CrimsonAlert,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val submitDomain = {
+                        val normalized = BlockedDomainsCatalog.normalizeDomain(domainInput)
+                        if (normalized.isNotBlank()) {
+                            onAddBlockedDomain(normalized)
+                            domainInput = ""
+                        } else if (domainInput.isNotBlank()) {
+                            onAddBlockedDomain(domainInput)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = domainInput,
+                            onValueChange = { domainInput = it },
+                            placeholder = { Text("Block website (e.g. site.com)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitDomain() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ElectricIndigo,
+                                unfocusedBorderColor = SlateBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        IconButton(onClick = submitDomain) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add domain",
+                                tint = IndigoSoft
+                            )
+                        }
+                    }
+
+                    if (policy.blockedDomains.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            policy.blockedDomains.sorted().forEach { domain ->
+                                InputChip(
+                                    selected = true,
+                                    onClick = { onRemoveBlockedDomain(domain) },
+                                    label = { Text(domain) },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

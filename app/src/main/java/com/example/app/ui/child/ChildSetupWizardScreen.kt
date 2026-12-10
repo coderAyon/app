@@ -118,6 +118,7 @@ import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PermissionStatusBadge
+import com.example.app.ui.components.SlideActionBar
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.ElectricIndigo
@@ -258,16 +259,7 @@ fun ChildSetupWizardScreen(
                 uiState.permissions.filter { !it.isGranted || it.type in settlingGrantedTypes }
             }
 
-            // Auto-activate protection once all required permissions are allowed on first-time setup (or after missing permissions were restored).
-            val readyToAutoActivate = uiState.allMandatoryGranted &&
-                !showBackToProtection &&
-                !uiState.justPairedRevealPending
-            LaunchedEffect(readyToAutoActivate, uiState.childDeviceId) {
-                if (readyToAutoActivate) {
-                    delay(850L)
-                    onCompleteSetup()
-                }
-            }
+            // Protection starts only after the parent/user drags the Slide-to-Activate bar below.
 
             // Staggered one-by-one reveal when entering checklist after pairing animation.
             var revealedSlots by remember(uiState.childDeviceId) { mutableIntStateOf(0) }
@@ -568,7 +560,7 @@ fun ChildSetupWizardScreen(
                                         text = if (showBackToProtection) {
                                             "${allowedPermissions.size} permissions saved inside ⋮ Allowed Permissions"
                                         } else {
-                                            "Activating ShieldGuard protection automatically..."
+                                            "Slide right below to activate protection."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
@@ -580,34 +572,45 @@ fun ChildSetupWizardScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    Button(
-                        onClick = {
-                            if (showBackToProtection && onBackToProtection != null) {
-                                onBackToProtection()
+                    val remainingCoreCount = visiblePendingPermissions.count { it.isMandatory }
+                    if (showBackToProtection && onBackToProtection != null) {
+                        Button(
+                            onClick = { onBackToProtection() },
+                            enabled = uiState.allMandatoryGranted,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldSafe,
+                                disabledContainerColor = SlateCard
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (uiState.allMandatoryGranted) {
+                                    "Return to Active Protection"
+                                } else {
+                                    "Allow $remainingCoreCount Remaining Core Permission(s)"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        var isSlideActivated by remember(uiState.childDeviceId) { mutableStateOf(false) }
+                        SlideActionBar(
+                            canSlide = uiState.allMandatoryGranted && !isSlideActivated,
+                            isCompleted = isSlideActivated,
+                            readyText = "Slide to Activate Protection",
+                            lockedText = if (remainingCoreCount > 0) {
+                                "Allow $remainingCoreCount Core Permission(s) First"
                             } else {
-                                onCompleteSetup()
-                            }
-                        },
-                        enabled = uiState.allMandatoryGranted,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldSafe,
-                            disabledContainerColor = SlateCard
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.allMandatoryGranted) {
-                                if (showBackToProtection) "Return to Active Protection"
-                                else "Activate ShieldGuard Protection"
-                            } else {
-                                "Allow ${visiblePendingPermissions.count { it.isMandatory }} Remaining Core Permission(s)"
+                                "Allow Required Permissions First"
                             },
-                            fontWeight = FontWeight.Bold
+                            completedText = "Protection Activated!",
+                            onActionStarted = { isSlideActivated = true },
+                            onCompleted = { onCompleteSetup() }
                         )
                     }
 

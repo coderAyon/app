@@ -5,12 +5,18 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.service.monitor.LockOverlayMode
+import com.example.app.service.monitor.TamperPinActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,9 +30,13 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        val prefs = (context.applicationContext as? GuardianApplication)?.container?.preferences
-            ?: AppPreferences(context)
+        val app = context.applicationContext as? GuardianApplication
+        val prefs = app?.container?.preferences ?: AppPreferences(context)
         if (prefs.isTamperGuardSetupActive() && !prefs.isTamperBypassActive()) {
+            triggerDeviceAdminPinLock(
+                context = context,
+                actionLabel = "app uninstall & Device Admin"
+            )
             return "ShieldGuard Uninstall & Data Protection is managed by a Parent PIN."
         }
         return "Disabling Device Admin will remove remote lock protection."
@@ -37,6 +47,12 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
         Toast.makeText(context, "ShieldGuard Device Admin disabled", Toast.LENGTH_SHORT).show()
         val app = context.applicationContext as? GuardianApplication ?: return
         val prefs = app.container.preferences
+        if (prefs.isTamperGuardSetupActive() && !prefs.isTamperBypassActive()) {
+            triggerDeviceAdminPinLock(
+                context = context,
+                actionLabel = "app uninstall & Device Admin"
+            )
+        }
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && !prefs.isTamperBypassActive()) {
             val childId = prefs.getOrCreateChildDeviceId()
             val pendingResult = goAsync()
@@ -56,6 +72,63 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
                 }
             }
         }
+    }
+
+    private fun triggerDeviceAdminPinLock(context: Context, actionLabel: String) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed - lastPinLockLaunchElapsedMs < 700L) return
+        lastPinLockLaunchElapsedMs = nowElapsed
+
+        val app = context.applicationContext as? GuardianApplication ?: return
+        val appContext = app.applicationContext
+        val prefs = app.container.preferences
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post {
+            if (prefs.isTamperBypassActive()) return@post
+            val goHome: () -> Unit = {
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                runCatching { appContext.startActivity(homeIntent) }
+            }
+            goHome()
+
+            val overlayMgr = app.container.policyEnforcementCoordinator.overlayLockManager
+            val hasOverlay = Settings.canDrawOverlays(appContext)
+            if (hasOverlay) {
+                overlayMgr.showTamperPinPrompt(
+                    actionLabel = actionLabel,
+                    onReturnHome = goHome,
+                    onPinVerified = {
+                        prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                        Toast.makeText(
+                            appContext,
+                            "Parent PIN verified — unlocked for 3 minutes",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            }
+
+            mainHandler.postDelayed({
+                if (prefs.isTamperBypassActive()) return@postDelayed
+                val overlayVisible = hasOverlay &&
+                    overlayMgr.currentMode() == LockOverlayMode.TAMPER_PIN_PROMPT &&
+                    overlayMgr.isOverlayAttached()
+                if (!overlayVisible) {
+                    overlayMgr.hideOverlay()
+                    TamperPinActivity.launch(appContext, actionLabel)
+                }
+            }, if (hasOverlay) 140L else 40L)
+        }
+    }
+
+    companion object {
+        private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
+
+        @Volatile
+        private var lastPinLockLaunchElapsedMs: Long = 0L
     }
 }
 

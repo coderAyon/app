@@ -491,9 +491,36 @@ private fun SlideToUnlockBar(
     onUnlocked: (String) -> Unit
 ) {
     val canSlide = pin.length == 4 && enabled && !isUnlocked
+    val currentPin by androidx.compose.runtime.rememberUpdatedState(pin)
+    SlideActionBar(
+        canSlide = canSlide,
+        isCompleted = isUnlocked,
+        readyText = promptText,
+        lockedText = "Enter 4-Digit PIN",
+        completedText = "Unlocked!",
+        resetKey = errorMessage?.takeIf { it.isNotBlank() },
+        onActionStarted = onUnlockStarted,
+        onCompleted = { onUnlocked(currentPin) }
+    )
+}
+
+@Composable
+fun SlideActionBar(
+    canSlide: Boolean,
+    isCompleted: Boolean,
+    readyText: String,
+    lockedText: String,
+    completedText: String = "Done!",
+    resetKey: Any? = null,
+    onActionStarted: () -> Unit = {},
+    onCompleted: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val latestOnStarted by androidx.compose.runtime.rememberUpdatedState(onActionStarted)
+    val latestOnCompleted by androidx.compose.runtime.rememberUpdatedState(onCompleted)
 
     val thumbDiameter = 44.dp
     val trackPadding = 4.dp
@@ -505,7 +532,7 @@ private fun SlideToUnlockBar(
     val dragOffsetPx = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
     var showSlideTip by remember { mutableStateOf(false) }
-    var unlockTriggered by remember { mutableStateOf(false) }
+    var actionTriggered by remember { mutableStateOf(false) }
 
     LaunchedEffect(canSlide) {
         if (!canSlide) {
@@ -513,21 +540,21 @@ private fun SlideToUnlockBar(
         }
     }
 
-    LaunchedEffect(isUnlocked, pin, errorMessage, trackWidthPx) {
-        if (isUnlocked && trackWidthPx > 0f) {
+    LaunchedEffect(isCompleted, canSlide, resetKey, trackWidthPx) {
+        if (isCompleted && trackWidthPx > 0f) {
             isDragging = false
             showSlideTip = false
             dragOffsetPx.animateTo(
                 targetValue = maxDragPx,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
             )
-        } else if (pin.length < 4 || !errorMessage.isNullOrBlank()) {
+        } else if (!canSlide || (resetKey != null && !isCompleted)) {
             isDragging = false
             showSlideTip = false
-            unlockTriggered = false
+            actionTriggered = false
             dragOffsetPx.animateTo(0f, tween(200))
-        } else if (!isUnlocked) {
-            unlockTriggered = false
+        } else if (!isCompleted) {
+            actionTriggered = false
         }
     }
 
@@ -554,7 +581,7 @@ private fun SlideToUnlockBar(
 
     val borderColor by animateColorAsState(
         targetValue = when {
-            isUnlocked -> EmeraldSafe
+            isCompleted -> EmeraldSafe
             isDragging -> EmeraldSafe.copy(alpha = 0.85f)
             canSlide -> IndigoSoft.copy(alpha = 0.8f)
             else -> SlateBorder
@@ -564,7 +591,7 @@ private fun SlideToUnlockBar(
     )
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat() },
@@ -580,26 +607,25 @@ private fun SlideToUnlockBar(
                     if (!canSlide) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = {
-                            if (unlockTriggered) return@detectHorizontalDragGestures
+                            if (actionTriggered) return@detectHorizontalDragGestures
                             isDragging = true
                             showSlideTip = false
                         },
                         onDragEnd = {
                             isDragging = false
                             val ratio = dragOffsetPx.value / maxDragPx
-                            if (ratio >= 0.78f && !unlockTriggered) {
-                                val submittedPin = pin
-                                unlockTriggered = true
-                                onUnlockStarted()
+                            if (ratio >= 0.78f && !actionTriggered) {
+                                actionTriggered = true
+                                latestOnStarted()
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     dragOffsetPx.animateTo(
                                         targetValue = maxDragPx,
                                         animationSpec = spring(stiffness = Spring.StiffnessMedium)
                                     )
-                                    onUnlocked(submittedPin)
+                                    latestOnCompleted()
                                 }
-                            } else if (!unlockTriggered) {
+                            } else if (!actionTriggered) {
                                 showSlideTip = ratio > 0.1f
                                 scope.launch {
                                     dragOffsetPx.animateTo(
@@ -614,14 +640,14 @@ private fun SlideToUnlockBar(
                         },
                         onDragCancel = {
                             isDragging = false
-                            if (!unlockTriggered) {
+                            if (!actionTriggered) {
                                 scope.launch {
                                     dragOffsetPx.animateTo(0f, tween(200))
                                 }
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
-                            if (unlockTriggered) return@detectHorizontalDragGestures
+                            if (actionTriggered) return@detectHorizontalDragGestures
                             change.consume()
                             val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxDragPx)
                             scope.launch {
@@ -653,19 +679,19 @@ private fun SlideToUnlockBar(
             }
 
             // Dynamic progress fill trail behind the thumb.
-            val fillWidthPx = if (isUnlocked) {
+            val fillWidthPx = if (isCompleted) {
                 trackWidthPx
             } else {
                 (edgePaddingPx + dragOffsetPx.value + thumbPx * 0.55f).coerceAtLeast(0f)
             }
-            if ((slideProgress > 0.01f || isUnlocked) && trackWidthPx > 0f) {
+            if ((slideProgress > 0.01f || isCompleted) && trackWidthPx > 0f) {
                 val fillFraction = (fillWidthPx / trackWidthPx).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fillFraction)
                         .fillMaxHeight()
                         .background(
-                            if (isUnlocked) {
+                            if (isCompleted) {
                                 Brush.horizontalGradient(listOf(EmeraldSafe, EmeraldSafe))
                             } else {
                                 Brush.horizontalGradient(
@@ -677,33 +703,33 @@ private fun SlideToUnlockBar(
             }
 
             // Center label + animated chevron hint.
-            val labelAlpha = if (isUnlocked) 1f else (1f - slideProgress * 1.4f).coerceIn(0f, 1f)
+            val labelAlpha = if (isCompleted) 1f else (1f - slideProgress * 1.4f).coerceIn(0f, 1f)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = if (isUnlocked) 0.dp else 36.dp, end = if (isUnlocked) 36.dp else 12.dp)
+                    .padding(start = if (isCompleted) 0.dp else 36.dp, end = if (isCompleted) 36.dp else 12.dp)
                     .alpha(labelAlpha),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = when {
-                        isUnlocked -> "Unlocked!"
+                        isCompleted -> completedText
                         showSlideTip -> "Slide all the way"
-                        canSlide -> promptText
-                        else -> "Enter 4-Digit PIN"
+                        canSlide -> readyText
+                        else -> lockedText
                     },
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.labelLarge,
                     color = when {
-                        isUnlocked -> Color.White
+                        isCompleted -> Color.White
                         canSlide -> TextPrimary
                         else -> TextMuted
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (canSlide && !isUnlocked) {
+                if (canSlide && !isCompleted) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Row(
                         modifier = Modifier.offset { IntOffset(chevronOffset.roundToInt(), 0) },
@@ -727,7 +753,7 @@ private fun SlideToUnlockBar(
             }
 
             // Draggable glowing slider thumb.
-            val thumbOffsetX = if (isUnlocked) {
+            val thumbOffsetX = if (isCompleted) {
                 maxDragPx.roundToInt()
             } else {
                 dragOffsetPx.value.roundToInt()
@@ -741,7 +767,7 @@ private fun SlideToUnlockBar(
                     .clip(CircleShape)
                     .background(
                         when {
-                            isUnlocked -> Brush.linearGradient(listOf(Color.White, Color.White))
+                            isCompleted -> Brush.linearGradient(listOf(Color.White, Color.White))
                             canSlide -> Brush.linearGradient(
                                 listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
                             )
@@ -750,15 +776,15 @@ private fun SlideToUnlockBar(
                     )
                     .border(
                         width = 1.dp,
-                        color = if (canSlide || isUnlocked) Color.White.copy(alpha = 0.45f) else SlateBorder,
+                        color = if (canSlide || isCompleted) Color.White.copy(alpha = 0.45f) else SlateBorder,
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 when {
-                    isUnlocked -> Icon(
+                    isCompleted -> Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Unlocked",
+                        contentDescription = completedText,
                         tint = EmeraldSafe,
                         modifier = Modifier.size(22.dp)
                     )
