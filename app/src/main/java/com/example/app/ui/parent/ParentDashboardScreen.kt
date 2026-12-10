@@ -245,7 +245,7 @@ fun ParentDashboardScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val isParentTamperGuardReady = hasParentOverlay && hasParentAccessibility
+    val isParentTamperGuardReady = hasParentAccessibility
 
     val anyOverlayOpen = uiState.showPairSheet ||
         uiState.showProfileSheet ||
@@ -1165,7 +1165,7 @@ private fun ParentTamperGuardDialog(
     ) {
         onRefreshStatus()
     }
-    val allRequiredGranted = hasOverlay && hasAccessibility
+    val allRequiredGranted = hasAccessibility
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1177,18 +1177,20 @@ private fun ParentTamperGuardDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (allRequiredGranted) {
-                        "Active on this Parent phone. Clearing app data or uninstalling from App List or Settings App Manager requires your 4-digit Parent PIN."
+                    text = if (allRequiredGranted && hasOverlay) {
+                        "Full PIN protection is active. Clearing app data or uninstalling from App List or Settings App Manager requires your 4-digit Parent PIN."
+                    } else if (allRequiredGranted) {
+                        "Accessibility PIN Guard is active (locks Uninstall & Clear Data with a PIN screen). Allow Display Over Other Apps too for instant overlay lock."
                     } else {
-                        "Allow the 2 guards below so Clear Data & Uninstall from App List or Settings App Manager always require your 4-digit Parent PIN."
+                        "Enable Accessibility PIN Guard below so Clear Data & Uninstall from App List or Settings App Manager always require your 4-digit Parent PIN."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (allRequiredGranted) EmeraldSafe else TextSecondary
                 )
 
                 ParentGuardPermissionCard(
-                    title = "1. Display Over Other Apps",
-                    subtitle = "Shows the PIN lock overlay over Settings & Uninstall dialogs.",
+                    title = "1. Display Over Other Apps (Recommended)",
+                    subtitle = "Shows the PIN lock overlay instantly over Settings & Uninstall dialogs.",
                     icon = Icons.Rounded.Layers,
                     isGranted = hasOverlay,
                     onClick = {
@@ -1201,8 +1203,8 @@ private fun ParentTamperGuardDialog(
                 )
 
                 ParentGuardPermissionCard(
-                    title = "2. Accessibility PIN Guard",
-                    subtitle = "Detects Clear Data & Uninstall attempts in Settings & App List.",
+                    title = "2. Accessibility PIN Guard (Required)",
+                    subtitle = "Detects Clear Data & Uninstall attempts in Settings, PackageInstaller & App List.",
                     icon = Icons.Rounded.AccessibilityNew,
                     isGranted = hasAccessibility,
                     onClick = {

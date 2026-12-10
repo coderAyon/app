@@ -77,6 +77,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".service.monitor.TamperPinActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:theme="@style/Theme.App" />
+
         <activity-alias
             android:name=".MainLauncherAlias"
             android:enabled="true"

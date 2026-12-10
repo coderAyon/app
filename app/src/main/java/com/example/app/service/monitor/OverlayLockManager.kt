@@ -101,6 +101,10 @@ class OverlayLockManager(
         (activeMode ?: pendingMode)?.isMandatoryLock() == true
     }
 
+    fun isOverlayAttached(): Boolean = synchronized(stateLock) {
+        rootOverlayView?.isAttachedToWindow == true
+    }
+
     fun showDeviceLocked(
         subtitleOverride: String? = null,
         onEmergencyUnlocked: () -> Unit

@@ -6,11 +6,14 @@ object AntiTamperDetector {
 
     private val MONITORED_SETTINGS_PACKAGES = setOf(
         "com.android.settings",
+        "com.android.settings.intelligence",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
         "com.samsung.android.packageinstaller",
         "com.miui.packageinstaller",
         "com.miui.global.packageinstaller",
+        "com.miui.appmanager",
+        "com.xiaomi.misettings",
         "com.oplus.packageinstaller",
         "com.coloros.packageinstaller",
         "com.vivo.packageinstaller",
@@ -40,6 +43,7 @@ object AntiTamperDetector {
 
     private val APP_IDENTIFIERS = listOf(
         "shieldguard",
+        "shield guard",
         "com.example.app"
     )
 
@@ -102,10 +106,13 @@ object AntiTamperDetector {
 
     private val CONFIRMATION_DIALOG_MARKERS = listOf(
         "do you want to uninstall",
+        "want to uninstall",
         "uninstall this app",
+        "uninstall app",
         "uninstall shieldguard",
         "remove shieldguard",
         "delete app data",
+        "delete all data",
         "clear all data",
         "clear app data",
         "clear user data",
@@ -172,6 +179,16 @@ object AntiTamperDetector {
             text.contains("uninstall") || text.contains("app info")
         }
         return mentionsApp && hasUninstallOrInfo
+    }
+
+    fun isLauncherProtectedIconLongPress(
+        packageName: String?,
+        clickedTexts: List<String>,
+        isSetupComplete: Boolean,
+        isTamperBypassActive: Boolean
+    ): Boolean {
+        if (!isSetupComplete || isTamperBypassActive || !isLauncherPackage(packageName)) return false
+        return mentionsProtectedApp(clickedTexts)
     }
 
     fun isLauncherTamperActionClick(

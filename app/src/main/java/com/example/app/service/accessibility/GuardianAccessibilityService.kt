@@ -60,6 +60,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastChildRemovalUnlinkElapsedMs: Long = 0L
 
     @Volatile
+    private var pendingTamperRescanRunnable: Runnable? = null
+
+    @Volatile
     private var lastShieldGuardContextElapsedMs: Long = 0L
 
     @Volatile
@@ -208,11 +211,15 @@ class GuardianAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive() ||
-            container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
-            com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
-        ) {
+        val currentOverlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
+        if (container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
             return
+        }
+        if (currentOverlayMode == com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT) {
+            val activeTamperSurface = !prefs.isTamperBypassActive() &&
+                AntiTamperDetector.isTamperSurfacePackage(eventPkg) &&
+                !AntiTamperDetector.isLauncherPackage(eventPkg)
+            if (!activeTamperSurface) return
         }
 
         if (event.isPassword) return
@@ -232,14 +239,18 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val isLauncher = AntiTamperDetector.isLauncherPackage(eventPkg)
+                val isTamperSurface = AntiTamperDetector.isTamperSurfacePackage(eventPkg)
+                if (isTamperSurface) {
+                    lastSettingsScanElapsedMs = 0L
+                }
                 if (protectionPaused) {
-                    val isSettingsOrPlay = AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) ||
-                        AntiTamperDetector.isPlayStorePackage(eventPkg)
-                    if (isSettingsOrPlay) {
-                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    if (isTamperSurface) {
+                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                         trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                         checkAntiTamper(eventPkg, uiContext, nowElapsed)
-                    } else if (!AntiTamperDetector.isLauncherUninstallContext(eventPkg, extractEventTexts(event))) {
+                        scheduleDelayedTamperRescan(eventPkg)
+                    } else {
                         lastShieldGuardContextElapsedMs = 0L
                     }
                     return
@@ -254,15 +265,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                     currentForegroundPackage = eventPkg
                     publishForegroundAppToPresence(eventPkg, protectionPaused, nowElapsed)
-                    if (!AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) &&
-                        !AntiTamperDetector.isPlayStorePackage(eventPkg) &&
-                        !eventPkg.contains("launcher") &&
-                        eventPkg != "com.miui.home"
-                    ) {
+                    if (!isTamperSurface && !isLauncher) {
                         lastShieldGuardContextElapsedMs = 0L
                     }
                 }
-                val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = isTamperSurface)
                 val reelsUiContext = if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
                     extractReelsUiContext(
                         targetPkg = eventPkg,
@@ -275,6 +282,40 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                 handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed, reelsUiContext)
+                if (isTamperSurface && !isLauncher) {
+                    scheduleDelayedTamperRescan(eventPkg)
+                }
+            }
+
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                val checkPkg = if (AntiTamperDetector.isLauncherPackage(eventPkg)) eventPkg else activePkg
+                if (AntiTamperDetector.isLauncherPackage(checkPkg)) {
+                    val longPressedTexts = extractClickedNodeTexts(event)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    if (AntiTamperDetector.isLauncherProtectedIconLongPress(
+                            packageName = checkPkg,
+                            clickedTexts = longPressedTexts,
+                            isSetupComplete = prefs.isTamperGuardSetupActive(),
+                            isTamperBypassActive = prefs.isTamperBypassActive()
+                        ) || AntiTamperDetector.isLauncherUninstallContext(checkPkg, uiContext.textsAndDescriptions)
+                    ) {
+                        lastShieldGuardContextElapsedMs = nowElapsed
+                    }
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                }
+            }
+
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
+                    AntiTamperDetector.isTamperSurfacePackage(activePkg)
+                ) {
+                    val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                }
             }
 
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
@@ -288,7 +329,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     AntiTamperDetector.isLauncherPackage(eventPkg)
                 ) {
                     val eventTexts = extractEventTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
                     val removalCheckPkg = when {
@@ -298,7 +339,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                         else -> activePkg
                     }
                     val allowChildRemovalTrigger = prefs.isTamperBypassActive() ||
-                        !Settings.canDrawOverlays(applicationContext) ||
                         !prefs.isTamperGuardSetupActive()
                     if (allowChildRemovalTrigger) {
                         val clickedTexts = extractClickedNodeTexts(event)
@@ -391,7 +431,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     } else {
                         activePkg
                     }
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     return
@@ -734,21 +774,67 @@ class GuardianAccessibilityService : AccessibilityService() {
         eventPkg: String,
         nowElapsed: Long
     ) {
-        if (eventPkg == packageName || isSystemOverlayOrInputPackage(eventPkg)) return
+        if (eventPkg == packageName) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                currentForegroundPackage = eventPkg
+            }
+            return
+        }
+        if (isSystemOverlayOrInputPackage(eventPkg)) return
         val prefs = container.preferences
         val isTamperOverlayShowing = container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
             com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
-        if (isTamperOverlayShowing) return
+        if (isTamperOverlayShowing) {
+            val activeTamperSurface = !prefs.isTamperBypassActive() &&
+                AntiTamperDetector.isTamperSurfacePackage(eventPkg) &&
+                !AntiTamperDetector.isLauncherPackage(eventPkg)
+            if (!activeTamperSurface) return
+        }
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 currentForegroundPackage = eventPkg
                 if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) {
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    lastSettingsScanElapsedMs = 0L
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     checkAntiTamper(eventPkg, uiContext, nowElapsed)
+                    if (!AntiTamperDetector.isLauncherPackage(eventPkg)) {
+                        scheduleDelayedTamperRescan(eventPkg)
+                    }
                 } else {
                     lastShieldGuardContextElapsedMs = 0L
+                }
+            }
+
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                val checkPkg = if (AntiTamperDetector.isLauncherPackage(eventPkg)) eventPkg else activePkg
+                if (AntiTamperDetector.isLauncherPackage(checkPkg)) {
+                    val longPressedTexts = extractClickedNodeTexts(event)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    if (AntiTamperDetector.isLauncherProtectedIconLongPress(
+                            packageName = checkPkg,
+                            clickedTexts = longPressedTexts,
+                            isSetupComplete = prefs.isTamperGuardSetupActive(),
+                            isTamperBypassActive = prefs.isTamperBypassActive()
+                        ) || AntiTamperDetector.isLauncherUninstallContext(checkPkg, uiContext.textsAndDescriptions)
+                    ) {
+                        lastShieldGuardContextElapsedMs = nowElapsed
+                    }
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                }
+            }
+
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                val activePkg = currentForegroundPackage.ifBlank { eventPkg }
+                if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
+                    AntiTamperDetector.isTamperSurfacePackage(activePkg)
+                ) {
+                    val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
+                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
             }
 
@@ -758,7 +844,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     AntiTamperDetector.isTamperSurfacePackage(activePkg)
                 ) {
                     val eventTexts = extractEventTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
@@ -804,7 +890,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
                     lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true)
+                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
@@ -837,13 +923,34 @@ class GuardianAccessibilityService : AccessibilityService() {
         triggerAntiTamperPrompt(pkg, actionLabel, nowElapsed)
     }
 
+    private fun scheduleDelayedTamperRescan(targetPkg: String) {
+        if (!AntiTamperDetector.isSettingsOrInstallerPackage(targetPkg) &&
+            !AntiTamperDetector.isPlayStorePackage(targetPkg)
+        ) {
+            return
+        }
+        pendingTamperRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingTamperRescanRunnable = null
+            val activeRoot = rootInActiveWindow ?: return@Runnable
+            val rootPkg = activeRoot.packageName?.toString()?.takeIf { it.isNotBlank() } ?: targetPkg
+            if (!AntiTamperDetector.isTamperSurfacePackage(rootPkg)) return@Runnable
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val uiContext = extractWindowHierarchyUiContext(activeRoot, isTamperSurface = true)
+            trackShieldGuardSettingsContext(rootPkg, uiContext, nowElapsed)
+            checkAntiTamper(rootPkg, uiContext, nowElapsed)
+        }
+        pendingTamperRescanRunnable = task
+        mainHandler.postDelayed(task, 140L)
+    }
+
     private fun triggerAntiTamperPrompt(
         pkg: String,
         actionLabel: String,
         nowElapsed: Long
     ) {
         val prefs = container.preferences
-        if (nowElapsed - lastTamperActionElapsedMs < 1_200L) return
+        if (nowElapsed - lastTamperActionElapsedMs < 900L) return
         lastTamperActionElapsedMs = nowElapsed
 
         mainHandler.post {
@@ -851,8 +958,10 @@ class GuardianAccessibilityService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
 
-            if (Settings.canDrawOverlays(applicationContext)) {
-                container.policyEnforcementCoordinator.overlayLockManager.showTamperPinPrompt(
+            val overlayMgr = container.policyEnforcementCoordinator.overlayLockManager
+            val hasOverlay = Settings.canDrawOverlays(applicationContext)
+            if (hasOverlay) {
+                overlayMgr.showTamperPinPrompt(
                     actionLabel = actionLabel,
                     onReturnHome = {
                         performGlobalAction(GLOBAL_ACTION_HOME)
@@ -867,13 +976,23 @@ class GuardianAccessibilityService : AccessibilityService() {
                         ).show()
                     }
                 )
-            } else {
-                Toast.makeText(
-                    applicationContext,
-                    "ShieldGuard $actionLabel requires Parent PIN.",
-                    Toast.LENGTH_SHORT
-                ).show()
             }
+
+            // Guarantee PIN lock via full-screen Activity whenever Overlay permission is missing
+            // or Android 12+ HIDE_NON_SYSTEM_OVERLAY_WINDOWS / OEM blockers keep Settings in front.
+            mainHandler.postDelayed({
+                if (prefs.isTamperBypassActive()) return@postDelayed
+                val overlayVisible = hasOverlay &&
+                    overlayMgr.currentMode() == com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT &&
+                    overlayMgr.isOverlayAttached()
+                val sensitiveScreenStillForeground =
+                    AntiTamperDetector.isSettingsOrInstallerPackage(currentForegroundPackage) ||
+                        AntiTamperDetector.isPlayStorePackage(currentForegroundPackage)
+                if (!overlayVisible || sensitiveScreenStillForeground) {
+                    overlayMgr.hideOverlay()
+                    com.example.app.service.monitor.TamperPinActivity.launch(applicationContext, actionLabel)
+                }
+            }, if (hasOverlay) 180L else 40L)
         }
 
         val isChildRole = prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()
@@ -1648,10 +1767,53 @@ class GuardianAccessibilityService : AccessibilityService() {
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 
+    private fun extractWindowHierarchyUiContext(
+        activeRoot: AccessibilityNodeInfo?,
+        isTamperSurface: Boolean = false
+    ): ScreenUiContext {
+        val viewIds = ArrayList<String>(36)
+        val texts = ArrayList<String>(64)
+        val classes = ArrayList<String>(24)
+        val inputs = ArrayList<String>(12)
+        val rootBudget = if (isTamperSurface) 280 else 110
+        val depthLimit = MAX_INSPECTED_DEPTH
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
+        var remainingBudget = if (isTamperSurface) 160 else 80
+        runCatching {
+            windows?.forEach { win ->
+                val winRoot = win.root ?: return@forEach
+                if (remainingBudget <= 0) {
+                    if (shouldRecycle && winRoot !== activeRoot) {
+                        @Suppress("DEPRECATION")
+                        runCatching { winRoot.recycle() }
+                    }
+                    return@forEach
+                }
+                if (winRoot !== activeRoot) {
+                    val before = texts.size + viewIds.size
+                    val windowCap = if (isTamperSurface) 90 else 50
+                    collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(windowCap), maxDepth = depthLimit, recycleRoot = true)
+                    val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
+                    remainingBudget -= delta
+                } else if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { winRoot.recycle() }
+                }
+            }
+        }
+        if (shouldRecycle && activeRoot != null) {
+            @Suppress("DEPRECATION")
+            runCatching { activeRoot.recycle() }
+        }
+        return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
+
     private fun extractCombinedUiContext(
         event: AccessibilityEvent,
         includeAllWindows: Boolean,
-        isBrowserContext: Boolean = false
+        isBrowserContext: Boolean = false,
+        isTamperSurface: Boolean = false
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(36)
         val texts = ArrayList<String>(64)
@@ -1666,7 +1828,11 @@ class GuardianAccessibilityService : AccessibilityService() {
             inputs.add(it)
         }
 
-        val rootBudget = if (isBrowserContext) 240 else 110
+        val rootBudget = when {
+            isBrowserContext -> 240
+            isTamperSurface -> 280
+            else -> 110
+        }
         val depthLimit = if (isBrowserContext) 24 else MAX_INSPECTED_DEPTH
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val activeRoot = rootInActiveWindow
@@ -1682,7 +1848,12 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
         if (includeAllWindows) {
-            var remainingBudget = if (isBrowserContext) 120 else 80
+            var remainingBudget = when {
+                isBrowserContext -> 120
+                isTamperSurface -> 160
+                else -> 80
+            }
+            val windowCap = if (isTamperSurface) 90 else 50
             runCatching {
                 windows?.forEach { win ->
                     val winRoot = win.root ?: return@forEach
@@ -1695,7 +1866,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                     if (winRoot !== activeRoot) {
                         val before = texts.size + viewIds.size
-                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(50), maxDepth = depthLimit, recycleRoot = true)
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(windowCap), maxDepth = depthLimit, recycleRoot = true)
                         val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
                         remainingBudget -= delta
                     } else if (shouldRecycle) {

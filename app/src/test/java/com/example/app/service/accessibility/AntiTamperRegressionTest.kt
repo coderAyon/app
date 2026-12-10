@@ -249,4 +249,42 @@ class AntiTamperRegressionTest {
         assertEquals(listOf("dev_1"), filterCatalogDevices(entries, "galaxy").map { it.childDeviceId })
         assertEquals(2, filterCatalogDevices(entries, "").size)
     }
+
+    @Test
+    fun launcherLongPressAndPackageInstallerTriggerPinLockWithoutOverlayDependency() {
+        assertTrue(
+            "Long-pressing ShieldGuard icon in App Drawer marks sticky context for Uninstall popup",
+            AntiTamperDetector.isLauncherProtectedIconLongPress(
+                packageName = "com.sec.android.app.launcher",
+                clickedTexts = listOf("ShieldGuard"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+        assertTrue(
+            "Space-separated 'Shield Guard' label also matches protected app identifiers",
+            AntiTamperDetector.mentionsProtectedApp(listOf("Uninstall Shield Guard?"))
+        )
+        assertTrue(
+            "PackageInstaller prompt after long-press sticky context triggers PIN lock even if dialog omits app title",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = listOf("Do you want to uninstall this app?", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 25_000L,
+                restrictDeviceSettings = false
+            )
+        )
+        assertFalse(
+            "Long-pressing unrelated app in Launcher does NOT arm sticky tamper context",
+            AntiTamperDetector.isLauncherProtectedIconLongPress(
+                packageName = "com.google.android.apps.nexuslauncher",
+                clickedTexts = listOf("WhatsApp"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+    }
 }
