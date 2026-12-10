@@ -1,15 +1,7 @@
 package com.example.app.ui.parent
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,7 +46,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -63,35 +54,25 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.HorizontalDivider
 import com.example.app.data.local.AppPreferences
-import com.example.app.domain.model.BonusRequest
-import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.SocialAppCatalog
-import com.example.app.domain.model.WellbeingScorer
-import com.example.app.ui.components.CircularGauge
 import com.example.app.ui.components.DevicePreviewCard
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
@@ -100,9 +81,7 @@ import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
-import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
-import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
@@ -116,14 +95,9 @@ fun OverviewTab(
     child: ChildDeviceDashboardState,
     allDevices: List<ChildDeviceDashboardState>,
     sevenDayLogs: List<DailyLogPoint>,
-    pendingBonusRequests: List<BonusRequest>,
-    processingBonusRequestIds: Set<String> = emptySet(),
-    replayKey: Int = 0,
     onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
-    onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
-    onInspectBonusRequest: (BonusRequest) -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
@@ -138,104 +112,7 @@ fun OverviewTab(
 ) {
     val policy = child.policy
     var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
-    var selectedCustomGaugeIdx by rememberSaveable(policy.childDeviceId) { mutableIntStateOf(0) }
-    val customRuleGauges = remember(policy.perAppReelsLimits, child.perAppReelsCount, child.installedApps) {
-        policy.perAppReelsLimits.entries
-            .map { (pkg, cap) ->
-                val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-                val label = SocialAppCatalog.findByPackage(canonical)?.displayName
-                    ?: child.installedApps[canonical]
-                    ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-                val used = child.perAppReelsCount[canonical] ?: 0
-                Triple(canonical, label, used to cap.coerceAtLeast(1))
-            }
-            .sortedWith(
-                compareByDescending<Triple<String, String, Pair<Int, Int>>> { (_, _, counts) ->
-                    counts.first.toFloat() / counts.second.toFloat()
-                }
-                    .thenByDescending { it.third.first }
-                    .thenBy { it.second }
-            )
-    }
-    val activeCustomGauge = if (customRuleGauges.isNotEmpty()) {
-        customRuleGauges[selectedCustomGaugeIdx.coerceIn(0, customRuleGauges.lastIndex)]
-    } else {
-        null
-    }
-    val hasGlobalReelsLimit = policy.hasGlobalReelsLimit()
-    val reelsLimit = if (hasGlobalReelsLimit) policy.reelsLimit else 0
-    val effectiveGaugeCount = activeCustomGauge?.third?.first ?: child.dailyReelsCount
-    val effectiveGaugeLimit = activeCustomGauge?.third?.second ?: reelsLimit
-    val hasEffectiveLimit = effectiveGaugeLimit > 0
-    val reelsProgress = if (hasEffectiveLimit) {
-        (effectiveGaugeCount.toFloat() / effectiveGaugeLimit.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val reelsAccentStart = when {
-        hasEffectiveLimit && reelsProgress >= 1f -> CrimsonAlert
-        hasEffectiveLimit && reelsProgress >= 0.75f -> AmberWarn
-        hasEffectiveLimit -> EmeraldSafe
-        else -> IndigoSoft
-    }
-    val reelsAccentEnd = when {
-        hasEffectiveLimit && reelsProgress >= 1f -> Color(0xFFF87171)
-        hasEffectiveLimit && reelsProgress >= 0.75f -> Color(0xFFFBBF24)
-        else -> IndigoBright
-    }
-
-    val screenTimeScaleMs = when {
-        child.totalScreenTimeMs <= 3_600_000L -> 1f * 3_600_000f
-        child.totalScreenTimeMs <= 7_200_000L -> 2f * 3_600_000f
-        else -> 4f * 3_600_000f
-    }
-    val screenTimeProgress = (child.totalScreenTimeMs.toFloat() / screenTimeScaleMs).coerceIn(0f, 1f)
-    val targetScoreColor = when {
-        child.wellbeingScore >= 80 -> EmeraldSafe
-        child.wellbeingScore >= 55 -> AmberWarn
-        else -> CrimsonAlert
-    }
-    val scoreColor by animateColorAsState(
-        targetValue = targetScoreColor,
-        animationSpec = tween(400),
-        label = "scoreBadgeColor"
-    )
-
-    // Gradual count-up entrance animation whenever returning to Overview from another tab, option, or switching child
-    val replayToken = "${policy.childDeviceId}:$replayKey"
-    val entranceFactor = remember(replayToken) { Animatable(0f) }
-    LaunchedEffect(replayToken) {
-        entranceFactor.snapTo(0f)
-        entranceFactor.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
-        )
-    }
-
-    val liveScore by animateIntAsState(
-        targetValue = child.wellbeingScore,
-        animationSpec = tween(320),
-        label = "wellbeingScoreAnim"
-    )
-    val liveReels by animateIntAsState(
-        targetValue = effectiveGaugeCount,
-        animationSpec = tween(320),
-        label = "reelsCountAnim"
-    )
-    val liveScreenTimeMinutes by animateIntAsState(
-        targetValue = (child.totalScreenTimeMs / 60_000L).toInt().coerceAtLeast(0),
-        animationSpec = tween(320),
-        label = "screenTimeMinutesAnim"
-    )
-
-    val animatedScore = (liveScore * entranceFactor.value).roundToInt().coerceIn(0, 100)
-    val animatedReels = (liveReels * entranceFactor.value).roundToInt().coerceAtLeast(0)
-    val animatedScreenTimeMs = if (child.totalScreenTimeMs in 1L..59_999L && entranceFactor.value > 0.05f) {
-        (child.totalScreenTimeMs * entranceFactor.value).toLong()
-    } else {
-        (liveScreenTimeMinutes * entranceFactor.value).roundToInt().toLong() * 60_000L
-    }
-
+    val reelsLimit = if (policy.hasGlobalReelsLimit()) policy.reelsLimit else 0
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -252,159 +129,7 @@ fun OverviewTab(
             onOpenAllDevices = onOpenAllDevices
         )
 
-        AnimatedVisibility(
-            visible = pendingBonusRequests.isNotEmpty(),
-            enter = fadeIn(tween(240)) + expandVertically(tween(240)),
-            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
-        ) {
-            val latestReq = pendingBonusRequests.firstOrNull()
-            if (latestReq != null) {
-                val reqDeviceName = latestReq.deviceName.ifBlank {
-                    allDevices.firstOrNull { it.policy.childDeviceId == latestReq.childDeviceId }
-                        ?.policy?.deviceName ?: policy.deviceName
-                }
-                val reqAmountLabel = if (latestReq.requestType == BonusRequestType.APP_ACCESS_MINUTES) {
-                    "+${latestReq.requestedMinutes} Min Access"
-                } else {
-                    "+${latestReq.requestedReels} Bonus Reels"
-                }
-                GuardianCard(
-                    modifier = Modifier.clickable { onInspectBonusRequest(latestReq) },
-                    borderColor = EmeraldSafe.copy(alpha = 0.6f),
-                    containerColor = EmeraldBg.copy(alpha = 0.35f)
-                ) {
-                    Text(
-                        text = "$reqDeviceName asks for $reqAmountLabel",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${latestReq.reason.ifBlank { "Extend limit requested" }} • Tap for details",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val isProcessingReq = latestReq.id in processingBonusRequestIds
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { onRespondToBonusRequest(latestReq, false) },
-                            enabled = !isProcessingReq,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = { onRespondToBonusRequest(latestReq, true) },
-                            enabled = !isProcessingReq,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Accept", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        GuardianCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Today's Wellbeing",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = when {
-                            !policy.childSetupComplete -> "Awaiting child permissions"
-                            !policy.protectionEnabled -> "Telemetry paused • Protection OFF"
-                            child.lastTelemetryAt > 0L -> "Synced ${Formatters.formatLastSeen(child.lastTelemetryAt)}"
-                            else -> "Awaiting telemetry"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(scoreColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "Score $animatedScore • ${WellbeingScorer.statusLabel(animatedScore)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = scoreColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            val contentWidth = (windowWidthDp().coerceAtMost(720.dp) - 72.dp)
-            val gaugeSize = ((contentWidth / 2f) - 16.dp).coerceIn(106.dp, 146.dp)
-            val strokeWidth = if (gaugeSize < 122.dp) 10.dp else 12.dp
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                val reelsGaugeTitle = when {
-                    activeCustomGauge != null && customRuleGauges.size == 1 -> activeCustomGauge.second
-                    activeCustomGauge != null -> "${activeCustomGauge.second} (${selectedCustomGaugeIdx.coerceIn(0, customRuleGauges.lastIndex) + 1}/${customRuleGauges.size})"
-                    else -> "Daily Reels"
-                }
-                CircularGauge(
-                    progress = reelsProgress,
-                    primaryValue = "$animatedReels",
-                    secondaryValue = if (hasEffectiveLimit) {
-                        "/ $effectiveGaugeLimit Reels"
-                    } else {
-                        "No Limit Set"
-                    },
-                    title = reelsGaugeTitle,
-                    accentStart = reelsAccentStart,
-                    accentEnd = reelsAccentEnd,
-                    size = gaugeSize,
-                    strokeWidth = strokeWidth,
-                    replayTrigger = replayToken,
-                    modifier = Modifier
-                        .weight(1f)
-                        .let { base ->
-                            if (customRuleGauges.size > 1) {
-                                base.clickable {
-                                    selectedCustomGaugeIdx = (selectedCustomGaugeIdx + 1) % customRuleGauges.size
-                                }
-                            } else {
-                                base
-                            }
-                        }
-                )
-
-                CircularGauge(
-                    progress = screenTimeProgress,
-                    primaryValue = Formatters.formatDurationMs(animatedScreenTimeMs),
-                    secondaryValue = "Today Total",
-                    title = "Screen Time",
-                    accentStart = ElectricIndigo,
-                    accentEnd = EmeraldSafe,
-                    size = gaugeSize,
-                    strokeWidth = strokeWidth,
-                    replayTrigger = replayToken,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
+        WellbeingSummary(child)
 
         // Clean active app status bar
         Surface(
@@ -448,16 +173,6 @@ fun OverviewTab(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (protectionActive && child.presence.batteryLevel >= 0) {
-                    Text(
-                        text = "${child.presence.batteryLevel}%",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (child.presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe
-                    )
-                }
             }
         }
 
@@ -520,7 +235,11 @@ fun OverviewTab(
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
                     title = "Cut Social Internet",
-                    subtitle = if (policy.cutAllSocialInternet) "Blocked" else "Off",
+                    subtitle = when {
+                        !policy.cutAllSocialInternet -> "Off"
+                        policy.dnsFilterEnabled -> "Blocked"
+                        else -> "Paused"
+                    },
                     icon = Icons.Rounded.PublicOff,
                     checked = policy.cutAllSocialInternet,
                     activeColor = AmberWarn,
@@ -530,6 +249,7 @@ fun OverviewTab(
                 CompactControlRow(
                     title = "Safe Browsing",
                     subtitle = when {
+                        !policy.dnsFilterEnabled -> "Off"
                         policy.blockSocialWeb -> "Safe + Social"
                         safeBrowsingOn -> "On"
                         else -> "Off"
@@ -953,12 +673,6 @@ private fun StudyModeAppPickerDialog(
             }
         }
     )
-}
-
-@Composable
-private fun windowWidthDp(): Dp {
-    val containerWidthPx = LocalWindowInfo.current.containerSize.width
-    return with(LocalDensity.current) { containerWidthPx.toDp() }
 }
 
 @Composable

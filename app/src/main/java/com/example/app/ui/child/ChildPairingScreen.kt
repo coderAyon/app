@@ -342,7 +342,7 @@ fun ChildPairingScreen(
                     onClick = { onPairSubmitted(effectivePayload) },
                     enabled = effectivePayload.isNotBlank() && !uiState.isPairingLoading,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)

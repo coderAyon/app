@@ -62,7 +62,7 @@ fun RoleSelectionScreen(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        ElectricIndigo.copy(alpha = 0.16f),
+                        IndigoBright.copy(alpha = 0.28f),
                         MidnightSlate,
                         MidnightDeep
                     )
@@ -86,7 +86,7 @@ fun RoleSelectionScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ShieldGuardLogo(size = 64.dp)
+                ShieldGuardLogo(size = 74.dp)
 
                 Spacer(modifier = Modifier.height(20.dp))
 
@@ -103,16 +103,16 @@ fun RoleSelectionScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Family digital wellbeing & remote protection",
+                    text = "Manage screen time and build healthy habits as a family.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(44.dp))
+                Spacer(modifier = Modifier.height(32.dp))
 
                 Text(
-                    text = "Select device role",
+                    text = "Set up this device",
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     modifier = Modifier
@@ -177,9 +177,9 @@ private fun MinimalRoleCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = SlateCard,
         border = BorderStroke(1.dp, borderColor)
     ) {

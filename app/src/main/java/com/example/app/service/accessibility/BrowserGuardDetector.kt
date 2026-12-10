@@ -184,10 +184,11 @@ object BrowserGuardDetector {
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
         val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
-        val forceSocialShutdown = (studyActive && policy.studyModeBlockedPackages.isEmpty()) ||
-            policy.cutAllSocialInternet ||
-            policy.isGlobalReelsLimitExceeded(dailyReelsCount)
         val webShieldActive = policy.dnsFilterEnabled
+        val cutAllSocialInternet = webShieldActive && policy.cutAllSocialInternet
+        val forceSocialShutdown = (studyActive && policy.studyModeBlockedPackages.isEmpty()) ||
+            cutAllSocialInternet ||
+            policy.isGlobalReelsLimitExceeded(dailyReelsCount)
         val adultFilteringActive = webShieldActive && policy.blockAdultDomains
         val blockSocialWeb = (webShieldActive && policy.blockSocialWeb) || forceSocialShutdown
 
@@ -215,7 +216,7 @@ object BrowserGuardDetector {
             studyActive &&
             policy.studyModeBlockedPackages.isEmpty() &&
             !(webShieldActive && policy.blockSocialWeb) &&
-            !policy.cutAllSocialInternet &&
+            !cutAllSocialInternet &&
             !policy.isGlobalReelsLimitExceeded(dailyReelsCount)
         ) {
             policy.activeTempUnlockedPackages(nowMs)

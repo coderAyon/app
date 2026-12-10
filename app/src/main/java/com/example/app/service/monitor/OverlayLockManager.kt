@@ -22,6 +22,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -153,9 +154,9 @@ class OverlayLockManager(
         }
         showInternal(
             mode = LockOverlayMode.REELS_LIMIT_REACHED,
-            badgeText = "DAILY WELLBEING LIMIT",
-            headline = "Daily Limit of $reelsLimit Reels Reached",
-            subtitle = "You watched $dailyCount of $reelsLimit short videos today. Request a custom extension or verify Parent PIN.",
+            badgeText = "Daily wellbeing limit",
+            headline = "Reels limit reached",
+            subtitle = "You watched $dailyCount of $reelsLimit short videos today.",
             showReturnHomeButton = true,
             showBonusRequestButton = true,
             bonusUnitIsMinutes = false,
@@ -503,11 +504,11 @@ class OverlayLockManager(
         val accentHex = when (mode) {
             LockOverlayMode.DEVICE_LOCKED,
             LockOverlayMode.TAMPER_PIN_PROMPT,
-            LockOverlayMode.BROWSER_BLOCKED -> "#EF4444"
-            LockOverlayMode.BOOT_PIN_REQUIRED -> "#6366F1"
-            LockOverlayMode.REELS_LIMIT_REACHED -> "#F59E0B"
+            LockOverlayMode.BROWSER_BLOCKED -> "#FF838E"
+            LockOverlayMode.BOOT_PIN_REQUIRED -> "#B2B9FF"
+            LockOverlayMode.REELS_LIMIT_REACHED -> "#FFCC82"
             LockOverlayMode.MINDFUL_BREAK,
-            LockOverlayMode.APP_BLOCKED -> "#818CF8"
+            LockOverlayMode.APP_BLOCKED -> "#B2B9FF"
         }
         val accentColor = Color.parseColor(accentHex)
 
@@ -524,9 +525,9 @@ class OverlayLockManager(
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#FA060B16"),
-                    Color.parseColor("#F50F172A"),
-                    Color.parseColor("#FA090E1C")
+                    Color.parseColor("#FA171C2C"),
+                    Color.parseColor("#FF101521"),
+                    Color.parseColor("#FF0C1019")
                 )
             )
             isFocusable = true
@@ -535,23 +536,34 @@ class OverlayLockManager(
             setPadding(dp(18), dp(28), dp(18), dp(28))
         }
 
-        val card = LinearLayout(appContext).apply {
+        val surface = appContext.getColor(R.color.midnight_surface)
+        val primaryText = appContext.getColor(R.color.slate_text)
+        val mutedText = Color.parseColor("#ABB6CA")
+        val outline = Color.parseColor("#303A50")
+        val fieldSurface = appContext.getColor(R.color.midnight_slate)
+        val mint = appContext.getColor(R.color.emerald_safe)
+
+        val card = object : LinearLayout(appContext) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec).coerceAtMost(dp(460))
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = roundedDrawable(
-                fillColor = Color.parseColor("#131C30"),
-                strokeColor = Color.parseColor("#3B4D70"),
+                fillColor = surface,
+                strokeColor = outline,
                 strokeWidthPx = dp(1),
                 cornerRadiusPx = dp(28).toFloat()
             )
-            setPadding(dp(22), dp(24), dp(22), dp(22))
+            setPadding(dp(18), dp(22), dp(18), dp(12))
         }
 
         val shieldEmblemWrap = FrameLayout(appContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(dp(2), accentColor)
+                setColor(accentColor and 0x00FFFFFF or 0x26000000)
             }
         }
         val emblemIcon = ImageView(appContext).apply {
@@ -562,7 +574,7 @@ class OverlayLockManager(
         shieldEmblemWrap.addView(emblemIcon, emblemIconLp)
         card.addView(
             shieldEmblemWrap,
-            LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+            LinearLayout.LayoutParams(dp(50), dp(50)).apply {
                 bottomMargin = dp(12)
             }
         )
@@ -572,21 +584,25 @@ class OverlayLockManager(
             setTextColor(accentColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            letterSpacing = 0.09f
+            gravity = Gravity.CENTER
+            letterSpacing = 0.05f
             background = roundedDrawable(
-                fillColor = Color.parseColor("#1B243B"),
-                strokeColor = accentColor,
-                strokeWidthPx = dp(1),
+                fillColor = accentColor and 0x00FFFFFF or 0x1C000000,
+                strokeColor = Color.TRANSPARENT,
+                strokeWidthPx = 0,
                 cornerRadiusPx = dp(50).toFloat()
             )
             setPadding(dp(14), dp(5), dp(14), dp(5))
         }
-        card.addView(badge)
+        card.addView(
+            badge,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
 
         val titleView = TextView(appContext).apply {
             text = headline
-            setTextColor(Color.parseColor("#F8FAFC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            setTextColor(primaryText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(6))
@@ -595,41 +611,13 @@ class OverlayLockManager(
 
         val subtitleView = TextView(appContext).apply {
             text = subtitle
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextColor(mutedText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1.0f)
             setPadding(0, 0, 0, dp(18))
         }
         card.addView(subtitleView)
-
-        if (showReturnHomeButton) {
-            val homeButton = TextView(appContext).apply {
-                text = returnHomeLabel
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(
-                        Color.parseColor("#4F46E5"),
-                        Color.parseColor("#0EA5E9")
-                    )
-                ).apply {
-                    cornerRadius = dp(16).toFloat()
-                }
-                setPadding(dp(20), dp(14), dp(20), dp(14))
-                setOnClickListener { onReturnHome() }
-            }
-            val btnParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
-            card.addView(homeButton, btnParams)
-        }
 
         if (showBonusRequestButton) {
             val unitLabel = if (bonusUnitIsMinutes) "Min" else "Reels"
@@ -639,34 +627,36 @@ class OverlayLockManager(
             val requestBox = LinearLayout(appContext).apply {
                 orientation = LinearLayout.VERTICAL
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0B201C"),
-                    strokeColor = Color.parseColor("#10B981"),
-                    strokeWidthPx = dp(1),
-                    cornerRadiusPx = dp(16).toFloat()
+                    fillColor = Color.parseColor("#222B3D"),
+                    strokeColor = Color.TRANSPARENT,
+                    strokeWidthPx = 0,
+                    cornerRadiusPx = dp(18).toFloat()
                 )
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
 
             val reqTitle = TextView(appContext).apply {
-                text = if (bonusUnitIsMinutes) "Request Custom Access Time ($unitLabel)" else "Request Extra Reels (Custom)"
-                setTextColor(Color.parseColor("#34D399"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                text = if (bonusUnitIsMinutes) "Request more time" else "Request extra Reels"
+                setTextColor(primaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             requestBox.addView(reqTitle)
 
             val amountInput = EditText(appContext).apply {
                 setText(defaultAmount.toString())
-                setTextColor(Color.parseColor("#F8FAFC"))
-                setHintTextColor(Color.parseColor("#64748B"))
-                hint = if (bonusUnitIsMinutes) "Minutes (1-$maxAmount)" else "Reels (1-$maxAmount)"
+                setTextColor(primaryText)
+                setHintTextColor(mutedText)
+                hint = if (bonusUnitIsMinutes) "Custom minutes" else "Custom Reels"
+                contentDescription = hint
+                minHeight = dp(46)
                 inputType = InputType.TYPE_CLASS_NUMBER
                 filters = arrayOf(InputFilter.LengthFilter(3))
                 textSize = 15f
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0F172A"),
-                    strokeColor = Color.parseColor("#334155"),
+                    fillColor = fieldSurface,
+                    strokeColor = outline,
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(10).toFloat()
                 )
@@ -683,26 +673,25 @@ class OverlayLockManager(
             fun updatePresetChipStyles(activeValue: Int?) {
                 presetChipViews.forEach { (preset, tv) ->
                     val isSelected = activeValue == preset
-                    tv.text = if (isSelected) "✓ +$preset $unitLabel" else "+$preset $unitLabel"
-                    tv.setTextColor(
-                        if (isSelected) Color.parseColor("#FFFFFF") else Color.parseColor("#CBD5E1")
-                    )
+                    tv.isSelected = isSelected
+                    tv.setTextColor(if (isSelected) mint else primaryText)
                     tv.background = roundedDrawable(
-                        fillColor = Color.parseColor(if (isSelected) "#059669" else "#0F172A"),
-                        strokeColor = Color.parseColor(if (isSelected) "#6EE7B7" else "#334155"),
-                        strokeWidthPx = dp(if (isSelected) 2 else 1),
+                        fillColor = if (isSelected) Color.parseColor("#173C37") else fieldSurface,
+                        strokeColor = if (isSelected) mint else outline,
+                        strokeWidthPx = dp(1),
                         cornerRadiusPx = dp(10).toFloat()
                     )
                 }
             }
-            presets.forEach { preset ->
+            presets.forEachIndexed { index, preset ->
                 val chip = TextView(appContext).apply {
                     text = "+$preset $unitLabel"
                     setTextColor(Color.parseColor("#CBD5E1"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     gravity = Gravity.CENTER
-                    setPadding(dp(9), dp(7), dp(9), dp(7))
+                    minHeight = dp(44)
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
                     setOnClickListener {
                         runCatching { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
                         amountInput.setText(preset.toString())
@@ -713,10 +702,9 @@ class OverlayLockManager(
                 presetChipViews[preset] = chip
                 chipsRow.addView(
                     chip,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { marginEnd = dp(6) }
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (index < presets.lastIndex) marginEnd = dp(6)
+                    }
                 )
             }
             amountInput.addTextChangedListener(object : TextWatcher {
@@ -728,22 +716,35 @@ class OverlayLockManager(
                 }
             })
             updatePresetChipStyles(defaultAmount)
-            chipsRow.addView(
-                amountInput,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
             requestBox.addView(chipsRow)
+            val amountRow = LinearLayout(appContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val amountLabel = TextView(appContext).apply {
+                text = if (bonusUnitIsMinutes) "Minutes requested" else "Reels requested"
+                setTextColor(mutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            }
+            amountRow.addView(amountLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            amountRow.addView(amountInput, LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT))
+            requestBox.addView(
+                amountRow,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) }
+            )
 
             val noteInput = EditText(appContext).apply {
                 hint = "Note for parent (optional)"
-                setTextColor(Color.parseColor("#F8FAFC"))
-                setHintTextColor(Color.parseColor("#64748B"))
+                minHeight = dp(46)
+                setTextColor(primaryText)
+                setHintTextColor(mutedText)
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 filters = arrayOf(InputFilter.LengthFilter(80))
                 textSize = 13f
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0F172A"),
-                    strokeColor = Color.parseColor("#334155"),
+                    fillColor = fieldSurface,
+                    strokeColor = outline,
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(10).toFloat()
                 )
@@ -768,15 +769,16 @@ class OverlayLockManager(
             requestBox.addView(statusTv)
 
             val requestBtn = TextView(appContext).apply {
-                text = "Send Extend Request"
-                setTextColor(Color.WHITE)
+                text = "Send request"
+                setTextColor(fieldSurface)
+                minHeight = dp(48)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#10B981"),
-                    strokeColor = Color.parseColor("#34D399"),
-                    strokeWidthPx = dp(1),
+                    fillColor = mint,
+                    strokeColor = Color.TRANSPARENT,
+                    strokeWidthPx = 0,
                     cornerRadiusPx = dp(12).toFloat()
                 )
                 setPadding(dp(16), dp(11), dp(16), dp(11))
@@ -796,7 +798,7 @@ class OverlayLockManager(
                     isEnabled = false
                     alpha = 0.72f
                     text = "Waiting for Parent..."
-                    statusTv.text = "Sent (+$bounded $unitLabel) to Parent notification panel"
+                    statusTv.text = "Request sent · +$bounded $unitLabel"
                     statusTv.setTextColor(Color.parseColor("#34D399"))
                     statusTv.visibility = View.VISIBLE
                     onRequestBonusReels(bounded, customReason)
@@ -830,7 +832,8 @@ class OverlayLockManager(
         val togglePinButton = if (!expandPinByDefault) {
             TextView(appContext).apply {
                 text = if (showReturnHomeButton) "Unlock with Parent PIN" else "Emergency Parent PIN Unlock"
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(primaryText)
+                minHeight = dp(48)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -1051,6 +1054,23 @@ class OverlayLockManager(
             pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
+        if (showReturnHomeButton) {
+            val homeButton = TextView(appContext).apply {
+                text = returnHomeLabel
+                setTextColor(Color.parseColor("#B2B9FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setOnClickListener { onReturnHome() }
+            }
+            card.addView(
+                homeButton,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(6) }
+            )
+        }
+
         val scrollContainer = ScrollView(appContext).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
@@ -1062,8 +1082,7 @@ class OverlayLockManager(
             Gravity.CENTER
         )
         card.alpha = 0f
-        card.scaleX = 0.94f
-        card.scaleY = 0.94f
+        card.translationY = dp(12).toFloat()
         scrollInner.addView(card, cardParams)
         scrollContainer.addView(
             scrollInner,
@@ -1081,9 +1100,9 @@ class OverlayLockManager(
         )
         card.animate()
             .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(180L)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
             .start()
         return root
     }

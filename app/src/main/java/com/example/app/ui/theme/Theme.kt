@@ -14,11 +14,11 @@ private val GuardianColorScheme = darkColorScheme(
     primaryContainer = IndigoBright.copy(alpha = 0.2f),
     onPrimaryContainer = IndigoSoft,
     secondary = EmeraldSafe,
-    onSecondary = Color.White,
+    onSecondary = MidnightDeep,
     secondaryContainer = EmeraldBg,
     onSecondaryContainer = EmeraldSafe,
     error = CrimsonAlert,
-    onError = Color.White,
+    onError = MidnightDeep,
     errorContainer = CrimsonBg,
     onErrorContainer = CrimsonAlert,
     background = MidnightSlate,
@@ -32,9 +32,9 @@ private val GuardianColorScheme = darkColorScheme(
 
 private val GuardianShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable

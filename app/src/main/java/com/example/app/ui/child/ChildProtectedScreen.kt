@@ -1,6 +1,7 @@
 package com.example.app.ui.child
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -148,7 +149,7 @@ fun ChildProtectedScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                AnimatedFirewallWebShield(
+                ChildProtectionEmblem(
                     protectionActive = protectionActive,
                     limitReached = limitReached
                 )
@@ -165,7 +166,7 @@ fun ChildProtectedScreen(
                         text = when {
                             !protectionActive -> "PROTECTION PAUSED"
                             limitReached -> "DAILY LIMIT REACHED"
-                            else -> "FIREWALL SHIELD ACTIVE"
+                            else -> "PROTECTION ACTIVE"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = when {
@@ -482,135 +483,39 @@ fun ChildProtectedScreen(
 }
 
 @Composable
-private fun AnimatedFirewallWebShield(
-    protectionActive: Boolean,
-    limitReached: Boolean
-) {
-    val transition = rememberInfiniteTransition(label = "firewallWebAnim")
-    val rotationDeg by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "webRotation"
+private fun ChildProtectionEmblem(protectionActive: Boolean, limitReached: Boolean) {
+    val accent by animateColorAsState(
+        targetValue = when {
+            !protectionActive -> AmberWarn
+            limitReached -> CrimsonAlert
+            else -> EmeraldSafe
+        },
+        animationSpec = tween(280),
+        label = "childProtectionColor"
     )
-    val pulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "webPulse"
-    )
-
-    val coreColor = when {
-        !protectionActive -> AmberWarn
-        limitReached -> CrimsonAlert
-        else -> EmeraldSafe
-    }
-
     Box(
-        modifier = Modifier.size(220.dp),
+        modifier = Modifier.size(146.dp).clip(CircleShape)
+            .background(Brush.radialGradient(listOf(accent.copy(alpha = 0.25f), accent.copy(alpha = 0.04f)))),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val maxR = (size.minDimension / 2f) * 0.92f
-            val webSpokes = 10
-            val rings = 4
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        coreColor.copy(alpha = 0.24f),
-                        coreColor.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = maxR * 1.05f
-                ),
-                radius = maxR * 1.05f,
-                center = center
-            )
-
-            // Draw polygonal spider-web / firewall mesh rings
-            for (ringIdx in 1..rings) {
-                val r = (maxR * ringIdx / rings.toFloat()) * (if (ringIdx == rings) 1f else 0.96f)
-                val path = Path()
-                for (i in 0 until webSpokes) {
-                    val angleRad = ((i * (360f / webSpokes) + rotationDeg * 0.15f) * PI / 180.0)
-                    val px = center.x + (r * cos(angleRad)).toFloat()
-                    val py = center.y + (r * sin(angleRad)).toFloat()
-                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                path.close()
-                drawPath(
-                    path = path,
-                    color = coreColor.copy(alpha = 0.14f + ringIdx * 0.06f),
-                    style = Stroke(width = 1.6f)
-                )
-            }
-
-            // Draw radial firewall web strands
-            for (i in 0 until webSpokes) {
-                val angleRad = ((i * (360f / webSpokes) + rotationDeg * 0.15f) * PI / 180.0)
-                val end = Offset(
-                    x = center.x + (maxR * cos(angleRad)).toFloat(),
-                    y = center.y + (maxR * sin(angleRad)).toFloat()
-                )
-                drawLine(
-                    color = coreColor.copy(alpha = 0.24f),
-                    start = center,
-                    end = end,
-                    strokeWidth = 1.4f
-                )
-            }
-
-            // Outer rotating firewall scanner arcs
-            val outerDiameter = maxR * 2f
-            val arcTopLeft = Offset(center.x - maxR, center.y - maxR)
-            val arcSize = Size(outerDiameter, outerDiameter)
-            drawArc(
-                color = coreColor.copy(alpha = 0.85f),
-                startAngle = rotationDeg,
-                sweepAngle = 72f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = 5f, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = coreColor.copy(alpha = 0.5f),
-                startAngle = rotationDeg + 180f,
-                sweepAngle = 54f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = 4f, cap = StrokeCap.Round)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(84.dp)
-                .scale(pulse)
-                .clip(CircleShape)
-                .background(coreColor.copy(alpha = 0.20f)),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier.size(96.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.40f))
         ) {
-            Icon(
-                imageVector = when {
-                    !protectionActive -> Icons.Rounded.PauseCircle
-                    limitReached -> Icons.Rounded.Shield
-                    else -> Icons.Rounded.VerifiedUser
-                },
-                contentDescription = null,
-                tint = coreColor,
-                modifier = Modifier.size(44.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = when {
+                        !protectionActive -> Icons.Rounded.PauseCircle
+                        limitReached -> Icons.Rounded.Shield
+                        else -> Icons.Rounded.VerifiedUser
+                    },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(46.dp)
+                )
+            }
         }
     }
 }

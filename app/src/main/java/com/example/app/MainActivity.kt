@@ -14,8 +14,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -51,6 +50,8 @@ import com.example.app.ui.parent.ParentDashboardScreen
 import com.example.app.ui.parent.ParentViewModel
 import com.example.app.ui.theme.ShieldGuardTheme
 
+private val ScreenEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
 class MainActivity : ComponentActivity() {
 
     private var pendingInviteUrlState by mutableStateOf("")
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
 
                 Crossfade(
                     targetState = splashComplete,
-                    animationSpec = tween(durationMillis = 200),
+                    animationSpec = tween(durationMillis = 250, easing = ScreenEasing),
                     label = "splashCrossfade"
                 ) { ready ->
                     if (!ready) {
@@ -210,10 +211,8 @@ private fun ShieldGuardAppRoot(
     AnimatedContent(
         targetState = activeRole,
         transitionSpec = {
-            val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-            (fadeIn(tween(280, easing = ease)) +
-                scaleIn(initialScale = 0.965f, animationSpec = tween(280, easing = ease))) togetherWith
-                (fadeOut(tween(160)) + scaleOut(targetScale = 1.02f, animationSpec = tween(160)))
+            (fadeIn(tween(250, easing = ScreenEasing)) +
+                slideInVertically(tween(300, easing = ScreenEasing)) { it / 20 }) togetherWith fadeOut(tween(170))
         },
         label = "roleRootTransition"
     ) { role ->
@@ -243,10 +242,8 @@ private fun ShieldGuardAppRoot(
                 AnimatedContent(
                     targetState = uiState.authStage != ParentAuthStage.AUTHENTICATED,
                     transitionSpec = {
-                        val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                        (fadeIn(tween(270, easing = ease)) +
-                            slideInHorizontally(tween(270, easing = ease)) { if (targetState) -it / 10 else it / 10 } +
-                            scaleIn(initialScale = 0.975f, animationSpec = tween(270, easing = ease))) togetherWith
+                        (fadeIn(tween(260, easing = ScreenEasing)) +
+                            slideInHorizontally(tween(300, easing = ScreenEasing)) { if (targetState) -it / 14 else it / 14 }) togetherWith
                             (fadeOut(tween(160)) +
                                 slideOutHorizontally(tween(160)) { if (targetState) it / 14 else -it / 14 })
                     },
@@ -365,10 +362,10 @@ private fun ShieldGuardAppRoot(
                 AnimatedContent(
                     targetState = uiState.stage,
                     transitionSpec = {
-                        val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                        (fadeIn(tween(300, easing = ease)) +
-                            slideInHorizontally(tween(300, easing = ease)) { it / 10 } +
-                            scaleIn(initialScale = 0.975f, animationSpec = tween(300, easing = ease))) togetherWith
+                        (fadeIn(tween(260, easing = ScreenEasing)) +
+                            slideInHorizontally(tween(300, easing = ScreenEasing)) {
+                                if (targetState.ordinal > initialState.ordinal) it / 14 else -it / 14
+                            }) togetherWith
                             (fadeOut(tween(170)) +
                                 slideOutHorizontally(tween(170)) { -it / 12 })
                     },

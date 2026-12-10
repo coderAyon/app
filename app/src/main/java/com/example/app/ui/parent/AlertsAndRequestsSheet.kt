@@ -202,7 +202,7 @@ fun AlertsAndRequestsSheet(
                                         onClick = { onRespondToRequest(req, true) },
                                         enabled = !isProcessing,
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Accept", fontWeight = FontWeight.Bold)

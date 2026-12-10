@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +71,8 @@ import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.components.ManagedAppIcon
+import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
@@ -83,7 +87,7 @@ import com.example.app.ui.theme.TextSecondary
 fun NetworkMonitorTab(
     child: ChildDeviceDashboardState,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
-    onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
+    onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit
 ) {
@@ -170,13 +174,12 @@ fun NetworkMonitorTab(
         }
 
         item(key = "safeBrowsingCard") {
-            // Browser Bypass & DNS Domain Blocker Card (minimal by default, expandable)
             GuardianCard(
                 borderColor = if (policy.dnsFilterEnabled) EmeraldSafe.copy(alpha = 0.55f) else SlateBorder
             ) {
                 var isSafeBrowsingExpanded by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
                 val safeSummaryText = if (!policy.dnsFilterEnabled) {
-                    "Off"
+                    "Off · Internet rules paused"
                 } else {
                     buildList {
                         if (policy.blockAdultDomains) add("Safe filter on")
@@ -210,7 +213,7 @@ fun NetworkMonitorTab(
                         }
                         Column {
                             Text(
-                                text = "Safe Browsing",
+                                text = "DNS Shield",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
@@ -234,9 +237,9 @@ fun NetworkMonitorTab(
                                     Icons.Rounded.KeyboardArrowDown
                                 },
                                 contentDescription = if (isSafeBrowsingExpanded) {
-                                    "Hide Safe Browsing options"
+                                    "Hide DNS Shield options"
                                 } else {
-                                    "Expand Safe Browsing options"
+                                    "Expand DNS Shield options"
                                 },
                                 tint = IndigoSoft
                             )
@@ -244,17 +247,13 @@ fun NetworkMonitorTab(
 
                         Switch(
                             checked = policy.dnsFilterEnabled,
+                            modifier = Modifier.semantics { contentDescription = "DNS Shield" },
                             onCheckedChange = { enabled ->
                                 if (!enabled) isSafeBrowsingExpanded = false
-                                onUpdateDnsShield(
-                                    enabled,
-                                    policy.blockSocialWeb,
-                                    policy.blockAdultDomains,
-                                    policy.blockedDomains
-                                )
+                                onUpdateDnsShield(enabled, null, null)
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
+                                checkedThumbColor = MidnightSlate,
                                 checkedTrackColor = EmeraldSafe
                             )
                         )
@@ -271,12 +270,7 @@ fun NetworkMonitorTab(
                             FilterChip(
                                 selected = policy.blockSocialWeb,
                                 onClick = {
-                                    onUpdateDnsShield(
-                                        true,
-                                        !policy.blockSocialWeb,
-                                        policy.blockAdultDomains,
-                                        policy.blockedDomains
-                                    )
+                                    onUpdateDnsShield(null, !policy.blockSocialWeb, null)
                                 },
                                 label = { Text("Social Web") },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -287,12 +281,7 @@ fun NetworkMonitorTab(
                             FilterChip(
                                 selected = policy.blockAdultDomains,
                                 onClick = {
-                                    onUpdateDnsShield(
-                                        true,
-                                        policy.blockSocialWeb,
-                                        !policy.blockAdultDomains,
-                                        policy.blockedDomains
-                                    )
+                                    onUpdateDnsShield(null, null, !policy.blockAdultDomains)
                                 },
                                 label = { Text("Safe Filter") },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -384,8 +373,10 @@ fun NetworkMonitorTab(
             val socialApp = SocialAppCatalog.findByPackage(app.packageName)
             val isExplicitlyBlocked = canonicalPkg in expandedInternetBlocked ||
                 app.packageName in expandedInternetBlocked
-            val isEffectiveBlocked = isExplicitlyBlocked ||
-                (socialApp != null && policy.cutAllSocialInternet)
+            val isMonitoredSocial = socialApp != null || SocialAppCatalog.isSocialPackage(app.packageName)
+            val forcedByCutAll = isMonitoredSocial && policy.cutAllSocialInternet
+            val isConfiguredBlocked = isExplicitlyBlocked || forcedByCutAll
+            val isEffectiveBlocked = policy.dnsFilterEnabled && isConfiguredBlocked
             val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.65f) else SlateBorder
             val barColor = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo
 
@@ -395,31 +386,15 @@ fun NetworkMonitorTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                (socialApp?.let { Color(it.accentHex) } ?: ElectricIndigo)
-                                    .copy(alpha = 0.18f)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isEffectiveBlocked) {
-                            Icon(
-                                imageVector = Icons.Rounded.PublicOff,
-                                contentDescription = null,
-                                tint = CrimsonAlert,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Text(
-                                text = app.appName.take(2).uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = socialApp?.let { Color(it.accentHex) } ?: IndigoSoft
-                            )
+                    if (isEffectiveBlocked) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(CrimsonBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.PublicOff, null, Modifier.size(20.dp), tint = CrimsonAlert)
                         }
+                    } else {
+                        ManagedAppIcon(app.packageName, size = 40.dp)
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -476,10 +451,8 @@ fun NetworkMonitorTab(
                         )
                     }
 
-                    val isMonitoredSocial = socialApp != null || SocialAppCatalog.isSocialPackage(app.packageName)
-                    val forcedByCutAll = isMonitoredSocial && policy.cutAllSocialInternet
                     Switch(
-                        checked = isEffectiveBlocked,
+                        checked = isConfiguredBlocked,
                         enabled = !forcedByCutAll,
                         onCheckedChange = { cut ->
                             onToggleInternetKillSwitch(app.packageName, cut)

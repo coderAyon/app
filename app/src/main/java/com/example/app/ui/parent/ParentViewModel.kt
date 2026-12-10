@@ -1732,10 +1732,9 @@ class ParentViewModel(
     }
 
     fun updateDnsShield(
-        enabled: Boolean,
-        blockSocialWeb: Boolean,
-        blockAdultDomains: Boolean,
-        blockedDomains: Set<String>
+        enabled: Boolean?,
+        blockSocialWeb: Boolean?,
+        blockAdultDomains: Boolean?
     ) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
@@ -1743,9 +1742,8 @@ class ParentViewModel(
                 childDeviceId = child.policy.childDeviceId,
                 enabled = enabled,
                 blockSocialWeb = blockSocialWeb,
-                blockAdultDomains = blockAdultDomains,
-                blockedDomains = blockedDomains
-            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update Web Shield") }
+                blockAdultDomains = blockAdultDomains
+            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update DNS Shield") }
         }
     }
 
@@ -1757,17 +1755,8 @@ class ParentViewModel(
             return
         }
         viewModelScope.launch {
-            if (!child.policy.dnsFilterEnabled) {
-                firebaseRepository.setDnsFilterConfig(
-                    childDeviceId = child.policy.childDeviceId,
-                    enabled = true,
-                    blockSocialWeb = child.policy.blockSocialWeb,
-                    blockAdultDomains = child.policy.blockAdultDomains,
-                    blockedDomains = child.policy.blockedDomains + normalized
-                )
-            } else {
-                firebaseRepository.updateBlockedDomain(child.policy.childDeviceId, normalized, add = true)
-            }.onFailure { showBanner(it.localizedMessage ?: "Failed to add blocked domain") }
+            firebaseRepository.updateBlockedDomain(child.policy.childDeviceId, normalized, add = true)
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to add blocked domain") }
         }
     }
 

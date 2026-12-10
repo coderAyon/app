@@ -263,6 +263,8 @@ data class ChildDevicePolicy(
     }
 
     fun effectiveInternetBlockedPackages(): Set<String> {
+        if (!dnsFilterEnabled) return emptySet()
+
         val base = SocialAppCatalog.expandWithAliases(internetBlockedPackages)
         return if (cutAllSocialInternet) {
             base + SocialAppCatalog.allTrackedPackagesIncludingAliases()

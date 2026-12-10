@@ -116,13 +116,13 @@ class SmartControlVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         clearLegacyVpnNotifications(this)
         if (intent == null || intent.action == SERVICE_INTERFACE) {
+            val generation = vpnBindGeneration
             serviceScope.launch(vpnDispatcher) {
                 val app = application as? GuardianApplication
                 val prefs = app?.container?.preferences
                 val policy = app?.container?.policyDao?.getPolicy()?.toDomain()
                 if (prefs == null || policy == null || !policy.protectionEnabled || prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) {
-                    stopVpnTunnelLocked()
-                    stopSelf()
+                    establishOrRebuildTunnelLocked(emptySet(), emptySet(), false, generation)
                     return@launch
                 }
                 val todayUsage = app.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
@@ -132,13 +132,7 @@ class SmartControlVpnService : VpnService() {
                     dailyReelsCount = todayUsage?.dailyReelsCount ?: 0,
                     scheduleStudyActive = scheduleState.isStudyModeActive
                 )
-                val heuristics = policy.dnsFilterEnabled && policy.blockAdultDomains
-                if (packages.isEmpty() && domains.isEmpty()) {
-                    stopVpnTunnelLocked()
-                    stopSelf()
-                } else {
-                    establishOrRebuildTunnelLocked(packages, domains, heuristics)
-                }
+                establishOrRebuildTunnelLocked(packages, domains, policy.blockAdultDomains, generation)
             }
             return START_STICKY
         }
@@ -149,37 +143,28 @@ class SmartControlVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_START_OR_UPDATE -> {
-                val packages = intent.getStringArrayListExtra(EXTRA_BLOCKED_PACKAGES)?.toSet() ?: emptySet()
-                val domains = intent.getStringArrayListExtra(EXTRA_BLOCKED_DOMAINS)?.toSet() ?: emptySet()
-                val adultHeuristics = intent.getBooleanExtra(EXTRA_BLOCK_ADULT_HEURISTICS, true)
-                applyConfigAsync(packages, domains, adultHeuristics)
+                synchronized(vpnBindLock) {
+                    val config = desiredConfig
+                    if (config == null) stopTunnelAndSelf() else applyConfigAsync(config)
+                }
             }
         }
         return START_STICKY
     }
 
-    internal fun applyConfigAsync(
-        packages: Set<String>,
-        domains: Set<String>,
-        adultHeuristics: Boolean
-    ) {
-        val app = application as? GuardianApplication
-        val prefs = app?.container?.preferences
-        if (prefs == null ||
-            prefs.getRole() != AppRole.CHILD ||
-            !prefs.isChildPaired() ||
-            !prefs.isProtectionEnabled() ||
-            (packages.isEmpty() && domains.isEmpty())
-        ) {
-            stopTunnelAndSelf()
-            return
-        }
+    private fun applyConfigAsync(config: DesiredVpnConfig) {
+        val generation = vpnBindGeneration
         serviceScope.launch(vpnDispatcher) {
-            establishOrRebuildTunnelLocked(packages, domains, adultHeuristics)
+            establishOrRebuildTunnelLocked(
+                config.blockedPackages,
+                config.blockedDomains,
+                config.blockAdultHeuristics,
+                generation
+            )
         }
     }
 
-    internal fun stopTunnelAndSelf() {
+    private fun stopTunnelAndSelf() {
         // Close the TUN file descriptor immediately on the caller thread as well so
         // Android drops the status-bar VPN key icon right away during unlink races.
         synchronized(tunWriteLock) {
@@ -197,8 +182,11 @@ class SmartControlVpnService : VpnService() {
     private fun establishOrRebuildTunnelLocked(
         requestedPackages: Set<String>,
         requestedDomains: Set<String>,
-        blockAdultHeuristics: Boolean
-    ) {
+        blockAdultHeuristics: Boolean,
+        generation: Long
+    ) = synchronized(tunWriteLock) {
+        // A stop invalidates work queued by an earlier bind or service restart.
+        if (generation != vpnBindGeneration) return
         val app = application as? GuardianApplication
         val prefs = app?.container?.preferences
         if (prefs == null ||
@@ -670,8 +658,8 @@ class SmartControlVpnService : VpnService() {
             runCatching { cm?.unregisterNetworkCallback(dnsCacheResetCallback) }
         }
         synchronized(vpnBindLock) {
-            vpnBindGeneration++
             if (activeServiceInstance === this) {
+                vpnBindGeneration++
                 activeServiceInstance = null
                 isVpnBound = false
                 isVpnBinding = false
@@ -706,9 +694,6 @@ class SmartControlVpnService : VpnService() {
         const val ACTION_START_OR_UPDATE = "com.example.app.vpn.START_OR_UPDATE"
         const val ACTION_STOP = "com.example.app.vpn.STOP"
         private const val ACTION_LOCAL_BIND = "com.example.app.vpn.LOCAL_BIND"
-        const val EXTRA_BLOCKED_PACKAGES = "extra_blocked_packages"
-        const val EXTRA_BLOCKED_DOMAINS = "extra_blocked_domains"
-        const val EXTRA_BLOCK_ADULT_HEURISTICS = "extra_block_adult_heuristics"
 
         private const val VIRTUAL_DNS_IP = "10.111.222.2"
         private const val VIRTUAL_DNS_IPV6 = "fd00:1:fd00:1::2"
@@ -739,33 +724,16 @@ class SmartControlVpnService : VpnService() {
         private val vpnConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 val instance = (service as? LocalBinder)?.getService()
-                val config: DesiredVpnConfig?
-                var stale = false
                 synchronized(vpnBindLock) {
                     if (!isVpnBinding && !isVpnBound) {
-                        stale = true
-                        config = null
-                    } else {
-                        isVpnBound = instance != null
-                        isVpnBinding = false
-                        activeServiceInstance = instance
-                        config = desiredConfig
+                        instance?.stopTunnelAndSelf()
+                        return
                     }
-                }
-                if (stale) {
-                    instance?.stopTunnelAndSelf()
-                    return
-                }
-                if (instance != null && config != null &&
-                    (config.blockedPackages.isNotEmpty() || config.blockedDomains.isNotEmpty())
-                ) {
-                    instance.applyConfigAsync(
-                        packages = config.blockedPackages,
-                        domains = config.blockedDomains,
-                        adultHeuristics = config.blockAdultHeuristics
-                    )
-                } else {
-                    instance?.stopTunnelAndSelf()
+                    isVpnBound = instance != null
+                    isVpnBinding = false
+                    activeServiceInstance = instance
+                    val config = desiredConfig
+                    if (config != null) instance?.applyConfigAsync(config) else instance?.stopTunnelAndSelf()
                 }
             }
 
@@ -828,11 +796,7 @@ class SmartControlVpnService : VpnService() {
                 desiredConfig = config
                 val existing = activeServiceInstance
                 if (existing != null && isVpnBound) {
-                    existing.applyConfigAsync(
-                        packages = config.blockedPackages,
-                        domains = config.blockedDomains,
-                        adultHeuristics = config.blockAdultHeuristics
-                    )
+                    existing.applyConfigAsync(config)
                     return
                 }
                 if (isVpnBinding) return
@@ -853,9 +817,6 @@ class SmartControlVpnService : VpnService() {
                 } else {
                     val intent = Intent(appCtx, SmartControlVpnService::class.java).apply {
                         action = ACTION_START_OR_UPDATE
-                        putStringArrayListExtra(EXTRA_BLOCKED_PACKAGES, ArrayList(config.blockedPackages))
-                        putStringArrayListExtra(EXTRA_BLOCKED_DOMAINS, ArrayList(config.blockedDomains))
-                        putExtra(EXTRA_BLOCK_ADULT_HEURISTICS, config.blockAdultHeuristics)
                     }
                     runCatching { appCtx.startService(intent) }
                 }
@@ -865,7 +826,6 @@ class SmartControlVpnService : VpnService() {
         fun stop(context: Context) {
             val appCtx = context.applicationContext
             clearLegacyVpnNotifications(appCtx)
-            val svcToStop: SmartControlVpnService?
             synchronized(vpnBindLock) {
                 vpnBindGeneration++
                 desiredConfig = null
@@ -874,12 +834,11 @@ class SmartControlVpnService : VpnService() {
                 }
                 isVpnBound = false
                 isVpnBinding = false
-                svcToStop = activeServiceInstance
+                activeServiceInstance?.stopTunnelAndSelf()
                 activeServiceInstance = null
-            }
-            svcToStop?.stopTunnelAndSelf()
-            runCatching {
-                appCtx.stopService(Intent(appCtx, SmartControlVpnService::class.java))
+                runCatching {
+                    appCtx.stopService(Intent(appCtx, SmartControlVpnService::class.java))
+                }
             }
         }
     }

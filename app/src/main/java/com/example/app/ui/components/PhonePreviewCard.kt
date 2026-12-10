@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.domain.model.PhoneCameraStyle
 import com.example.app.domain.model.ResolvedPhoneProfile
+import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.EmeraldSafe
@@ -300,7 +301,7 @@ fun DevicePreviewCard(
                             enabled = childSetupComplete,
                             onCheckedChange = onToggleProtection,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
+                                checkedThumbColor = MidnightSlate,
                                 checkedTrackColor = EmeraldSafe,
                                 uncheckedThumbColor = AmberWarn,
                                 uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),

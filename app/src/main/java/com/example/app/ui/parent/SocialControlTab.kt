@@ -1,7 +1,8 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.app.ui.components.ManagedAppIcon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,7 +102,6 @@ private enum class AppFilterTab(val label: String) {
 internal data class ManagedAppRowModel(
     val packageName: String,
     val displayName: String,
-    val accentHex: Long,
     val categoryLabel: String,
     val supportsReels: Boolean,
     val usageMs: Long,
@@ -174,6 +180,7 @@ fun SocialControlTab(
     }
 
     val listState = rememberLazyListState()
+    var globalEditorExpanded by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     val customActiveCount = remember(allApps, policy.perAppReelsLimits) {
         allApps.count { policy.customReelsLimitForPackage(it.packageName) != null }
     }
@@ -182,179 +189,160 @@ fun SocialControlTab(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         item(key = "allOverCard") {
-            GuardianCard(borderColor = ElectricIndigo.copy(alpha = 0.45f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "All-Over Reels & Shorts",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (policy.perAppReelsLimits.isNotEmpty()) {
-                            Text(
-                                text = "${policy.perAppReelsLimits.size} custom app rule(s) active",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = IndigoSoft
-                            )
+            val hasLimit = policy.hasGlobalReelsLimit()
+            Surface(shape = MaterialTheme.shapes.large, color = SlateCard) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(onClickLabel = if (globalEditorExpanded) "Hide editor" else "Edit daily limit") {
+                                globalEditorExpanded = !globalEditorExpanded
+                            }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.PlayCircleOutline, null, tint = IndigoSoft)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Daily Reels limit", style = MaterialTheme.typography.titleMedium)
+                            Text("${child.dailyReelsCount} watched today", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (policy.hasGlobalReelsLimit()) ElectricIndigo.copy(alpha = 0.18f) else SlateBorder.copy(alpha = 0.25f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (policy.hasGlobalReelsLimit()) IndigoSoft.copy(alpha = 0.4f) else SlateBorder.copy(alpha = 0.5f)
-                        )
-                    ) {
                         Text(
-                            text = if (policy.hasGlobalReelsLimit()) {
-                                "${child.dailyReelsCount} / ${policy.reelsLimit}"
-                            } else {
-                                "${child.dailyReelsCount} • Off"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (policy.hasGlobalReelsLimit()) IndigoSoft else TextSecondary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            if (hasLimit) "${policy.reelsLimit}/day" else "Off",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hasLimit) IndigoSoft else TextSecondary
+                        )
+                        Icon(
+                            if (globalEditorExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            null,
+                            tint = IndigoSoft
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val rawProgress = if (policy.hasGlobalReelsLimit()) {
-                    (child.dailyReelsCount.toFloat() / policy.reelsLimit.coerceAtLeast(1)).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val animatedProgress by animateFloatAsState(
-                    targetValue = rawProgress,
-                    animationSpec = tween(durationMillis = 450),
-                    label = "reelsMeter"
-                )
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    color = if (rawProgress >= 1f) CrimsonAlert else if (rawProgress >= 0.75f) AmberWarn else EmeraldSafe,
-                    trackColor = SlateBorder.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(50))
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Slider(
-                    value = draftLimit.coerceIn(0, 500).toFloat(),
-                    onValueChange = { value ->
-                        val rounded = value.roundToInt().coerceIn(0, 500)
-                        draftLimit = rounded
-                        numberText = if (rounded > 0) rounded.toString() else ""
-                    },
-                    valueRange = 0f..500f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = IndigoBright,
-                        activeTrackColor = ElectricIndigo,
-                        inactiveTrackColor = SlateBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                val hasPendingChange = draftLimit != policy.reelsLimit
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = numberText,
-                        onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(3)
-                            numberText = digits
-                            draftLimit = if (digits.isEmpty()) 0 else digits.toIntOrNull()?.coerceIn(0, 500) ?: 0
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        placeholder = { Text("No limit") },
-                        label = { Text("Limit") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricIndigo,
-                            unfocusedBorderColor = SlateBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Button(
-                        onClick = {
-                            val target = if (numberText.isBlank()) 0 else (numberText.toIntOrNull()?.coerceIn(0, 500) ?: draftLimit)
-                            draftLimit = target
-                            numberText = if (target > 0) target.toString() else ""
-                            onApplyReelsLimit(target)
-                        },
-                        enabled = hasPendingChange,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricIndigo,
-                            disabledContainerColor = IndigoBright.copy(alpha = 0.28f),
-                            disabledContentColor = TextSecondary
-                        ),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(
-                            text = if (hasPendingChange) "Apply" else "Applied",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                    if (hasLimit) {
+                        val progress = (child.dailyReelsCount.toFloat() / policy.reelsLimit).coerceIn(0f, 1f)
+                        val animatedProgress by animateFloatAsState(progress, spring(stiffness = 380f, dampingRatio = 1f), label = "dailyReelsProgress")
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            color = when {
+                                progress >= 1f -> CrimsonAlert
+                                progress >= 0.75f -> AmberWarn
+                                else -> EmeraldSafe
+                            },
+                            trackColor = SlateBorder,
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (policy.hasGlobalReelsLimit() || draftLimit > 0) {
-                        FilterChip(
-                            selected = draftLimit == 0 && policy.hasGlobalReelsLimit(),
-                            onClick = {
-                                draftLimit = 0
-                                numberText = ""
-                            },
-                            label = { Text("Off") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AmberWarn.copy(alpha = 0.25f),
-                                selectedLabelColor = AmberWarn
+                    AnimatedVisibility(globalEditorExpanded) {
+                        Column(modifier = Modifier.padding(top = 8.dp)) {
+                            Slider(
+                                value = draftLimit.coerceIn(0, 500).toFloat(),
+                                onValueChange = { value ->
+                                    val rounded = value.roundToInt().coerceIn(0, 500)
+                                    draftLimit = rounded
+                                    numberText = if (rounded > 0) rounded.toString() else ""
+                                },
+                                valueRange = 0f..500f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = IndigoBright,
+                                    activeTrackColor = ElectricIndigo,
+                                    inactiveTrackColor = SlateBorder
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
-                        )
-                    }
-                    listOf(25, 50, 100, 200).forEach { preset ->
-                        FilterChip(
-                            selected = draftLimit == preset,
-                            onClick = {
-                                draftLimit = preset
-                                numberText = preset.toString()
-                            },
-                            label = { Text("$preset") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricIndigo,
-                                selectedLabelColor = Color.White
-                            )
-                        )
+
+                            val hasPendingChange = draftLimit != policy.reelsLimit
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = numberText,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(3)
+                                        numberText = digits
+                                        draftLimit = if (digits.isEmpty()) 0 else digits.toIntOrNull()?.coerceIn(0, 500) ?: 0
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    placeholder = { Text("No limit") },
+                                    label = { Text("Limit") },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ElectricIndigo,
+                                        unfocusedBorderColor = SlateBorder,
+                                        focusedTextColor = TextPrimary,
+                                        unfocusedTextColor = TextPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                Button(
+                                    onClick = {
+                                        val target = if (numberText.isBlank()) 0 else (numberText.toIntOrNull()?.coerceIn(0, 500) ?: draftLimit)
+                                        draftLimit = target
+                                        numberText = if (target > 0) target.toString() else ""
+                                        onApplyReelsLimit(target)
+                                    },
+                                    enabled = hasPendingChange,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ElectricIndigo,
+                                        disabledContainerColor = IndigoBright.copy(alpha = 0.28f),
+                                        disabledContentColor = TextSecondary
+                                    ),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(
+                                        text = if (hasPendingChange) "Apply" else "Applied",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (policy.hasGlobalReelsLimit() || draftLimit > 0) {
+                                    FilterChip(
+                                        selected = draftLimit == 0 && policy.hasGlobalReelsLimit(),
+                                        onClick = {
+                                            draftLimit = 0
+                                            numberText = ""
+                                        },
+                                        label = { Text("Off") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = AmberWarn.copy(alpha = 0.25f),
+                                            selectedLabelColor = AmberWarn
+                                        )
+                                    )
+                                }
+                                listOf(25, 50, 100, 200).forEach { preset ->
+                                    FilterChip(
+                                        selected = draftLimit == preset,
+                                        onClick = {
+                                            draftLimit = preset
+                                            numberText = preset.toString()
+                                        },
+                                        label = { Text("$preset") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ElectricIndigo,
+                                            selectedLabelColor = Color.White
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -459,167 +447,71 @@ fun SocialControlTab(
                 val explicitlyBlocked = app.packageName in expandedBlockedPackages
                 val blockedByStudyMode = policy.studyModeEnabled && app.packageName in expandedStudyBlockedPackages
 
-                val cardBorder = when {
-                    isCustomActive -> EmeraldSafe.copy(alpha = 0.55f)
-                    blockedByStudyMode || explicitlyBlocked -> CrimsonAlert.copy(alpha = 0.45f)
-                    else -> SlateBorder
-                }
-                val badgeBg = when {
-                    isCustomActive -> EmeraldSafe.copy(alpha = 0.16f)
-                    blockedByStudyMode || explicitlyBlocked -> CrimsonBg.copy(alpha = 0.78f)
-                    else -> SlateBorder.copy(alpha = 0.25f)
-                }
-
-                GuardianCard(borderColor = cardBorder) {
+                val cut = blockedByStudyMode || explicitlyBlocked
+                val count = child.perAppReelsCount[app.packageName] ?: 0
+                val netText = app.totalNetworkBytes.takeIf { it > 0L }
+                    ?.let { " • ${Formatters.formatBytes(it)}" }.orEmpty()
+                Surface(
+                    modifier = Modifier.fillMaxWidth().animateItem(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = SlateCard
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(app.accentHex).copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.weight(1f)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(onClickLabel = "Edit Reels limit") {
+                                    activateOnDialogSave = false
+                                    editingReelsApp = app
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
-                            Text(
-                                text = app.displayName.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(app.accentHex)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            ManagedAppIcon(app.packageName)
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = app.displayName,
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(badgeBg)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
+                                Text(
+                                    text = "${app.categoryLabel} • ${Formatters.formatDurationMs(app.usageMs)}$netText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val limitLabel = when {
+                                    blockedByStudyMode -> "Paused by Study Mode"
+                                    explicitlyBlocked -> "App blocked"
+                                    activeCustomLimit != null -> "$count / $activeCustomLimit Reels"
+                                    draftCustomLimit != null -> "$draftCustomLimit Reels saved"
+                                    else -> null
+                                }
+                                if (limitLabel != null) {
                                     Text(
-                                        text = when {
-                                            blockedByStudyMode -> "STUDY OFF"
-                                            explicitlyBlocked -> "BLOCKED"
-                                            isCustomActive -> "ON"
-                                            else -> "OFF"
-                                        },
+                                        text = limitLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = when {
-                                            blockedByStudyMode || explicitlyBlocked -> CrimsonAlert
-                                            isCustomActive -> EmeraldSafe
-                                            else -> TextSecondary
-                                        }
+                                        color = if (cut) CrimsonAlert else IndigoSoft
                                     )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-                            val netText = if (app.totalNetworkBytes > 0L) {
-                                " • ${Formatters.formatBytes(app.totalNetworkBytes)}"
-                            } else {
-                                ""
-                            }
-                            Text(
-                                text = "${app.categoryLabel} • ${Formatters.formatDurationMs(app.usageMs)}$netText",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = TextSecondary
-                            )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-                            val appReelsCount = child.perAppReelsCount[app.packageName] ?: 0
-                            val chipLimit = activeCustomLimit ?: draftCustomLimit
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (chipLimit != null) {
-                                        ElectricIndigo.copy(alpha = 0.16f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (chipLimit != null) IndigoSoft.copy(alpha = 0.65f) else SlateBorder.copy(alpha = 0.45f)
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            activateOnDialogSave = false
-                                            editingReelsApp = app
-                                        }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                isCustomActive -> "Active: $appReelsCount / $activeCustomLimit"
-                                                draftCustomLimit != null -> "Set: $draftCustomLimit Reels • Turn ON"
-                                                else -> "Set custom limit"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (chipLimit != null) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (chipLimit != null) IndigoSoft else TextSecondary
-                                        )
-                                        if (chipLimit != null) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Clear custom limit",
-                                                tint = IndigoSoft,
-                                                modifier = Modifier
-                                                    .size(13.dp)
-                                                    .clickable {
-                                                        prefs.setCustomReelsDraftLimit(policy.childDeviceId, app.packageName, null)
-                                                        draftCustomLimits = draftCustomLimits - app.packageName
-                                                        if (isCustomActive) {
-                                                            onSetAppReelsLimit(app.packageName, null)
-                                                        }
-                                                    }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (explicitlyBlocked && !blockedByStudyMode) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = CrimsonBg.copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onToggleAppLock(app.packageName, false) }
-                                    ) {
-                                        Text(
-                                            text = "Unlock App",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = CrimsonAlert,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
 
+                        if (explicitlyBlocked && !blockedByStudyMode) {
+                            TextButton(onClick = { onToggleAppLock(app.packageName, false) }) {
+                                Text("Unlock")
+                            }
+                        }
                         Switch(
                             checked = isCustomActive,
+                            modifier = Modifier.semantics { contentDescription = "${app.displayName} Reels limit" },
                             onCheckedChange = { turnOn ->
                                 if (turnOn) {
                                     val prepared = activeCustomLimit ?: draftCustomLimit
@@ -638,7 +530,7 @@ fun SocialControlTab(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
+                                checkedThumbColor = MidnightSlate,
                                 checkedTrackColor = EmeraldSafe,
                                 uncheckedThumbColor = Color.White,
                                 uncheckedTrackColor = SlateBorder.copy(alpha = 0.55f),
@@ -883,7 +775,6 @@ internal fun buildSmartMonitoredApps(child: ChildDeviceDashboardState): List<Man
             byPackage[canonical] = ManagedAppRowModel(
                 packageName = social.primaryPackage,
                 displayName = social.displayName,
-                accentHex = social.accentHex,
                 categoryLabel = social.category.label,
                 supportsReels = social.supportsShortFormReels,
                 usageMs = usageMs,
@@ -905,7 +796,6 @@ internal fun buildSmartMonitoredApps(child: ChildDeviceDashboardState): List<Man
             byPackage[canonical] = ManagedAppRowModel(
                 packageName = canonical,
                 displayName = resolvedName,
-                accentHex = 0xFF6366F1,
                 categoryLabel = category,
                 supportsReels = SocialAppCatalog.isShortFormCapablePackage(canonical) || category == "Reels & Video",
                 usageMs = usageMs,

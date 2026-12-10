@@ -1261,22 +1261,20 @@ class FirebaseRepository(
 
     suspend fun setDnsFilterConfig(
         childDeviceId: String,
-        enabled: Boolean,
-        blockSocialWeb: Boolean,
-        blockAdultDomains: Boolean,
-        blockedDomains: Set<String>
+        enabled: Boolean?,
+        blockSocialWeb: Boolean?,
+        blockAdultDomains: Boolean?
     ): Result<Unit> {
-        return updateDeviceFields(
-            childDeviceId,
-            mapOf(
-                "dnsFilterEnabled" to enabled,
-                "blockSocialWeb" to blockSocialWeb,
-                "blockSocialWebExplicit" to true,
-                "blockAdultDomains" to blockAdultDomains,
-                "blockedDomains" to blockedDomains.sorted(),
-                "updatedAt" to System.currentTimeMillis()
-            )
-        )
+        val fields = buildMap<String, Any> {
+            enabled?.let { put("dnsFilterEnabled", it) }
+            if (blockSocialWeb != null) {
+                put("blockSocialWeb", blockSocialWeb)
+                put("blockSocialWebExplicit", true)
+            }
+            blockAdultDomains?.let { put("blockAdultDomains", it) }
+            put("updatedAt", System.currentTimeMillis())
+        }
+        return updateDeviceFields(childDeviceId, fields)
     }
 
     suspend fun setDoomscrollGuard(childDeviceId: String, enabled: Boolean): Result<Unit> {

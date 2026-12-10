@@ -104,12 +104,11 @@ class TamperPinActivity : ComponentActivity() {
                     ) {
                         PinEntryPanel(
                             title = "Parent PIN Required",
-                            subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel (3-minute access). Uninstall and clear data stay protected without PIN.",
+                            subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel for 3 minutes.",
                             errorMessage = errorMessage,
                             enabled = !isUnlocked && lockedUntilElapsedMs <= SystemClock.elapsedRealtime(),
                             requireManualSubmit = true,
                             isUnlocked = isUnlocked,
-                            expandVertically = true,
                             submitButtonText = "Slide to Unlock",
                             secondaryActionText = "Cancel & Return Home",
                             onSecondaryAction = { navigateHomeAndFinish() },

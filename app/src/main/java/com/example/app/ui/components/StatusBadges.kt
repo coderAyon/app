@@ -125,7 +125,7 @@ fun GuardianCard(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = tween(durationMillis = 240)),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = animatedContainer,
         border = BorderStroke(1.dp, animatedBorder)
     ) {

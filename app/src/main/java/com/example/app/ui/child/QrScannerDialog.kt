@@ -197,7 +197,7 @@ fun BuiltInQrScannerView(
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe)
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate)
                 ) {
                     Text(
                         text = if (permanentlyDenied) "Open Camera Settings" else "Enable Camera Scanner",

@@ -109,8 +109,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -120,9 +120,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import kotlin.math.absoluteValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,7 +197,7 @@ fun ParentDashboardScreen(
     onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
     onToggleAppLock: (String, Boolean) -> Unit,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
-    onUpdateDnsShield: (Boolean, Boolean, Boolean, Set<String>) -> Unit,
+    onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
     onToggleHideChildApp: (Boolean, HideAppMode) -> Unit,
@@ -219,15 +217,20 @@ fun ParentDashboardScreen(
     onSwitchRole: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 3 })
+    val selectedTab = pagerState.settledPage
+    val navigationScope = rememberCoroutineScope()
+    fun selectTab(page: Int) {
+        navigationScope.launch {
+            pagerState.animateScrollToPage(page, animationSpec = spring(dampingRatio = 1f, stiffness = 400f))
+        }
+    }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showUnlinkConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showUnlinkAllConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showHideAppConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showResetPinDialog by rememberSaveable { mutableStateOf(false) }
     var showTamperGuardDialog by rememberSaveable { mutableStateOf(false) }
-    var overviewReplayTick by remember { mutableIntStateOf(0) }
-    var hadOpenOverlay by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -253,27 +256,6 @@ fun ParentDashboardScreen(
 
     val isParentTamperGuardReady = hasParentDeviceAdmin || hasParentAccessibility
 
-    val anyOverlayOpen = uiState.showPairSheet ||
-        uiState.showProfileSheet ||
-        uiState.showAlertsSheet ||
-        uiState.showSchedulesSheet ||
-        uiState.showAllDevicesSheet ||
-        uiState.editingChildDeviceId != null ||
-        showResetPinDialog ||
-        showTamperGuardDialog ||
-        showUnlinkConfirmDialog ||
-        showUnlinkAllConfirmDialog ||
-        showHideAppConfirmDialog
-    LaunchedEffect(anyOverlayOpen, selectedTab) {
-        if (anyOverlayOpen) {
-            hadOpenOverlay = true
-        } else if (hadOpenOverlay && selectedTab == 0) {
-            hadOpenOverlay = false
-            overviewReplayTick++
-        } else if (!anyOverlayOpen) {
-            hadOpenOverlay = false
-        }
-    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val displayName = uiState.parentNickname.ifBlank {
@@ -686,31 +668,31 @@ fun ParentDashboardScreen(
         },
         bottomBar = {
             if (uiState.selectedChild != null) {
-                NavigationBar(containerColor = MidnightDeep) {
+                NavigationBar(containerColor = MidnightDeep, tonalElevation = 0.dp) {
                     val navColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color.White,
-                        selectedTextColor = IndigoSoft,
-                        indicatorColor = ElectricIndigo,
+                        selectedIconColor = IndigoSoft,
+                        selectedTextColor = TextPrimary,
+                        indicatorColor = ElectricIndigo.copy(alpha = 0.30f),
                         unselectedIconColor = TextSecondary,
                         unselectedTextColor = TextSecondary
                     )
                     NavigationBarItem(
                         selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
+                        onClick = { selectTab(0) },
                         icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
                         label = { Text("Overview") },
                         colors = navColors
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
+                        onClick = { selectTab(1) },
                         icon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
                         label = { Text("Social & Reels") },
                         colors = navColors
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
+                        onClick = { selectTab(2) },
                         icon = { Icon(Icons.Rounded.DataUsage, contentDescription = null) },
                         label = { Text("Network & Data") },
                         colors = navColors
@@ -746,69 +728,25 @@ fun ParentDashboardScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
-                    val pagerState = rememberPagerState(
-                        initialPage = selectedTab.coerceIn(0, 2),
-                        pageCount = { 3 }
-                    )
-                    LaunchedEffect(pagerState.settledPage) {
-                        if (selectedTab != pagerState.settledPage) {
-                            selectedTab = pagerState.settledPage
-                        }
-                    }
-                    LaunchedEffect(selectedTab) {
-                        val targetPage = selectedTab.coerceIn(0, 2)
-                        if (pagerState.currentPage != targetPage) {
-                            pagerState.animateScrollToPage(
-                                page = targetPage,
-                                animationSpec = spring(
-                                    dampingRatio = 0.88f,
-                                    stiffness = 360f
-                                )
-                            )
-                        }
-                    }
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 2,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
-                        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                            .absoluteValue
-                            .coerceIn(0f, 1f)
-                        val pageAlpha = 1f - (0.28f * pageOffset)
-                        val pageScale = 1f - (0.038f * pageOffset)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    alpha = pageAlpha
-                                    scaleX = pageScale
-                                    scaleY = pageScale
-                                }
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             when (page) {
                                 0 -> OverviewTab(
                                     child = activeChild,
                                     allDevices = uiState.pairedDevices,
                                     sevenDayLogs = uiState.sevenDayLogs,
-                                    pendingBonusRequests = uiState.pendingBonusRequests,
-                                    processingBonusRequestIds = uiState.processingBonusRequestIds,
-                                    replayKey = overviewReplayTick,
                                     onSelectChild = onSelectChild,
                                     onEditDevice = onOpenEditDevice,
                                     onOpenAllDevices = onOpenAllDevicesSheet,
-                                    onRespondToBonusRequest = onRespondToBonusRequest,
-                                    onInspectBonusRequest = onInspectExtendRequest,
                                     onToggleDeviceLock = onToggleDeviceLock,
                                     onToggleStudyMode = onToggleStudyMode,
                                     onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
                                     onToggleSafeBrowsing = { enabled ->
-                                        onUpdateDnsShield(
-                                            enabled,
-                                            activeChild.policy.blockSocialWeb,
-                                            if (enabled) true else activeChild.policy.blockAdultDomains,
-                                            activeChild.policy.blockedDomains
-                                        )
+                                        onUpdateDnsShield(enabled, null, true.takeIf { enabled })
                                     },
                                     onToggleDoomscrollGuard = onToggleDoomscrollGuard,
                                     onToggleProtection = onToggleProtection,
@@ -839,37 +777,39 @@ fun ParentDashboardScreen(
                     }
                 }
 
-                // Floating live Android-style heads-up notification (swipe left/right to dismiss)
                 val liveNotice = uiState.activeLiveNotification
                 LaunchedEffect(liveNotice) {
-                    if (liveNotice is ParentLiveNotification.AlertNotice) {
-                        delay(5_000L)
+                    if (liveNotice != null) {
+                        delay(6_000L)
                         onDismissLiveNotification()
                     }
                 }
-                AnimatedVisibility(
-                    visible = liveNotice != null,
-                    enter = slideInVertically { -it } + fadeIn(tween(200)),
-                    exit = slideOutVertically { -it } + fadeOut(tween(180)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    if (liveNotice != null) {
-                        val noticeKey = when (liveNotice) {
-                            is ParentLiveNotification.ExtendRequest -> "req_${liveNotice.request.id}"
-                            is ParentLiveNotification.AlertNotice -> "alert_${liveNotice.alert.timestamp}_${liveNotice.alert.title}"
+                AnimatedContent(
+                    targetState = liveNotice,
+                    contentKey = { notice ->
+                        when (notice) {
+                            is ParentLiveNotification.ExtendRequest -> notice.request.id
+                            is ParentLiveNotification.AlertNotice -> notice.alert.timestamp
+                            null -> null
                         }
-                        key(noticeKey) {
-                            ParentLiveHeadsUpBanner(
-                                notification = liveNotice,
-                                processingBonusRequestIds = uiState.processingBonusRequestIds,
-                                onInspectRequest = onInspectExtendRequest,
-                                onRespondRequest = onRespondToBonusRequest,
-                                onOpenAlerts = onOpenAlertsSheet,
-                                onDismiss = onDismissLiveNotification
-                            )
-                        }
+                    },
+                    transitionSpec = {
+                        (slideInVertically(tween(270, easing = FastOutSlowInEasing)) { -it / 3 } +
+                            fadeIn(tween(210))) togetherWith
+                            (slideOutVertically(tween(190)) { -it / 3 } + fadeOut(tween(150)))
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 14.dp, vertical = 8.dp),
+                    label = "parentHeadsUp"
+                ) { notice ->
+                    if (notice != null) {
+                        ParentLiveHeadsUpBanner(
+                            notification = notice,
+                            processingBonusRequestIds = uiState.processingBonusRequestIds,
+                            onInspectRequest = onInspectExtendRequest,
+                            onRespondRequest = onRespondToBonusRequest,
+                            onOpenAlerts = onOpenAlertsSheet,
+                            onDismiss = onDismissLiveNotification
+                        )
                     }
                 }
             }
@@ -1513,7 +1453,7 @@ private fun ParentLiveHeadsUpBanner(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = SlateCard,
-                    border = BorderStroke(1.2.dp, EmeraldSafe.copy(alpha = 0.85f)),
+                    border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.28f)),
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1550,7 +1490,7 @@ private fun ParentLiveHeadsUpBanner(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$amountText • Tap for details or swipe to hide",
+                                    text = amountText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = EmeraldSafe
                                 )
@@ -1582,7 +1522,7 @@ private fun ParentLiveHeadsUpBanner(
                                 onClick = { onRespondRequest(req, true) },
                                 enabled = !isProcessing,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -1859,7 +1799,7 @@ private fun ExtendRequestDetailDialog(
                             onClick = { onRespond(true) },
                             enabled = !isProcessing,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Accept", fontWeight = FontWeight.Bold)
