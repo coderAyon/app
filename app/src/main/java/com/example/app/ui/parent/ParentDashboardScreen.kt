@@ -128,12 +128,14 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SocialAppCatalog
@@ -144,6 +146,7 @@ import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.OnlineStatusBadge
 import com.example.app.ui.components.PhoneMiniatureThumbnail
+import com.example.app.ui.components.PinEntryPanel
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
@@ -1148,6 +1151,11 @@ fun ParentDashboardScreen(
     }
 }
 
+private enum class ParentAdminPinAction {
+    DISABLE_ADMIN,
+    DISABLE_ADMIN_AND_UNINSTALL
+}
+
 @Composable
 private fun ParentTamperGuardDialog(
     hasOverlay: Boolean,
@@ -1159,11 +1167,14 @@ private fun ParentTamperGuardDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val prefs = remember(context) { AppPreferences(context) }
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         onRefreshStatus()
     }
+    var pendingAdminAction by remember { mutableStateOf<ParentAdminPinAction?>(null) }
+    var pinError by remember { mutableStateOf<String?>(null) }
     val hasUninstallGuard = hasDeviceAdmin || hasAccessibility
     val hasFullDataAndUninstallGuard = hasAccessibility && hasOverlay
 
@@ -1181,13 +1192,13 @@ private fun ParentTamperGuardDialog(
                         hasFullDataAndUninstallGuard ->
                             "Full PIN protection is active. Clearing app data or uninstalling requires your 4-digit Parent PIN."
                         hasDeviceAdmin && hasOverlay ->
-                            "Uninstall PIN Lock is active via Device Admin + Overlay (no Restricted Settings needed). Accessibility below is only needed for in-Settings Clear Data lock."
+                            "Uninstall PIN Lock is active via Device Admin + Overlay. Tap Device Admin or the Uninstall button below to turn it OFF anytime with Parent PIN."
                         hasAccessibility ->
                             "Accessibility PIN Guard is active (locks Uninstall & Clear Data). Allow Display Over Other Apps (1) for instant overlay lock."
                         hasDeviceAdmin ->
-                            "Device Admin Uninstall Lock is active. Allow Display Over Other Apps (1) so the Parent PIN prompt pops up automatically on uninstall attempts."
+                            "Device Admin Uninstall Lock is active. Tap option 2 or the Uninstall button below with Parent PIN if Android restricts Settings."
                         else ->
-                            "Allow Display Over Other Apps + Device Admin Uninstall Lock below so uninstalling requires your 4-digit Parent PIN (works without Android 13+ Restricted Settings)."
+                            "Allow Display Over Other Apps + Device Admin Uninstall Lock below so uninstalling requires your 4-digit Parent PIN (you can deactivate it here anytime with PIN)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasUninstallGuard) EmeraldSafe else TextSecondary
@@ -1208,13 +1219,24 @@ private fun ParentTamperGuardDialog(
                 )
 
                 ParentGuardPermissionCard(
-                    title = "2. Device Admin Uninstall Lock (Works on Android 13+)",
-                    subtitle = "Locks uninstall at OS level & triggers Parent PIN prompt without Restricted Settings.",
+                    title = "2. Device Admin Uninstall Lock",
+                    subtitle = if (hasDeviceAdmin) {
+                        "Active — Tap here with Parent PIN to turn OFF (even if Android Settings shows restricted)."
+                    } else {
+                        "Locks uninstall at OS level. Can be turned OFF here anytime with Parent PIN."
+                    },
                     icon = Icons.Rounded.AdminPanelSettings,
                     isGranted = hasDeviceAdmin,
+                    allowClickWhenGranted = true,
+                    grantedActionText = "Turn OFF",
                     onClick = {
-                        runCatching {
-                            launcher.launch(DeviceAdminHelper.createActivationIntent(context))
+                        if (hasDeviceAdmin) {
+                            pinError = null
+                            pendingAdminAction = ParentAdminPinAction.DISABLE_ADMIN
+                        } else {
+                            runCatching {
+                                launcher.launch(DeviceAdminHelper.createActivationIntent(context))
+                            }
                         }
                     }
                 )
@@ -1230,7 +1252,7 @@ private fun ParentTamperGuardDialog(
                     }
                 )
 
-                if (!hasAccessibility) {
+                if (!hasAccessibility || hasDeviceAdmin) {
                     OutlinedButton(
                         onClick = { openParentAppInfo(context) },
                         border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f)),
@@ -1245,9 +1267,33 @@ private fun ParentTamperGuardDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Optional: Allow Restricted Settings (⋮ menu in App Info)",
+                            text = "App Info ⋮ -> Allow Restricted Settings",
                             style = MaterialTheme.typography.labelMedium,
                             color = AmberWarn
+                        )
+                    }
+                }
+
+                if (hasDeviceAdmin || hasAccessibility) {
+                    OutlinedButton(
+                        onClick = {
+                            pinError = null
+                            pendingAdminAction = ParentAdminPinAction.DISABLE_ADMIN_AND_UNINSTALL
+                        },
+                        border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = IndigoSoft),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Turn OFF Admin & Uninstall (Parent PIN)",
+                            style = MaterialTheme.typography.labelMedium
                         )
                     }
                 }
@@ -1285,6 +1331,56 @@ private fun ParentTamperGuardDialog(
             }
         }
     )
+
+    val action = pendingAdminAction
+    if (action != null) {
+        Dialog(
+            onDismissRequest = { pendingAdminAction = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                PinEntryPanel(
+                    title = if (action == ParentAdminPinAction.DISABLE_ADMIN_AND_UNINSTALL) {
+                        "Uninstall ShieldGuard"
+                    } else {
+                        "Turn OFF Device Admin"
+                    },
+                    subtitle = "Enter your 4-digit Parent PIN to unlock.",
+                    errorMessage = pinError,
+                    requireManualSubmit = true,
+                    submitButtonText = "Slide to Confirm",
+                    onDismiss = { pendingAdminAction = null },
+                    onPinInputChanged = { pinError = null },
+                    onPinComplete = { enteredPin ->
+                        val (pid, expectedHash) = prefs.resolveEffectiveParentAuthPair()
+                        val valid = expectedHash.isBlank() || PinHasher.verifyPin(enteredPin, pid, expectedHash)
+                        if (!valid) {
+                            pinError = "Incorrect 4-digit Parent PIN"
+                        } else {
+                            pinError = null
+                            pendingAdminAction = null
+                            prefs.grantTamperBypass(3 * 60_000L)
+                            DeviceAdminHelper.removeActiveAdminIfEnabled(context)
+                            onRefreshStatus()
+                            if (action == ParentAdminPinAction.DISABLE_ADMIN_AND_UNINSTALL) {
+                                onDismiss()
+                                val uninstallIntent = Intent(
+                                    Intent.ACTION_DELETE,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(uninstallIntent) }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1293,6 +1389,8 @@ private fun ParentGuardPermissionCard(
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     isGranted: Boolean,
+    allowClickWhenGranted: Boolean = false,
+    grantedActionText: String = "Active",
     onClick: () -> Unit
 ) {
     val accent = if (isGranted) EmeraldSafe else ElectricIndigo
@@ -1303,7 +1401,7 @@ private fun ParentGuardPermissionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !isGranted, onClick = onClick)
+            .clickable(enabled = !isGranted || allowClickWhenGranted, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -1332,7 +1430,7 @@ private fun ParentGuardPermissionCard(
                 )
             }
             Text(
-                text = if (isGranted) "Active" else "Allow",
+                text = if (isGranted) grantedActionText else "Allow",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (isGranted) EmeraldSafe else IndigoSoft
