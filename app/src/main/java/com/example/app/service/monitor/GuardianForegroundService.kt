@@ -293,6 +293,9 @@ class GuardianForegroundService : Service() {
                         is com.example.app.domain.model.ChildPolicySyncEvent.Updated -> {
                             if (!container.preferences.isChildPaired()) return@collect
                             val remotePolicy = event.policy
+                            if (container.preferences.getChildUsageSessionStartMs() <= 0L && remotePolicy.pairedAt > 0L) {
+                                container.preferences.setChildUsageSessionStartMs(remotePolicy.pairedAt)
+                            }
                             container.policyDao.upsertRemotePolicyPreservingLocalWindows(
                                 PolicyEntity.fromDomain(remotePolicy)
                             )

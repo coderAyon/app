@@ -64,7 +64,7 @@ class UsageStatsCollector(private val context: Context) {
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
 
-        val startOfDayMs = startOfDayMillis(nowMs)
+        val startOfDayMs = getEffectiveSessionStartMs(nowMs)
         val lookbackStartMs = (startOfDayMs - LOOKBACK_WINDOW_MS).coerceAtLeast(0L)
         val events = runCatching { usageStatsManager.queryEvents(lookbackStartMs, nowMs) }.getOrNull()
             ?: return ScreenTimeSnapshot(0L, 0L, 0L, 0L, 0L, "", "Idle")
@@ -125,7 +125,8 @@ class UsageStatsCollector(private val context: Context) {
                     if (!activeStarts.containsKey(pkg)) {
                         activeStarts[pkg] = ts
                     }
-                    if (ts >= latestResumedAt &&
+                    if (ts >= startOfDayMs &&
+                        ts >= latestResumedAt &&
                         pkg != context.packageName &&
                         !isInfrastructurePackage(pkg)
                     ) {
@@ -326,6 +327,13 @@ class UsageStatsCollector(private val context: Context) {
         }.getOrDefault(packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() })
         appLabelCache[packageName] = resolved
         return resolved
+    }
+
+    fun getEffectiveSessionStartMs(nowMs: Long = System.currentTimeMillis()): Long {
+        val midnight = startOfDayMillis(nowMs)
+        val pairedSessionStart = com.example.app.data.local.AppPreferences(context)
+            .getChildUsageSessionStartMs()
+        return maxOf(midnight, pairedSessionStart)
     }
 
     companion object {

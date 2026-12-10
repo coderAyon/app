@@ -321,6 +321,74 @@ class AppPreferences(context: Context) {
         _setupCompleteFlow.value = complete
     }
 
+    fun getChildUsageSessionStartMs(): Long = prefs.getLong(KEY_CHILD_USAGE_SESSION_START_MS, 0L)
+
+    fun setChildUsageSessionStartMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_CHILD_USAGE_SESSION_START_MS, timestampMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun getChildNetworkBaseline(dateKey: String): Map<String, Pair<Long, Long>> {
+        val raw = prefs.getString(KEY_CHILD_NETWORK_BASELINE_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            if (root.optString("date") != dateKey) return emptyMap()
+            val apps = root.optJSONObject("apps") ?: return emptyMap()
+            buildMap {
+                val keys = apps.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next()
+                    val parts = apps.optString(pkg, "").split(':')
+                    if (parts.size == 2) {
+                        val w = parts[0].toLongOrNull() ?: 0L
+                        val m = parts[1].toLongOrNull() ?: 0L
+                        put(pkg, w to m)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setChildNetworkBaseline(dateKey: String, baseline: Map<String, Pair<Long, Long>>) {
+        val apps = org.json.JSONObject()
+        baseline.forEach { (pkg, pair) ->
+            apps.put(pkg, "${pair.first}:${pair.second}")
+        }
+        val root = org.json.JSONObject().apply {
+            put("date", dateKey)
+            put("apps", apps)
+        }
+        prefs.edit().putString(KEY_CHILD_NETWORK_BASELINE_JSON, root.toString()).apply()
+    }
+
+    fun getCustomReelsDraftLimits(childDeviceId: String): Map<String, Int> {
+        if (childDeviceId.isBlank()) return emptyMap()
+        val raw = prefs.getString("$KEY_CUSTOM_REELS_DRAFTS_PREFIX$childDeviceId", null) ?: return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next()
+                    val limit = obj.optInt(pkg, 0)
+                    if (limit in 1..500) put(pkg, limit)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setCustomReelsDraftLimit(childDeviceId: String, packageName: String, limit: Int?) {
+        if (childDeviceId.isBlank() || packageName.isBlank()) return
+        val existing = getCustomReelsDraftLimits(childDeviceId).toMutableMap()
+        if (limit == null || limit <= 0) {
+            existing.remove(packageName)
+        } else {
+            existing[packageName] = limit.coerceIn(1, 500)
+        }
+        val obj = org.json.JSONObject()
+        existing.forEach { (pkg, cap) -> obj.put(pkg, cap) }
+        prefs.edit().putString("$KEY_CUSTOM_REELS_DRAFTS_PREFIX$childDeviceId", obj.toString()).apply()
+    }
+
     fun getSelectedChildId(): String = prefs.getString(KEY_SELECTED_CHILD_ID, "") ?: ""
 
     fun setSelectedChildId(childId: String) {
@@ -499,6 +567,8 @@ class AppPreferences(context: Context) {
             .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, 0L)
             .putBoolean(KEY_CHILD_PAIRED, false)
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
+            .putLong(KEY_CHILD_USAGE_SESSION_START_MS, 0L)
+            .remove(KEY_CHILD_NETWORK_BASELINE_JSON)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
             .remove(KEY_TAMPER_BYPASS_BOOT_COUNT)
             .remove(KEY_TAMPER_BYPASS_DURATION_CAP)
@@ -1042,6 +1112,9 @@ class AppPreferences(context: Context) {
         private const val KEY_PIN_LOCKOUT_STAGE_PREFIX = "pin_lockout_stage_"
         private const val KEY_PIN_LOCKOUT_UNTIL_PREFIX = "pin_lockout_until_"
         private const val KEY_PIN_LOCKOUT_BIO_PREFIX = "pin_lockout_bio_"
+        private const val KEY_CHILD_USAGE_SESSION_START_MS = "child_usage_session_start_ms"
+        private const val KEY_CHILD_NETWORK_BASELINE_JSON = "child_network_baseline_json"
+        private const val KEY_CUSTOM_REELS_DRAFTS_PREFIX = "custom_reels_drafts_"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

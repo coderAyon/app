@@ -8,16 +8,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +38,8 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -307,7 +306,6 @@ fun ParentDashboardScreen(
                         modifier = Modifier
                             .widthIn(max = 720.dp)
                             .fillMaxWidth()
-                            .animateContentSize(animationSpec = tween(220))
                             .padding(top = 12.dp, bottom = 10.dp)
                     ) {
                         when (headerTab) {
@@ -736,28 +734,30 @@ fun ParentDashboardScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
-                    AnimatedContent(
-                        targetState = selectedTab to activeChild.policy.childDeviceId,
-                        transitionSpec = {
-                            val tabDelta = targetState.first - initialState.first
-                            if (tabDelta != 0) {
-                                val dir = if (tabDelta > 0) 1 else -1
-                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                    slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { width ->
-                                        dir * (width / 12)
-                                    }) togetherWith
-                                    (fadeOut(tween(120)) +
-                                        slideOutHorizontally(tween(120)) { width ->
-                                            -dir * (width / 14)
-                                        })
-                            } else {
-                                (fadeIn(tween(170)) + scaleIn(initialScale = 0.98f, animationSpec = tween(170))) togetherWith
-                                    fadeOut(tween(110))
-                            }
-                        },
-                        label = "parentDashboardTabTransition"
-                    ) { (tab, _) ->
-                        when (tab) {
+                    val pagerState = rememberPagerState(
+                        initialPage = selectedTab.coerceIn(0, 2),
+                        pageCount = { 3 }
+                    )
+                    LaunchedEffect(pagerState.currentPage) {
+                        if (selectedTab != pagerState.currentPage) {
+                            selectedTab = pagerState.currentPage
+                        }
+                    }
+                    LaunchedEffect(selectedTab) {
+                        val targetPage = selectedTab.coerceIn(0, 2)
+                        if (pagerState.currentPage != targetPage) {
+                            pagerState.animateScrollToPage(
+                                page = targetPage,
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 2,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        when (page) {
                             0 -> OverviewTab(
                                 child = activeChild,
                                 allDevices = uiState.pairedDevices,
@@ -785,7 +785,6 @@ fun ParentDashboardScreen(
                                 onToggleProtection = onToggleProtection,
                                 onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                 onToggleBlockPowerMenu = onToggleBlockPowerMenu,
-                                onClearAppReelsLimit = { pkg -> onSetAppReelsLimit(pkg, null) },
                                 isParentTamperGuardReady = isParentTamperGuardReady,
                                 onOpenParentTamperGuard = {
                                     refreshParentTamperPermissions()

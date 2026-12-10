@@ -75,6 +75,7 @@ class ChildUnlinkManager(
             dailyUsageDao.clearAll()
             networkUsageDao.clearAll()
             pendingSyncEventDao.clearAll()
+            com.example.app.service.accessibility.GuardianAccessibilityService.resetSessionState()
         }
     }
 

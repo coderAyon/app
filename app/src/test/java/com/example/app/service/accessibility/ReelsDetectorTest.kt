@@ -569,4 +569,43 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `counts Facebook Reels tab with SurfaceView and nav bar while rejecting scrolled News Feed`() {
+        val fbReelsTab = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Home", "Notifications", "Menu", "Reels", "Follow", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView", "android.view.SurfaceView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbReelsTab,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 980,
+                nowElapsedMs = 2_000L
+            )
+        )
+
+        val fbScrolledNewsFeed = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Home", "Friends", "Notifications", "Menu", "Follow", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbScrolledNewsFeed,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 1,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 980,
+                nowElapsedMs = 5_000L
+            )
+        )
+    }
 }

@@ -37,12 +37,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class GuardianAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val reelsDetector = ReelsDetector()
+    private val reelsCountMutex = Mutex()
+
+    @Volatile
+    private var seenSessionResetSeq: Long = sessionResetSeq.get()
 
     @Volatile
     private var currentForegroundPackage: String = ""
@@ -188,6 +194,12 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
+        val latestResetSeq = sessionResetSeq.get()
+        if (seenSessionResetSeq != latestResetSeq) {
+            seenSessionResetSeq = latestResetSeq
+            reelsDetector.resetForTest()
+            currentForegroundPackage = ""
+        }
         val prefs = container.preferences
         val isChildMonitoringRole = prefs.getRole() == AppRole.CHILD &&
             prefs.isChildPaired() &&
@@ -1233,110 +1245,129 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long) {
         serviceScope.launch {
-            val now = System.currentTimeMillis()
-            val dateKey = AppPreferences.todayDateKey(now)
-            if (!container.preferences.isChildPaired()) return@launch
-            val policy = container.policyDao.getPolicy()?.toDomain()
-            if (!ChildTelemetryGate.shouldStreamTelemetry(
-                    role = container.preferences.getRole(),
-                    isChildPaired = container.preferences.isChildPaired(),
-                    isChildSetupComplete = container.preferences.isChildSetupComplete(),
-                    isProtectionEnabled = container.preferences.isProtectionEnabled(),
-                    policyProtectionEnabled = policy?.protectionEnabled
-                )
-            ) {
-                return@launch
-            }
-            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
-            var updated = container.dailyUsageDao.incrementReelsCount(
-                date = dateKey,
-                nowMs = now,
-                sourcePackage = canonicalPkg
-            )
-            val childId = container.preferences.getOrCreateChildDeviceId()
-            var forceRemoteSync = false
-
-            if (policy != null && !container.preferences.isContentOverrideActive()) {
-                val perAppMap = updated.perAppReelsMap()
-                val exceeded = policy.isReelsLimitExceededForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
-                val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
-                val effectiveCount = policy.currentReelsCountForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
-                val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
-
-                if (policy.doomscrollGuardEnabled &&
-                    reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
+            reelsCountMutex.withLock {
+                val now = System.currentTimeMillis()
+                val dateKey = AppPreferences.todayDateKey(now)
+                if (!container.preferences.isChildPaired()) return@withLock
+                val policy = container.policyDao.getPolicy()?.toDomain()
+                if (!ChildTelemetryGate.shouldStreamTelemetry(
+                        role = container.preferences.getRole(),
+                        isChildPaired = container.preferences.isChildPaired(),
+                        isChildSetupComplete = container.preferences.isChildSetupComplete(),
+                        isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                        policyProtectionEnabled = policy?.protectionEnabled
+                    )
                 ) {
-                    forceRemoteSync = true
-                    val breakUntil = now + MINDFUL_BREAK_DURATION_MS
-                    container.policyDao.updateMindfulBreak(breakUntil, now)
-                    updated = container.dailyUsageDao.incrementDoomscrollBursts(dateKey, now)
-                    enforceMindfulBreak(breakUntil)
-                    if (container.preferences.isChildPaired()) {
-                        container.firebaseRepository.pushSecurityAlert(
-                            childDeviceId = childId,
-                            alert = SecurityAlert(
-                                type = SecurityAlertType.DOOMSCROLL_BURST,
-                                title = "Doomscrolling Cool-Down",
-                                detail = "Triggered 5-min Mindful Break after 20+ rapid Reels in 10 min",
-                                timestamp = now
-                            )
-                        )
-                    }
-                } else if (exceeded) {
-                    forceRemoteSync = true
-                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, canonicalPkg)
-                    val shouldSendLimitAlert = synchronized(reelsAlertLock) {
-                        if (lastReelsLimitAlertDate != "$dateKey:$canonicalPkg") {
-                            lastReelsLimitAlertDate = "$dateKey:$canonicalPkg"
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    if (shouldSendLimitAlert && container.preferences.isChildPaired()) {
-                        val isCustom = policy.customReelsLimitForPackage(canonicalPkg) != null
-                        container.firebaseRepository.pushSecurityAlert(
-                            childDeviceId = childId,
-                            alert = SecurityAlert(
-                                type = SecurityAlertType.REELS_LIMIT_REACHED,
-                                title = if (isCustom) "$appLabel Reels Limit Reached" else "Daily Reels Limit Reached",
-                                detail = if (isCustom) {
-                                    "Reached $appLabel limit of $effectiveLimit Reels"
-                                } else {
-                                    "Reached daily allowance of $effectiveLimit Reels"
-                                },
-                                timestamp = now
-                            )
-                        )
+                    return@withLock
+                }
+                val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
+                val existingUsage = container.dailyUsageDao.getByDate(dateKey)
+                val overrideActive = container.preferences.isContentOverrideActive()
+                if (policy != null && !overrideActive && existingUsage != null) {
+                    val prevPerApp = existingUsage.perAppReelsMap()
+                    if (policy.isReelsLimitExceededForApp(canonicalPkg, existingUsage.dailyReelsCount, prevPerApp)) {
+                        val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
+                        val effectiveCount = policy.currentReelsCountForApp(
+                            canonicalPkg,
+                            existingUsage.dailyReelsCount,
+                            prevPerApp
+                        ).coerceAtMost(effectiveLimit.coerceAtLeast(1))
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, canonicalPkg)
+                        return@withLock
                     }
                 }
-            }
 
-            if (ChildTelemetryGate.shouldStreamTelemetry(
-                    role = container.preferences.getRole(),
-                    isChildPaired = container.preferences.isChildPaired(),
-                    isChildSetupComplete = container.preferences.isChildSetupComplete(),
-                    isProtectionEnabled = container.preferences.isProtectionEnabled(),
-                    policyProtectionEnabled = policy?.protectionEnabled
+                var updated = container.dailyUsageDao.incrementReelsCount(
+                    date = dateKey,
+                    nowMs = now,
+                    sourcePackage = canonicalPkg
                 )
-            ) {
-                if (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 1_000L) {
-                    lastReelRemoteSyncElapsedMs = nowElapsed
-                    trailingReelSyncJob?.cancel()
-                    val activeAppName = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
-                    container.firebaseRepository.pushChildTelemetry(
-                        childDeviceId = childId,
-                        dateKey = dateKey,
-                        dailyUsage = updated,
-                        reelsLimit = policy?.reelsLimit ?: 0,
-                        batteryLevel = -1,
-                        isCharging = false,
-                        activeAppPackage = canonicalPkg,
-                        activeAppName = activeAppName,
-                        includeAppUsageMaps = false
+                val childId = container.preferences.getOrCreateChildDeviceId()
+                var forceRemoteSync = false
+
+                if (policy != null && !overrideActive) {
+                    val perAppMap = updated.perAppReelsMap()
+                    val exceeded = policy.isReelsLimitExceededForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
+                    val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
+                    val effectiveCount = policy.currentReelsCountForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
+                    val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
+
+                    if (policy.doomscrollGuardEnabled &&
+                        reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
+                    ) {
+                        forceRemoteSync = true
+                        val breakUntil = now + MINDFUL_BREAK_DURATION_MS
+                        container.policyDao.updateMindfulBreak(breakUntil, now)
+                        updated = container.dailyUsageDao.incrementDoomscrollBursts(dateKey, now)
+                        enforceMindfulBreak(breakUntil)
+                        if (container.preferences.isChildPaired()) {
+                            container.firebaseRepository.pushSecurityAlert(
+                                childDeviceId = childId,
+                                alert = SecurityAlert(
+                                    type = SecurityAlertType.DOOMSCROLL_BURST,
+                                    title = "Doomscrolling Cool-Down",
+                                    detail = "Triggered 5-min Mindful Break after 20+ rapid Reels in 10 min",
+                                    timestamp = now
+                                )
+                            )
+                        }
+                    } else if (exceeded) {
+                        forceRemoteSync = true
+                        val displayCount = if (effectiveLimit > 0) effectiveCount.coerceAtMost(effectiveLimit) else effectiveCount
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, displayCount, canonicalPkg)
+                        val shouldSendLimitAlert = synchronized(reelsAlertLock) {
+                            if (lastReelsLimitAlertDate != "$dateKey:$canonicalPkg") {
+                                lastReelsLimitAlertDate = "$dateKey:$canonicalPkg"
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldSendLimitAlert && container.preferences.isChildPaired()) {
+                            val isCustom = policy.customReelsLimitForPackage(canonicalPkg) != null
+                            container.firebaseRepository.pushSecurityAlert(
+                                childDeviceId = childId,
+                                alert = SecurityAlert(
+                                    type = SecurityAlertType.REELS_LIMIT_REACHED,
+                                    title = if (isCustom) "$appLabel Reels Limit Reached" else "Daily Reels Limit Reached",
+                                    detail = if (isCustom) {
+                                        "Reached $appLabel limit of $effectiveLimit Reels"
+                                    } else {
+                                        "Reached daily allowance of $effectiveLimit Reels"
+                                    },
+                                    timestamp = now
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (ChildTelemetryGate.shouldStreamTelemetry(
+                        role = container.preferences.getRole(),
+                        isChildPaired = container.preferences.isChildPaired(),
+                        isChildSetupComplete = container.preferences.isChildSetupComplete(),
+                        isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                        policyProtectionEnabled = policy?.protectionEnabled
                     )
-                } else {
-                    scheduleTrailingReelSync(childId, dateKey, canonicalPkg, policy?.reelsLimit ?: 0)
+                ) {
+                    if (forceRemoteSync || nowElapsed - lastReelRemoteSyncElapsedMs >= 1_000L) {
+                        lastReelRemoteSyncElapsedMs = nowElapsed
+                        trailingReelSyncJob?.cancel()
+                        val activeAppName = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
+                        container.firebaseRepository.pushChildTelemetry(
+                            childDeviceId = childId,
+                            dateKey = dateKey,
+                            dailyUsage = updated,
+                            reelsLimit = policy?.reelsLimit ?: 0,
+                            batteryLevel = -1,
+                            isCharging = false,
+                            activeAppPackage = canonicalPkg,
+                            activeAppName = activeAppName,
+                            includeAppUsageMaps = false
+                        )
+                    } else {
+                        scheduleTrailingReelSync(childId, dateKey, canonicalPkg, policy?.reelsLimit ?: 0)
+                    }
                 }
             }
         }
@@ -2248,6 +2279,13 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var liveForegroundUpdatedElapsedMs: Long = 0L
+
+        private val sessionResetSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+        fun resetSessionState() {
+            clearLiveForeground()
+            sessionResetSeq.incrementAndGet()
+        }
 
         fun clearLiveForeground() {
             liveForegroundPackage = ""

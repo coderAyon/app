@@ -2,7 +2,6 @@ package com.example.app.ui.parent
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateIntAsState
@@ -18,8 +17,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -113,7 +111,6 @@ import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverviewTab(
     child: ChildDeviceDashboardState,
@@ -135,29 +132,55 @@ fun OverviewTab(
     onToggleProtection: (Boolean) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
-    onClearAppReelsLimit: (String) -> Unit = {},
     isParentTamperGuardReady: Boolean = false,
     onOpenParentTamperGuard: () -> Unit = {},
     onOpenSchedules: () -> Unit
 ) {
     val policy = child.policy
     var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var selectedCustomGaugeIdx by rememberSaveable(policy.childDeviceId) { mutableIntStateOf(0) }
+    val customRuleGauges = remember(policy.perAppReelsLimits, child.perAppReelsCount, child.installedApps) {
+        policy.perAppReelsLimits.entries
+            .map { (pkg, cap) ->
+                val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+                val label = SocialAppCatalog.findByPackage(canonical)?.displayName
+                    ?: child.installedApps[canonical]
+                    ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                val used = child.perAppReelsCount[canonical] ?: 0
+                Triple(canonical, label, used to cap.coerceAtLeast(1))
+            }
+            .sortedWith(
+                compareByDescending<Triple<String, String, Pair<Int, Int>>> { (_, _, counts) ->
+                    counts.first.toFloat() / counts.second.toFloat()
+                }
+                    .thenByDescending { it.third.first }
+                    .thenBy { it.second }
+            )
+    }
+    val activeCustomGauge = if (customRuleGauges.isNotEmpty()) {
+        customRuleGauges[selectedCustomGaugeIdx.coerceIn(0, customRuleGauges.lastIndex)]
+    } else {
+        null
+    }
     val hasGlobalReelsLimit = policy.hasGlobalReelsLimit()
     val reelsLimit = if (hasGlobalReelsLimit) policy.reelsLimit else 0
-    val reelsProgress = if (hasGlobalReelsLimit) {
-        (child.dailyReelsCount.toFloat() / reelsLimit.toFloat()).coerceIn(0f, 1f)
+    val effectiveGaugeCount = activeCustomGauge?.third?.first ?: child.dailyReelsCount
+    val effectiveGaugeLimit = activeCustomGauge?.third?.second ?: reelsLimit
+    val hasEffectiveLimit = effectiveGaugeLimit > 0
+    val reelsProgress = if (hasEffectiveLimit) {
+        (effectiveGaugeCount.toFloat() / effectiveGaugeLimit.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
     val reelsAccentStart = when {
-        hasGlobalReelsLimit && reelsProgress >= 1f -> CrimsonAlert
-        hasGlobalReelsLimit && reelsProgress >= 0.75f -> AmberWarn
-        hasGlobalReelsLimit -> EmeraldSafe
+        hasEffectiveLimit && reelsProgress >= 1f -> CrimsonAlert
+        hasEffectiveLimit && reelsProgress >= 0.75f -> AmberWarn
+        hasEffectiveLimit -> EmeraldSafe
         else -> IndigoSoft
     }
     val reelsAccentEnd = when {
-        hasGlobalReelsLimit && reelsProgress >= 1f -> Color(0xFFF87171)
-        hasGlobalReelsLimit && reelsProgress >= 0.75f -> Color(0xFFFBBF24)
+        hasEffectiveLimit && reelsProgress >= 1f -> Color(0xFFF87171)
+        hasEffectiveLimit && reelsProgress >= 0.75f -> Color(0xFFFBBF24)
         else -> IndigoBright
     }
 
@@ -195,7 +218,7 @@ fun OverviewTab(
         label = "wellbeingScoreAnim"
     )
     val liveReels by animateIntAsState(
-        targetValue = child.dailyReelsCount,
+        targetValue = effectiveGaugeCount,
         animationSpec = tween(320),
         label = "reelsCountAnim"
     )
@@ -217,7 +240,6 @@ fun OverviewTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .animateContentSize(animationSpec = tween(250))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -337,21 +359,36 @@ fun OverviewTab(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
+                val reelsGaugeTitle = when {
+                    activeCustomGauge != null && customRuleGauges.size == 1 -> activeCustomGauge.second
+                    activeCustomGauge != null -> "${activeCustomGauge.second} (${selectedCustomGaugeIdx.coerceIn(0, customRuleGauges.lastIndex) + 1}/${customRuleGauges.size})"
+                    else -> "Daily Reels"
+                }
                 CircularGauge(
                     progress = reelsProgress,
                     primaryValue = "$animatedReels",
-                    secondaryValue = when {
-                        hasGlobalReelsLimit -> "/ $reelsLimit Reels"
-                        policy.perAppReelsLimits.isNotEmpty() -> "Per-App Limits"
-                        else -> "No Limit Set"
+                    secondaryValue = if (hasEffectiveLimit) {
+                        "/ $effectiveGaugeLimit Reels"
+                    } else {
+                        "No Limit Set"
                     },
-                    title = "Daily Reels",
+                    title = reelsGaugeTitle,
                     accentStart = reelsAccentStart,
                     accentEnd = reelsAccentEnd,
                     size = gaugeSize,
                     strokeWidth = strokeWidth,
                     replayTrigger = replayToken,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .let { base ->
+                            if (customRuleGauges.size > 1) {
+                                base.clickable {
+                                    selectedCustomGaugeIdx = (selectedCustomGaugeIdx + 1) % customRuleGauges.size
+                                }
+                            } else {
+                                base
+                            }
+                        }
                 )
 
                 CircularGauge(
@@ -366,72 +403,6 @@ fun OverviewTab(
                     replayTrigger = replayToken,
                     modifier = Modifier.weight(1f)
                 )
-            }
-
-            if (policy.perAppReelsLimits.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f))
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Custom App Limits",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = IndigoSoft
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    policy.perAppReelsLimits.entries
-                        .sortedBy { (pkg, _) ->
-                            SocialAppCatalog.findByPackage(pkg)?.displayName ?: pkg
-                        }
-                        .forEach { (pkg, cap) ->
-                            val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-                            val label = SocialAppCatalog.findByPackage(canonical)?.displayName
-                                ?: child.installedApps[canonical]
-                                ?: canonical.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-                            val used = child.perAppReelsCount[canonical] ?: 0
-                            val ratio = used.toFloat() / cap.coerceAtLeast(1).toFloat()
-                            val chipAccent = when {
-                                ratio >= 1f -> CrimsonAlert
-                                ratio >= 0.75f -> AmberWarn
-                                else -> EmeraldSafe
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = chipAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onClearAppReelsLimit(canonical) }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "$label: $used / $cap",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = chipAccent,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear custom limit",
-                                        tint = chipAccent.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                        }
-                }
             }
         }
 

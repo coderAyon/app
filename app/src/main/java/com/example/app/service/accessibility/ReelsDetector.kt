@@ -157,6 +157,12 @@ class ReelsDetector(
             }
             SocialApp.FACEBOOK -> {
                 val hasExplicitReelsIds = ids.any { it.contains("fb_reels") || it.contains("reels_viewer") }
+                val hasReelsPlayerWords = texts.any {
+                    it.contains("create reel") ||
+                        it.contains("original audio") ||
+                        it.contains("tap to pause") ||
+                        it.contains("save reel")
+                }
                 ids.any {
                     it.contains("feed_story_container") ||
                         it.contains("news_feed") ||
@@ -166,13 +172,16 @@ class ReelsDetector(
                         it.contains("what's on your mind") ||
                         it.contains("write something here") ||
                         it.contains("create post") ||
+                        it.contains("create story") ||
+                        it.contains("add to story") ||
+                        it == "your story" ||
                         it == "marketplace" ||
                         it == "friend requests" ||
                         it.contains("write a comment") ||
                         it.contains("people you may know")
-                } || (!hasExplicitReelsIds &&
-                    ((texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" }) ||
-                        (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })))
+                } || (!hasExplicitReelsIds && !hasReelsPlayerWords &&
+                    texts.any { it == "friends" } &&
+                    texts.any { it == "notifications" || it == "marketplace" || it == "menu" })
             }
             SocialApp.INSTAGRAM -> ids.any {
                 it.contains("reel_tray") ||
@@ -548,32 +557,37 @@ class ReelsDetector(
                         it.contains("short_form_video") ||
                         it.contains("reels_viewer")
                 }
-                val isMainFeedChrome = !idMatch && (
-                    ids.any {
-                        it.contains("feed_story_container") ||
-                            it.contains("news_feed") ||
-                            it.contains("story_tray")
-                    } ||
-                        texts.any {
-                            it == "news feed" ||
-                                it.contains("what's on your mind") ||
-                                it.contains("write something here") ||
-                                it.contains("create post") ||
-                                it.contains("write a comment") ||
-                                it.contains("people you may know")
-                        } ||
-                        (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" }) ||
-                        (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })
-                    )
-                if (isMainFeedChrome) return false
-                val hasExplicitReelsSignal = texts.any {
+                val hasNewsFeedMarkers = ids.any {
+                    it.contains("feed_story_container") ||
+                        it.contains("news_feed") ||
+                        it.contains("story_tray")
+                } || texts.any {
+                    it == "news feed" ||
+                        it.contains("what's on your mind") ||
+                        it.contains("write something here") ||
+                        it.contains("create post") ||
+                        it.contains("create story") ||
+                        it.contains("add to story") ||
+                        it == "your story" ||
+                        it == "marketplace" ||
+                        it == "friend requests" ||
+                        it.contains("write a comment") ||
+                        it.contains("people you may know")
+                }
+                if (!idMatch && hasNewsFeedMarkers) return false
+                val hasNavBarChrome = (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" }) ||
+                    (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })
+                val hasStrongReelsPlayerSignal = texts.any {
                     it.contains("create reel") ||
                         it.contains("original audio") ||
                         it.contains("tap to pause") ||
                         it.contains("save reel") ||
-                        it == "reels" ||
                         it.contains("remix")
-                } || (hasVideoSurface && texts.any { it.contains("follow") || it.contains("audio") || it.contains("mute") })
+                } || (hasVideoSurface && texts.any { it == "reels" || it.contains("mute") || it.contains("audio") })
+                if (!idMatch && hasNavBarChrome && !hasStrongReelsPlayerSignal) return false
+                val hasExplicitReelsSignal = hasStrongReelsPlayerSignal ||
+                    (!hasNavBarChrome && (texts.any { it == "reels" || it.contains("reel") } ||
+                        texts.any { it.contains("follow") || it.contains("audio") || it.contains("mute") }))
                 val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
                     texts.any { it.contains("comment") || it.contains("share") || it.contains("send") }
                 idMatch || ((hasVerticalContainer || hasVideoSurface) && hasExplicitReelsSignal && hasEngagement)

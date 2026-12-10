@@ -375,10 +375,27 @@ class ChildViewModel(
         pairingJob = viewModelScope.launch {
             firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
                 .onSuccess {
+                    val pairedNowMs = System.currentTimeMillis()
                     preferences.setProtectionEnabled(false)
+                    preferences.setChildUsageSessionStartMs(pairedNowMs)
                     BootPinGuard.markBootUnlocked(appContext, preferences)
+                    com.example.app.service.accessibility.GuardianAccessibilityService.resetSessionState()
                     refreshPermissions()
                     viewModelScope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val baseline = com.example.app.data.remote.NetworkUsageCollector(
+                                    context = appContext,
+                                    usageStatsCollector = usageStatsCollector
+                                ).captureBaselineNow(pairedNowMs)
+                                if (baseline.isNotEmpty()) {
+                                    preferences.setChildNetworkBaseline(
+                                        AppPreferences.todayDateKey(pairedNowMs),
+                                        baseline
+                                    )
+                                }
+                            }
+                        }
                         val installed = withContext(Dispatchers.IO) {
                             runCatching { usageStatsCollector.listInstalledMonitoredPackages() }.getOrDefault(emptyMap())
                         }

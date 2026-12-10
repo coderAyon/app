@@ -27,6 +27,10 @@ class NetworkUsageCollector(
                 ?: return defaultSocialPlaceholders()
 
         val startOfDayMs = UsageStatsCollector.startOfDayMillis(nowMs)
+        val prefs = com.example.app.data.local.AppPreferences(context)
+        val baselineByPkg = prefs.getChildNetworkBaseline(
+            com.example.app.data.local.AppPreferences.todayDateKey(nowMs)
+        )
         val wifiBytesByUid = queryBytesByUid(
             manager = networkStatsManager,
             networkType = ConnectivityManager.TYPE_WIFI,
@@ -97,11 +101,14 @@ class NetworkUsageCollector(
 
         return mergedByPackage.values
             .map {
+                val basePair = baselineByPkg[it.packageName]
+                val adjustedWifi = (it.wifiBytes - (basePair?.first ?: 0L)).coerceAtLeast(0L)
+                val adjustedMobile = (it.mobileBytes - (basePair?.second ?: 0L)).coerceAtLeast(0L)
                 AppNetworkStats(
                     packageName = it.packageName,
                     appName = it.appName,
-                    wifiBytes = it.wifiBytes,
-                    mobileBytes = it.mobileBytes,
+                    wifiBytes = adjustedWifi,
+                    mobileBytes = adjustedMobile,
                     isSocialApp = it.isSocial
                 )
             }
@@ -112,6 +119,29 @@ class NetworkUsageCollector(
                     .thenBy { it.appName }
             )
             .take(80)
+    }
+
+    @Suppress("DEPRECATION")
+    fun captureBaselineNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, Long>> {
+        if (!usageStatsCollector.hasUsageAccessPermission()) return emptyMap()
+        val networkStatsManager =
+            context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return emptyMap()
+        val startOfDayMs = UsageStatsCollector.startOfDayMillis(nowMs)
+        val wifiByUid = queryBytesByUid(networkStatsManager, ConnectivityManager.TYPE_WIFI, startOfDayMs, nowMs)
+        val mobileByUid = queryBytesByUid(networkStatsManager, ConnectivityManager.TYPE_MOBILE, startOfDayMs, nowMs)
+        val pm = context.packageManager
+        val result = HashMap<String, Pair<Long, Long>>()
+        for (uid in (wifiByUid.keys + mobileByUid.keys)) {
+            if (uid < Process.FIRST_APPLICATION_UID) continue
+            val pkgs = pm.getPackagesForUid(uid) ?: continue
+            val chosenPkg = pickRepresentativePackage(pm, pkgs) ?: continue
+            if (chosenPkg == context.packageName || usageStatsCollector.isInfrastructurePackage(chosenPkg)) continue
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(chosenPkg)
+            val prev = result[canonicalPkg] ?: (0L to 0L)
+            result[canonicalPkg] = (prev.first + (wifiByUid[uid] ?: 0L)) to (prev.second + (mobileByUid[uid] ?: 0L))
+        }
+        return result
     }
 
     private fun queryBytesByUid(
