@@ -2044,6 +2044,7 @@ class FirebaseRepository(
         val perAppReelsMap = dailyUsage.perAppReelsMap()
         val hw = preferences.readDeviceHardwareSnapshot()
         val summaryUpdate = mutableMapOf<String, Any>(
+            "childSetupComplete" to true,
             "currentDateKey" to dateKey,
             "dailyReelsCount" to dailyUsage.dailyReelsCount,
             "perAppReelsCount" to perAppReelsMap,
@@ -2074,6 +2075,7 @@ class FirebaseRepository(
                 .document(childDeviceId)
                 .update(summaryUpdate)
                 .await()
+            preferences.setPendingActivationSync(false)
             val logPayload = mutableMapOf<String, Any>(
                 "date" to dateKey,
                 "dailyReelsCount" to dailyUsage.dailyReelsCount,

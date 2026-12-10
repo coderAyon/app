@@ -544,16 +544,18 @@ fun SlideActionBar(
         if (isCompleted && trackWidthPx > 0f) {
             isDragging = false
             showSlideTip = false
-            dragOffsetPx.animateTo(
-                targetValue = maxDragPx,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-            )
-        } else if (!canSlide || (resetKey != null && !isCompleted)) {
+            if (!actionTriggered) {
+                dragOffsetPx.animateTo(
+                    targetValue = maxDragPx,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        } else if ((!canSlide && !actionTriggered) || (resetKey != null && !isCompleted)) {
             isDragging = false
             showSlideTip = false
             actionTriggered = false
             dragOffsetPx.animateTo(0f, tween(200))
-        } else if (!isCompleted) {
+        } else if (!isCompleted && !actionTriggered) {
             actionTriggered = false
         }
     }
@@ -614,15 +616,19 @@ fun SlideActionBar(
                         onDragEnd = {
                             isDragging = false
                             val ratio = dragOffsetPx.value / maxDragPx
-                            if (ratio >= 0.78f && !actionTriggered) {
+                            if (ratio >= 0.68f && !actionTriggered) {
                                 actionTriggered = true
                                 latestOnStarted()
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
-                                    dragOffsetPx.animateTo(
-                                        targetValue = maxDragPx,
-                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                                    )
+                                    try {
+                                        dragOffsetPx.animateTo(
+                                            targetValue = maxDragPx,
+                                            animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                        )
+                                    } catch (_: kotlinx.coroutines.CancellationException) {
+                                        runCatching { dragOffsetPx.snapTo(maxDragPx) }
+                                    }
                                     latestOnCompleted()
                                 }
                             } else if (!actionTriggered) {

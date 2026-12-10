@@ -441,6 +441,7 @@ class ChildViewModel(
         BootPinGuard.markBootUnlocked(appContext, preferences)
         preferences.setChildSetupComplete(true)
         preferences.setProtectionEnabled(true)
+        preferences.setPendingActivationSync(true)
         _transientState.update { it.copy(inSetupReview = false, justPairedRevealPending = false) }
         val childId = preferences.getOrCreateChildDeviceId()
         activationSyncScope.launch {
@@ -484,11 +485,16 @@ class ChildViewModel(
         )
         if (primary.isFailure) {
             delay(2_500L)
-            firebaseRepository.syncChildSetupActivated(
+            val retryResult = firebaseRepository.syncChildSetupActivated(
                 childDeviceId = childId,
                 setupComplete = true,
                 protectionEnabled = preferences.isProtectionEnabled()
             )
+            if (retryResult.isSuccess) {
+                preferences.setPendingActivationSync(false)
+            }
+        } else {
+            preferences.setPendingActivationSync(false)
         }
         if (includeInstalledApps) {
             val installed = runCatching { usageStatsCollector.listInstalledMonitoredPackages() }

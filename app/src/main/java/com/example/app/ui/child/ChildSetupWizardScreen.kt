@@ -609,8 +609,10 @@ fun ChildSetupWizardScreen(
                                 "Allow Required Permissions First"
                             },
                             completedText = "Protection Activated!",
-                            onActionStarted = { isSlideActivated = true },
-                            onCompleted = { onCompleteSetup() }
+                            onCompleted = {
+                                isSlideActivated = true
+                                onCompleteSetup()
+                            }
                         )
                     }
 

@@ -327,6 +327,12 @@ class AppPreferences(context: Context) {
         prefs.edit().putLong(KEY_CHILD_USAGE_SESSION_START_MS, timestampMs.coerceAtLeast(0L)).apply()
     }
 
+    fun isPendingActivationSync(): Boolean = prefs.getBoolean(KEY_PENDING_ACTIVATION_SYNC, false)
+
+    fun setPendingActivationSync(pending: Boolean) {
+        prefs.edit().putBoolean(KEY_PENDING_ACTIVATION_SYNC, pending).apply()
+    }
+
     fun getChildNetworkBaseline(dateKey: String): Map<String, Pair<Long, Long>> {
         val raw = prefs.getString(KEY_CHILD_NETWORK_BASELINE_JSON, null) ?: return emptyMap()
         return runCatching {
@@ -567,6 +573,7 @@ class AppPreferences(context: Context) {
             .putLong(KEY_LOCAL_EMERGENCY_UNLOCK_SET_AT, 0L)
             .putBoolean(KEY_CHILD_PAIRED, false)
             .putBoolean(KEY_CHILD_SETUP_COMPLETE, false)
+            .putBoolean(KEY_PENDING_ACTIVATION_SYNC, false)
             .putLong(KEY_CHILD_USAGE_SESSION_START_MS, 0L)
             .remove(KEY_CHILD_NETWORK_BASELINE_JSON)
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
@@ -1115,6 +1122,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_USAGE_SESSION_START_MS = "child_usage_session_start_ms"
         private const val KEY_CHILD_NETWORK_BASELINE_JSON = "child_network_baseline_json"
         private const val KEY_CUSTOM_REELS_DRAFTS_PREFIX = "custom_reels_drafts_"
+        private const val KEY_PENDING_ACTIVATION_SYNC = "pending_activation_sync"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

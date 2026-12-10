@@ -119,9 +119,21 @@ class GuardianForegroundService : Service() {
         override fun onAvailable(network: Network) {
             if (!container.preferences.isChildPaired()) return
             startPresenceAndRemoteListener()
-            if (!isActiveTelemetryAllowed()) return
             serviceScope.launch {
                 val childId = container.preferences.getOrCreateChildDeviceId()
+                if (container.preferences.isChildSetupComplete() &&
+                    container.preferences.isPendingActivationSync() &&
+                    childId.isNotBlank()
+                ) {
+                    val synced = container.firebaseRepository.syncChildSetupActivated(
+                        childDeviceId = childId,
+                        setupComplete = true,
+                        protectionEnabled = container.preferences.isProtectionEnabled()
+                    )
+                    if (synced.isSuccess) {
+                        container.preferences.setPendingActivationSync(false)
+                    }
+                }
                 if (isActiveTelemetryAllowed()) {
                     runCatching { container.firebaseRepository.flushPendingEvents(childId) }
                     runCatching { collectAndSyncTelemetryOnce() }
@@ -189,6 +201,21 @@ class GuardianForegroundService : Service() {
             }
         }
         startPresenceAndRemoteListener()
+        if (container.preferences.isChildSetupComplete() && container.preferences.isPendingActivationSync()) {
+            val childId = container.preferences.getOrCreateChildDeviceId()
+            if (childId.isNotBlank()) {
+                serviceScope.launch {
+                    val synced = container.firebaseRepository.syncChildSetupActivated(
+                        childDeviceId = childId,
+                        setupComplete = true,
+                        protectionEnabled = container.preferences.isProtectionEnabled()
+                    )
+                    if (synced.isSuccess) {
+                        container.preferences.setPendingActivationSync(false)
+                    }
+                }
+            }
+        }
         syncMonitoringMode()
     }
 
@@ -315,11 +342,14 @@ class GuardianForegroundService : Service() {
                                 if (nowElapsed - lastSelfHealActivationElapsedMs >= 8_000L) {
                                     lastSelfHealActivationElapsedMs = nowElapsed
                                     serviceScope.launch(Dispatchers.IO) {
-                                        container.firebaseRepository.syncChildSetupActivated(
+                                        val synced = container.firebaseRepository.syncChildSetupActivated(
                                             childDeviceId = childId,
                                             setupComplete = true,
                                             protectionEnabled = true
                                         )
+                                        if (synced.isSuccess) {
+                                            container.preferences.setPendingActivationSync(false)
+                                        }
                                     }
                                 }
                                 healed
