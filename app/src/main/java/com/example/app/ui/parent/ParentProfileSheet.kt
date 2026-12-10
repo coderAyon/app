@@ -218,7 +218,7 @@ fun ParentProfileSheet(
                 onClick = { onSave(nickname, avatarBase64) },
                 enabled = !isSaving && !isProcessingPhoto,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

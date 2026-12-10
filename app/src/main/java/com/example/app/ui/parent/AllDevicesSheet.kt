@@ -303,7 +303,10 @@ fun CatalogDeviceCard(
             Button(
                 onClick = onRelink,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricIndigo,
+                    contentColor = androidx.compose.ui.graphics.Color.White
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.height(34.dp)
             ) {

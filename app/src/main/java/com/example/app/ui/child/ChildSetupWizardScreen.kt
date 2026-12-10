@@ -580,6 +580,7 @@ fun ChildSetupWizardScreen(
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldSafe,
+                                contentColor = Color.White,
                                 disabledContainerColor = SlateCard
                             ),
                             modifier = Modifier
@@ -625,7 +626,7 @@ fun ChildSetupWizardScreen(
                 ModalBottomSheet(
                     onDismissRequest = { showAllowedSheet = false },
                     sheetState = allowedSheetState,
-                    containerColor = MidnightSlate
+                    containerColor = SlateCard
                 ) {
                     Column(
                         modifier = Modifier

@@ -1,6 +1,8 @@
 package com.example.app.ui.parent
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,17 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -37,24 +45,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.ScheduleType
+import com.example.app.ui.theme.AmberBg
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.ElectricIndigo
-import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,8 +81,10 @@ fun SchedulesSheet(
     var draftRules by remember(schedules) { mutableStateOf(schedules) }
     var editingIndex by rememberSaveable { mutableIntStateOf(-1) }
     var editingIsStart by rememberSaveable { mutableStateOf(true) }
+    var showAddSchedulePicker by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -80,31 +97,51 @@ fun SchedulesSheet(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column {
-                Text(
-                    text = "Offline Smart Schedules",
-                    style = MaterialTheme.typography.headlineMedium
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Enforced automatically on the child device even without internet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Schedules",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Enforced automatically on child device even offline",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        sheetState.hide()
+                        onDismiss()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
+                }
             }
+
+            HorizontalDivider(color = SlateBorder)
 
             draftRules.forEachIndexed { index, rule ->
                 val isBedtime = rule.type == ScheduleType.BEDTIME_LOCK
-                val accent = if (isBedtime) CrimsonAlert else ElectricIndigo
+                val iconBg = if (isBedtime) IndigoTintBg else AmberBg
+                val iconTint = if (isBedtime) ElectricIndigo else AmberWarn
+                val isCustomExtra = rule.id != "bedtime_default" && rule.id != "study_default"
+
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MidnightSlate,
+                    shape = RoundedCornerShape(18.dp),
+                    color = SlateCard,
+                    shadowElevation = 2.dp,
                     border = BorderStroke(
                         1.dp,
-                        if (rule.enabled) accent.copy(alpha = 0.6f) else SlateBorder
+                        if (rule.enabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -115,23 +152,51 @@ fun SchedulesSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
-                                    contentDescription = null,
-                                    tint = if (isBedtime) Color(0xFFFCA5A5) else IndigoSoft
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (rule.enabled) iconBg else SlateCardElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
+                                        contentDescription = null,
+                                        tint = if (rule.enabled) iconTint else TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Column {
                                     Text(
                                         text = rule.label,
-                                        style = MaterialTheme.typography.titleMedium
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
                                     )
                                     Text(
-                                        text = if (isBedtime) "Locks full phone" else "Blocks all social apps",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = "${ScheduleEvaluator.formatTimeRange(rule)} • ${if (isBedtime) "Locks phone" else "Study block"}",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            if (isCustomExtra) {
+                                IconButton(
+                                    onClick = {
+                                        draftRules = draftRules.toMutableList().apply { removeAt(index) }
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete schedule",
+                                        tint = CrimsonAlert,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -143,9 +208,13 @@ fun SchedulesSheet(
                                         this[index] = rule.copy(enabled = enabled)
                                     }
                                 },
+                                modifier = Modifier.scale(0.9f),
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = accent
+                                    checkedTrackColor = ElectricIndigo,
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = SlateBorder,
+                                    uncheckedBorderColor = Color.Transparent
                                 )
                             )
                         }
@@ -162,9 +231,13 @@ fun SchedulesSheet(
                                     editingIsStart = true
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("From: ${ScheduleEvaluator.formatClock(rule.startHour, rule.startMinute)}")
+                                Text(
+                                    text = "From: ${ScheduleEvaluator.formatClock(rule.startHour, rule.startMinute)}",
+                                    color = TextPrimary
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
@@ -172,9 +245,13 @@ fun SchedulesSheet(
                                     editingIsStart = false
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("To: ${ScheduleEvaluator.formatClock(rule.endHour, rule.endMinute)}")
+                                Text(
+                                    text = "To: ${ScheduleEvaluator.formatClock(rule.endHour, rule.endMinute)}",
+                                    color = TextPrimary
+                                )
                             }
                         }
 
@@ -190,6 +267,29 @@ fun SchedulesSheet(
                 }
             }
 
+            if (draftRules.size < 6) {
+                OutlinedButton(
+                    onClick = { showAddSchedulePicker = true },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = ElectricIndigo,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = " Add Schedule",
+                        color = ElectricIndigo,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             Button(
                 onClick = {
                     val sanitized = draftRules.map { rule ->
@@ -202,8 +302,8 @@ fun SchedulesSheet(
                     onSaveSchedules(sanitized)
                     onDismiss()
                 },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -211,6 +311,91 @@ fun SchedulesSheet(
                 Text("Save Schedules", fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    if (showAddSchedulePicker) {
+        AlertDialog(
+            onDismissRequest = { showAddSchedulePicker = false },
+            containerColor = SlateCard,
+            title = { Text("New Schedule Type", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                showAddSchedulePicker = false
+                                val n = draftRules.count { it.type == ScheduleType.BEDTIME_LOCK } + 1
+                                draftRules = draftRules + ScheduleRule(
+                                    id = "bedtime_${System.currentTimeMillis()}",
+                                    label = "Bedtime Lock $n",
+                                    type = ScheduleType.BEDTIME_LOCK,
+                                    startHour = 22,
+                                    startMinute = 0,
+                                    endHour = 6,
+                                    endMinute = 0,
+                                    enabled = true
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = ElectricIndigo)
+                            Column {
+                                Text("Bedtime Lock", fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text("Locks entire child phone on schedule", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                showAddSchedulePicker = false
+                                val n = draftRules.count { it.type == ScheduleType.STUDY_MODE } + 1
+                                draftRules = draftRules + ScheduleRule(
+                                    id = "study_${System.currentTimeMillis()}",
+                                    label = "Focus Time $n",
+                                    type = ScheduleType.STUDY_MODE,
+                                    startHour = 9,
+                                    startMinute = 0,
+                                    endHour = 12,
+                                    endMinute = 0,
+                                    enabled = true
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AmberWarn)
+                            Column {
+                                Text("Focus Time", fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text("Pauses distracting apps automatically", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddSchedulePicker = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 
     val targetRule = draftRules.getOrNull(editingIndex)
@@ -231,7 +416,8 @@ fun SchedulesSheet(
             title = {
                 Text(
                     text = "${targetRule.label} • ${if (isStart) "Start Time" else "End Time"}",
-                    color = TextPrimary
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -260,7 +446,7 @@ fun SchedulesSheet(
                         editingIndex = -1
                     }
                 ) {
-                    Text("Set", color = IndigoSoft, fontWeight = FontWeight.Bold)
+                    Text("Set", color = ElectricIndigo, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

@@ -427,7 +427,7 @@ fun ParentAuthScreen(
                                 Text(
                                     text = displayAuthError,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFFCA5A5)
+                                    color = CrimsonAlert
                                 )
                             }
                         }
@@ -444,7 +444,7 @@ fun ParentAuthScreen(
                             },
                             enabled = !uiState.isAuthLoading && !isProcessingPhoto,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -1097,7 +1097,8 @@ internal fun ParentPinRecoveryDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (mode == PinRecoveryMode.FINGERPRINT) EmeraldSafe else ElectricIndigo
+                    containerColor = if (mode == PinRecoveryMode.FINGERPRINT) EmeraldSafe else ElectricIndigo,
+                    contentColor = Color.White
                 )
             ) {
                 if (isLoading) {

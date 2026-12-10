@@ -90,9 +90,11 @@ import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.EmeraldText
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlin.math.PI
@@ -209,7 +211,8 @@ fun ChildProtectedScreen(
 
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xFF151F33).copy(alpha = 0.88f),
+                            color = SlateCard,
+                            shadowElevation = 1.dp,
                             border = BorderStroke(1.dp, bgAccent.copy(alpha = 0.36f))
                         ) {
                             Row(
@@ -232,7 +235,7 @@ fun ChildProtectedScreen(
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (active) EmeraldSafe else AmberWarn,
+                                    color = if (active) EmeraldText else AmberWarn,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -303,7 +306,7 @@ fun ChildProtectedScreen(
                             onClick = { showRequestPopup = true },
                             enabled = !isPendingWaiting && !uiState.isRequestingBonus,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp)
@@ -326,7 +329,7 @@ fun ChildProtectedScreen(
                     if (showRequestPopup) {
                         AlertDialog(
                             onDismissRequest = { showRequestPopup = false },
-                            containerColor = MidnightSlate,
+                            containerColor = SlateCard,
                             title = {
                                 Text(
                                     text = "Request Extra Reels",
@@ -374,8 +377,8 @@ fun ChildProtectedScreen(
                                                 ),
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = EmeraldSafe,
-                                                    selectedLabelColor = MidnightDeep,
-                                                    selectedLeadingIconColor = MidnightDeep,
+                                                    selectedLabelColor = Color.White,
+                                                    selectedLeadingIconColor = Color.White,
                                                     containerColor = MidnightSlate,
                                                     labelColor = TextSecondary
                                                 )
@@ -420,7 +423,7 @@ fun ChildProtectedScreen(
                                         onRequestBonusReels(parsedReels, customNoteText)
                                     },
                                     enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White)
                                 ) {
                                     Text(
                                         text = if (parsedReels > 0) "Send (+$parsedReels)" else "Send",

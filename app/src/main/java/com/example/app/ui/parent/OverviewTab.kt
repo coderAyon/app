@@ -1,11 +1,8 @@
 package com.example.app.ui.parent
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,832 +10,107 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.PublicOff
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.unit.sp
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
-import com.example.app.domain.model.SocialAppCatalog
-import com.example.app.ui.components.DevicePreviewCard
-import com.example.app.ui.components.Formatters
-import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.components.HeroPhoneIllustration
+import com.example.app.ui.components.PhoneMiniatureThumbnail
 import com.example.app.ui.components.SevenDayTrendCard
+import com.example.app.ui.theme.AmberBg
+import com.example.app.ui.theme.AmberTrack
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
-import com.example.app.ui.theme.IndigoSoft
-import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.EmeraldText
+import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun OverviewTab(
     child: ChildDeviceDashboardState,
     allDevices: List<ChildDeviceDashboardState>,
     sevenDayLogs: List<DailyLogPoint>,
-    onSelectChild: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
-    onToggleDeviceLock: (Boolean) -> Unit,
-    onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
-    onToggleCutAllSocialInternet: (Boolean) -> Unit,
-    onToggleSafeBrowsing: (Boolean) -> Unit,
-    onToggleDoomscrollGuard: (Boolean) -> Unit,
     onToggleProtection: (Boolean) -> Unit,
-    onToggleRequirePinAfterBoot: (Boolean) -> Unit,
-    onToggleBlockPowerMenu: (Boolean) -> Unit,
-    isParentTamperGuardReady: Boolean = false,
-    onOpenParentTamperGuard: () -> Unit = {},
-    onOpenSchedules: () -> Unit
+    onRequestUnlinkDevice: () -> Unit = {}
 ) {
     val policy = child.policy
-    var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    val devices = allDevices.ifEmpty { listOf(child) }
+    val activeDevice = devices.firstOrNull { it.policy.childDeviceId == policy.childDeviceId } ?: child
+    val profile = activeDevice.policy.resolvePhoneProfile()
+    val effectiveProtectionOn = policy.isEffectiveProtectionOn()
     val reelsLimit = if (policy.hasGlobalReelsLimit()) policy.reelsLimit else 0
+
+    var openWellbeingDetail by rememberSaveable(policy.childDeviceId) { mutableStateOf<WellbeingDetail?>(null) }
+    var showDeviceDetailsSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PairedDevicesPreviewSection(
-            devices = allDevices.ifEmpty { listOf(child) },
-            selectedChildId = policy.childDeviceId,
-            onSelectChild = onSelectChild,
-            onEditDevice = onEditDevice,
-            onToggleProtection = onToggleProtection,
-            onOpenAllDevices = onOpenAllDevices
+        // Centered phone visual hero with soft concentric wave rings
+        HeroPhoneIllustration(
+            profile = profile,
+            photoBase64 = policy.devicePhotoBase64,
+            isOnline = child.presence.online
         )
 
-        WellbeingSummary(child)
-
-        // Clean active app status bar
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, SlateBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val protectionActive = policy.isEffectiveProtectionOn()
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background((if (protectionActive) ElectricIndigo else AmberWarn).copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = null,
-                        tint = if (protectionActive) IndigoSoft else AmberWarn,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = when {
-                        !policy.childSetupComplete -> "Setup pending on child"
-                        !policy.protectionEnabled -> "Monitoring paused"
-                        else -> "Now: ${child.presence.activeAppName.ifBlank { "Idle" }}"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (protectionActive) TextPrimary else AmberWarn,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        SevenDayTrendCard(
-            logs = sevenDayLogs,
-            reelsLimit = reelsLimit,
-            todayReelsFallback = child.dailyReelsCount,
-            todayScreenTimeFallback = child.totalScreenTimeMs,
-            todayDateKey = AppPreferences.todayDateKey()
-        )
-
-        val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
-        Text(
-            text = "Controls",
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 2.dp, start = 2.dp)
-        )
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, SlateBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                CompactControlRow(
-                    title = "Phone Lock",
-                    subtitle = if (policy.isDeviceLocked) "Locked" else "Off",
-                    icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    checked = policy.isDeviceLocked,
-                    activeColor = CrimsonAlert,
-                    onCheckedChange = onToggleDeviceLock
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-                CompactControlRow(
-                    title = "Study Mode",
-                    subtitle = when {
-                        policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
-                            "${policy.studyModeBlockedPackages.size} apps paused"
-                        policy.studyModeEnabled ->
-                            "Active"
-                        policy.studyModeBlockedPackages.isNotEmpty() ->
-                            "${policy.studyModeBlockedPackages.size} apps selected"
-                        else ->
-                            "Select apps"
-                    },
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    checked = policy.studyModeEnabled,
-                    activeColor = ElectricIndigo,
-                    onRowClick = { showStudyModePicker = true },
-                    onCheckedChange = { enable ->
-                        if (enable) {
-                            showStudyModePicker = true
-                        } else {
-                            onToggleStudyMode(false, null)
-                        }
-                    }
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-                CompactControlRow(
-                    title = "Cut Social Internet",
-                    subtitle = when {
-                        !policy.cutAllSocialInternet -> "Off"
-                        policy.dnsFilterEnabled -> "Blocked"
-                        else -> "Paused"
-                    },
-                    icon = Icons.Rounded.PublicOff,
-                    checked = policy.cutAllSocialInternet,
-                    activeColor = AmberWarn,
-                    onCheckedChange = onToggleCutAllSocialInternet
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-                CompactControlRow(
-                    title = "Safe Browsing",
-                    subtitle = when {
-                        !policy.dnsFilterEnabled -> "Off"
-                        policy.blockSocialWeb -> "Safe + Social"
-                        safeBrowsingOn -> "On"
-                        else -> "Off"
-                    },
-                    icon = Icons.Rounded.Search,
-                    checked = safeBrowsingOn,
-                    activeColor = EmeraldSafe,
-                    onCheckedChange = onToggleSafeBrowsing
-                )
-            }
-        }
-
-        Text(
-            text = "Security & Schedules",
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 2.dp, start = 2.dp)
-        )
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, SlateBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                CompactControlRow(
-                    title = "Doomscroll Guard",
-                    subtitle = if (policy.doomscrollGuardEnabled) "Break at 20 Reels" else "Off",
-                    icon = Icons.Rounded.Speed,
-                    checked = policy.doomscrollGuardEnabled,
-                    activeColor = EmeraldSafe,
-                    onCheckedChange = onToggleDoomscrollGuard
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-                CompactControlRow(
-                    title = "Boot PIN Lock",
-                    subtitle = if (policy.requirePinAfterBoot) "On restart" else "Off",
-                    icon = Icons.Rounded.RestartAlt,
-                    checked = policy.requirePinAfterBoot,
-                    activeColor = IndigoSoft,
-                    onCheckedChange = onToggleRequirePinAfterBoot
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-                CompactControlRow(
-                    title = "Power Menu Lock",
-                    subtitle = if (policy.blockPowerMenu) "PIN required" else "Off",
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    checked = policy.blockPowerMenu,
-                    activeColor = AmberWarn,
-                    onCheckedChange = onToggleBlockPowerMenu
-                )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-
-                val enabledSchedules = policy.schedules.count { it.enabled }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenSchedules)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ElectricIndigo.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = IndigoSoft,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Schedules",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (enabledSchedules > 0) "$enabledSchedules active" else "Bedtime & focus",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
-
-                val guardAccent = if (isParentTamperGuardReady) EmeraldSafe else AmberWarn
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenParentTamperGuard)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(guardAccent.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
-                            contentDescription = null,
-                            tint = guardAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Uninstall PIN Guard",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isParentTamperGuardReady) "Protected" else "Tap to setup",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = guardAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, guardAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = if (isParentTamperGuardReady) "Active" else "Enable",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = guardAccent,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-    }
-
-    if (showStudyModePicker) {
-        StudyModeAppPickerDialog(
-            child = child,
-            isCurrentlyEnabled = policy.studyModeEnabled,
-            initialSelection = policy.studyModeBlockedPackages,
-            onDismiss = { showStudyModePicker = false },
-            onTurnOff = {
-                showStudyModePicker = false
-                onToggleStudyMode(false, null)
-            },
-            onConfirmSelection = { selected ->
-                showStudyModePicker = false
-                onToggleStudyMode(true, selected)
-            }
-        )
-    }
-}
-
-@Composable
-private fun StudyModeAppPickerDialog(
-    child: ChildDeviceDashboardState,
-    isCurrentlyEnabled: Boolean,
-    initialSelection: Set<String>,
-    onDismiss: () -> Unit,
-    onTurnOff: () -> Unit,
-    onConfirmSelection: (Set<String>) -> Unit
-) {
-    val candidates = remember(
-        child.installedApps,
-        child.appNetworkStats,
-        child.socialAppUsageMs,
-        child.policy.studyModeBlockedPackages,
-        child.policy.blockedPackages
-    ) {
-        buildSmartMonitoredApps(child)
-    }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedPackages by remember(child.policy.childDeviceId, initialSelection, candidates) {
-        val seed = if (initialSelection.isNotEmpty()) {
-            initialSelection.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
-        } else {
-            candidates.filter { app ->
-                app.isCatalogSocial ||
-                    app.categoryLabel == "Games" ||
-                    app.categoryLabel == "Dating & Adult" ||
-                    app.categoryLabel == "Reels & Video"
-            }.map { it.packageName }.toSet()
-        }
-        mutableStateOf(seed)
-    }
-
-    val filtered = remember(candidates, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isBlank()) {
-            candidates
-        } else {
-            candidates.filter {
-                it.displayName.lowercase().contains(q) ||
-                    it.categoryLabel.lowercase().contains(q) ||
-                    it.packageName.lowercase().contains(q)
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SlateCard,
-        title = { Text("Study Mode App Lock") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Select apps to block during Study Mode (smartly filtered from ${child.policy.deviceName}).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search detected apps...") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MidnightSlate,
-                        unfocusedContainerColor = MidnightSlate,
-                        focusedBorderColor = ElectricIndigo,
-                        unfocusedBorderColor = SlateBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            selectedPackages = candidates.filter {
-                                it.isCatalogSocial ||
-                                    it.categoryLabel == "Games" ||
-                                    it.categoryLabel == "Reels & Video"
-                            }.map { it.packageName }.toSet()
-                        },
-                        label = { Text("Distracting", maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricIndigo,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                    FilterChip(
-                        selected = candidates.isNotEmpty() && selectedPackages.size == candidates.size,
-                        onClick = {
-                            selectedPackages = candidates.map { it.packageName }.toSet()
-                        },
-                        label = { Text("Select All", maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricIndigo,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { selectedPackages = emptySet() },
-                        label = { Text("Clear", maxLines = 1) }
-                    )
-                }
-
-                if (filtered.isEmpty()) {
-                    Text(
-                        text = if (candidates.isEmpty()) {
-                            "No distracting apps synced from child device yet."
-                        } else {
-                            "No apps match \"$searchQuery\""
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 270.dp)
-                    ) {
-                        items(items = filtered, key = { it.packageName }) { app ->
-                            val isChecked = app.packageName in selectedPackages
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isChecked) ElectricIndigo.copy(alpha = 0.14f) else MidnightSlate,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isChecked) IndigoSoft.copy(alpha = 0.5f) else SlateBorder.copy(alpha = 0.6f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        selectedPackages = if (isChecked) {
-                                            selectedPackages - app.packageName
-                                        } else {
-                                            selectedPackages + app.packageName
-                                        }
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            selectedPackages = if (checked) {
-                                                selectedPackages + app.packageName
-                                            } else {
-                                                selectedPackages - app.packageName
-                                            }
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = ElectricIndigo,
-                                            uncheckedColor = TextSecondary
-                                        )
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = app.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val usageLabel = if (app.usageMs > 0L) {
-                                            " • ${Formatters.formatDurationMs(app.usageMs)}"
-                                        } else {
-                                            ""
-                                        }
-                                        Text(
-                                            text = "${app.categoryLabel}$usageLabel",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = selectedPackages.isNotEmpty(),
-                onClick = { onConfirmSelection(selectedPackages) },
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
-            ) {
-                Text(
-                    text = if (isCurrentlyEnabled) {
-                        "Save (${selectedPackages.size})"
-                    } else {
-                        "Enable (${selectedPackages.size})"
-                    },
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (isCurrentlyEnabled) {
-                    TextButton(onClick = onTurnOff) {
-                        Text("Turn Off", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        }
-    )
-}
-
-@Composable
-private fun CompactControlRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    checked: Boolean,
-    activeColor: Color,
-    onRowClick: (() -> Unit)? = null,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val tint by animateColorAsState(
-        targetValue = if (checked) activeColor else TextSecondary,
-        animationSpec = tween(220),
-        label = "compactRowTint"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onRowClick?.invoke() ?: onCheckedChange(!checked) }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background((if (checked) activeColor else TextSecondary).copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.scale(0.86f),
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = activeColor,
-                uncheckedBorderColor = SlateBorder
-            )
-        )
-    }
-}
-
-@Composable
-private fun QuickActionToggleCard(
-    title: String,
-    description: String,
-    icon: ImageVector,
-    checked: Boolean,
-    activeColor: Color,
-    activeContainer: Color,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val animatedContainer by animateColorAsState(
-        targetValue = if (checked) activeContainer else SlateCard,
-        animationSpec = tween(260),
-        label = "quickActionBg"
-    )
-    val animatedBorder by animateColorAsState(
-        targetValue = if (checked) activeColor.copy(alpha = 0.65f) else SlateBorder,
-        animationSpec = tween(260),
-        label = "quickActionBorder"
-    )
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onCheckedChange(!checked) },
-        shape = RoundedCornerShape(16.dp),
-        color = animatedContainer,
-        border = BorderStroke(1.dp, animatedBorder)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background((if (checked) activeColor else TextSecondary).copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (checked) activeColor else TextPrimary
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
-            }
-
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = activeColor,
-                    uncheckedBorderColor = SlateBorder
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun PairedDevicesPreviewSection(
-    devices: List<ChildDeviceDashboardState>,
-    selectedChildId: String,
-    @Suppress("UNUSED_PARAMETER") onSelectChild: (String) -> Unit,
-    onEditDevice: (String) -> Unit,
-    onToggleProtection: (Boolean) -> Unit,
-    onOpenAllDevices: () -> Unit
-) {
-    if (devices.isEmpty()) return
-
-    val activeDevice = devices.firstOrNull { it.policy.childDeviceId == selectedChildId }
-        ?: devices.first()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
         if (devices.size > 1) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -847,14 +119,13 @@ private fun PairedDevicesPreviewSection(
             ) {
                 Text(
                     text = "Active Device (${devices.indexOf(activeDevice) + 1} of ${devices.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge,
                     color = TextSecondary
                 )
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = ElectricIndigo.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.45f)),
+                    color = IndigoTintBg,
+                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onOpenAllDevices)
@@ -867,32 +138,521 @@ private fun PairedDevicesPreviewSection(
                         Icon(
                             imageVector = Icons.Rounded.PhoneAndroid,
                             contentDescription = null,
-                            tint = IndigoSoft,
+                            tint = ElectricIndigo,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "View All (${devices.size})",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = IndigoSoft
+                            color = ElectricIndigo
                         )
                     }
                 }
             }
         }
 
-        DevicePreviewCard(
-            profile = activeDevice.policy.resolvePhoneProfile(),
-            devicePhotoBase64 = activeDevice.policy.devicePhotoBase64,
-            isOnline = activeDevice.presence.online,
-            batteryLevel = activeDevice.presence.batteryLevel,
-            isSelected = true,
-            showSelectionHighlight = false,
-            protectionEnabled = activeDevice.policy.protectionEnabled,
-            childSetupComplete = activeDevice.policy.childSetupComplete,
-            onToggleProtection = onToggleProtection,
-            onEditClick = { onEditDevice(activeDevice.policy.childDeviceId) },
+        // Open side-by-side speedometer dials matching reference Overview
+        WellbeingSummary(
+            child = child,
+            openDetail = openWellbeingDetail,
+            onOpenDetailChange = { openWellbeingDetail = it }
+        )
+
+        // Active Device Summary Card (tapping opens Device Details sheet)
+        val statusDotColor = when {
+            !effectiveProtectionOn -> AmberWarn
+            child.presence.online -> EmeraldSafe
+            else -> TextMuted
+        }
+        val statusSummary = when {
+            !policy.childSetupComplete -> "Setup pending on child"
+            !policy.protectionEnabled -> "Protection paused"
+            child.presence.online && child.presence.batteryLevel >= 0 -> "Online • ${child.presence.batteryLevel}%"
+            child.presence.online -> "Online"
+            child.presence.batteryLevel >= 0 -> "Offline • ${child.presence.batteryLevel}%"
+            else -> "Offline"
+        }
+        val modelLine = listOfNotNull(
+            profile.modelName.takeIf { it.isNotBlank() },
+            profile.androidVersionLabel.takeIf { it.isNotBlank() }
+        ).distinct().joinToString(" • ")
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = SlateCard,
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable { showDeviceDetailsSheet = true }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PhoneMiniatureThumbnail(
+                    profile = profile,
+                    photoBase64 = policy.devicePhotoBase64,
+                    isOnline = child.presence.online,
+                    showOnlineDot = false,
+                    width = 48.dp,
+                    height = 60.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = profile.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Text(
+                            text = statusSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (modelLine.isNotBlank()) {
+                        Text(
+                            text = modelLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Open device details",
+                    tint = TextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        // Master Protection Toggle Card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = SlateCard,
+            shadowElevation = 2.dp,
+            border = BorderStroke(
+                1.dp,
+                if (effectiveProtectionOn) SlateBorder else AmberWarn.copy(alpha = 0.55f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(enabled = policy.childSetupComplete) {
+                    onToggleProtection(!policy.protectionEnabled)
+                }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (effectiveProtectionOn) EmeraldBg else AmberBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (effectiveProtectionOn) EmeraldText else AmberWarn,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            !policy.childSetupComplete -> "Allow permission from child"
+                            policy.protectionEnabled -> "Protection ON"
+                            else -> "Protection Paused"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!policy.childSetupComplete || !policy.protectionEnabled) {
+                        Text(
+                            text = if (!policy.childSetupComplete) {
+                                "Grant permissions & slide to activate"
+                            } else {
+                                "All monitoring guards paused"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Switch(
+                    checked = effectiveProtectionOn,
+                    enabled = policy.childSetupComplete,
+                    onCheckedChange = onToggleProtection,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = EmeraldSafe,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = AmberTrack.copy(alpha = 0.4f),
+                        uncheckedBorderColor = Color.Transparent,
+                        disabledCheckedThumbColor = Color.White,
+                        disabledUncheckedThumbColor = Color.White,
+                        disabledUncheckedTrackColor = AmberTrack.copy(alpha = 0.25f)
+                    )
+                )
+            }
+        }
+
+        // Compact live active app bar
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = SlateCard,
+            shadowElevation = 1.dp,
+            border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (effectiveProtectionOn) IndigoTintBg else AmberBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Smartphone,
+                        contentDescription = null,
+                        tint = if (effectiveProtectionOn) ElectricIndigo else AmberWarn,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = when {
+                        !policy.childSetupComplete -> "Setup pending on child"
+                        !policy.protectionEnabled -> "Monitoring paused"
+                        else -> "Now: ${child.presence.activeAppName.ifBlank { "Idle" }}"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (effectiveProtectionOn) TextPrimary else AmberWarn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Today's Wellbeing Header + Score pill (matching Screen 1 of reference)
+        val scoreBg = when {
+            child.wellbeingScore >= 80 -> EmeraldBg
+            child.wellbeingScore >= 55 -> AmberBg
+            else -> CrimsonBg
+        }
+        val scoreFg = when {
+            child.wellbeingScore >= 80 -> EmeraldText
+            child.wellbeingScore >= 55 -> AmberWarn
+            else -> CrimsonAlert
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Today’s Wellbeing",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = scoreBg
+            ) {
+                Text(
+                    text = if (policy.isEffectiveProtectionOn() && child.lastTelemetryAt > 0L) {
+                        "Score ${child.wellbeingScore}"
+                    } else {
+                        "Score 100"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scoreFg,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        SevenDayTrendCard(
+            logs = sevenDayLogs,
+            reelsLimit = reelsLimit,
+            todayReelsFallback = child.dailyReelsCount,
+            todayScreenTimeFallback = child.totalScreenTimeMs,
+            todayDateKey = AppPreferences.todayDateKey()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+    }
+
+    if (showDeviceDetailsSheet) {
+        DeviceDetailsSheet(
+            child = activeDevice,
+            allDeviceCount = devices.size,
+            onEditDeviceInfo = {
+                showDeviceDetailsSheet = false
+                onEditDevice(policy.childDeviceId)
+            },
+            onOpenAppUsage = {
+                showDeviceDetailsSheet = false
+                openWellbeingDetail = WellbeingDetail.SCREEN_TIME
+            },
+            onSwitchDevices = {
+                showDeviceDetailsSheet = false
+                onOpenAllDevices()
+            },
+            onRemoveDevice = {
+                showDeviceDetailsSheet = false
+                onRequestUnlinkDevice()
+            },
+            onDismiss = { showDeviceDetailsSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeviceDetailsSheet(
+    child: ChildDeviceDashboardState,
+    allDeviceCount: Int,
+    onEditDeviceInfo: () -> Unit,
+    onOpenAppUsage: () -> Unit,
+    onSwitchDevices: () -> Unit,
+    onRemoveDevice: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val policy = child.policy
+    val profile = policy.resolvePhoneProfile()
+    val effectiveProtectionOn = policy.isEffectiveProtectionOn()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SlateCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Device Details",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = {
+                    scope.launch {
+                        sheetState.hide()
+                        onDismiss()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
+                }
+            }
+
+            HorizontalDivider(color = SlateBorder)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                PhoneMiniatureThumbnail(
+                    profile = profile,
+                    photoBase64 = policy.devicePhotoBase64,
+                    isOnline = child.presence.online,
+                    showOnlineDot = false,
+                    width = 62.dp,
+                    height = 76.dp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = profile.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        !effectiveProtectionOn -> AmberWarn
+                                        child.presence.online -> EmeraldSafe
+                                        else -> TextMuted
+                                    }
+                                )
+                        )
+                        Text(
+                            text = when {
+                                !policy.childSetupComplete -> "Setup incomplete"
+                                !policy.protectionEnabled -> "Monitoring paused"
+                                child.presence.online && child.presence.batteryLevel >= 0 ->
+                                    "Online • ${child.presence.batteryLevel}%"
+                                child.presence.online -> "Online"
+                                else -> "Offline"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextSecondary
+                        )
+                    }
+                    if (profile.modelName.isNotBlank()) {
+                        Text(
+                            text = profile.modelName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    if (profile.androidVersionLabel.isNotBlank()) {
+                        Text(
+                            text = profile.androidVersionLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    if (profile.shortShieldId.isNotBlank()) {
+                        Text(
+                            text = profile.shortShieldId,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = SlateBorder)
+
+            DeviceDetailsActionRow(
+                icon = Icons.Outlined.Info,
+                label = "Device Info",
+                tint = TextPrimary,
+                onClick = onEditDeviceInfo
+            )
+            DeviceDetailsActionRow(
+                icon = Icons.Rounded.BarChart,
+                label = "App Usage",
+                tint = TextPrimary,
+                onClick = onOpenAppUsage
+            )
+            if (allDeviceCount > 1) {
+                DeviceDetailsActionRow(
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "Switch / All Devices ($allDeviceCount)",
+                    tint = ElectricIndigo,
+                    onClick = onSwitchDevices
+                )
+            }
+            DeviceDetailsActionRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = "Remove Device",
+                tint = CrimsonAlert,
+                onClick = onRemoveDevice
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceDetailsActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (tint == CrimsonAlert || tint == ElectricIndigo) tint else TextSecondary,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = TextMuted,
+            modifier = Modifier.size(20.dp)
         )
     }
 }

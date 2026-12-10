@@ -127,6 +127,7 @@ fun GuardianCard(
             .animateContentSize(animationSpec = tween(durationMillis = 240)),
         shape = MaterialTheme.shapes.large,
         color = animatedContainer,
+        shadowElevation = 2.dp,
         border = BorderStroke(1.dp, animatedBorder)
     ) {
         Column(
@@ -306,6 +307,7 @@ fun PinEntryPanel(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = SlateCard,
+        shadowElevation = 3.dp,
         border = BorderStroke(1.dp, if (isUnlocked) EmeraldSafe.copy(alpha = 0.7f) else SlateBorder)
     ) {
         Column(
@@ -676,7 +678,7 @@ fun SlideActionBar(
                             Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    Color.White.copy(alpha = 0.08f),
+                                    ElectricIndigo.copy(alpha = 0.10f),
                                     Color.Transparent
                                 )
                             )
@@ -860,7 +862,7 @@ private fun PinDialPadGrid(
                             .clip(RoundedCornerShape(16.dp))
                             .clickable(enabled = enabled && !isUnlocked) { onKeyPress(key) },
                         shape = RoundedCornerShape(16.dp),
-                        color = MidnightSlate,
+                        color = SlateCardElevated,
                         border = BorderStroke(1.dp, SlateBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {

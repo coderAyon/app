@@ -88,8 +88,9 @@ fun SevenDayTrendCard(
         ) {
             Column {
                 Text(
-                    text = "7-Day Wellbeing Trend",
-                    style = MaterialTheme.typography.titleMedium
+                    text = "7-Day Trend",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = if (mode == 0) {
@@ -97,7 +98,7 @@ fun SevenDayTrendCard(
                     } else {
                         "Daily screen minutes"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
             }
@@ -184,7 +185,7 @@ fun SevenDayTrendCard(
                 val y = size.height - barHeight
 
                 drawRoundRect(
-                    color = SlateBorder.copy(alpha = 0.25f),
+                    color = SlateBorder.copy(alpha = 0.45f),
                     topLeft = Offset(x, 0f),
                     size = Size(barWidth, size.height),
                     cornerRadius = corner

@@ -49,12 +49,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.domain.model.PhoneCameraStyle
 import com.example.app.domain.model.ResolvedPhoneProfile
-import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.AmberTrack
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.EmeraldText
 import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
@@ -74,12 +79,12 @@ fun DevicePreviewCard(
     onSelect: (() -> Unit)? = null,
     onEditClick: (() -> Unit)? = null
 ) {
-    val cardColor = Color(0xFF151822)
+    val cardColor = SlateCard
     val effectiveProtectionOn = childSetupComplete && protectionEnabled
     val borderStroke = when {
-        !effectiveProtectionOn -> BorderStroke(1.4.dp, AmberWarn.copy(alpha = 0.65f))
-        showSelectionHighlight && isSelected -> BorderStroke(1.6.dp, IndigoSoft)
-        else -> BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f))
+        !effectiveProtectionOn -> BorderStroke(1.2.dp, AmberWarn.copy(alpha = 0.65f))
+        showSelectionHighlight && isSelected -> BorderStroke(1.5.dp, ElectricIndigo)
+        else -> BorderStroke(1.dp, SlateBorder)
     }
 
     Surface(
@@ -88,6 +93,7 @@ fun DevicePreviewCard(
             .then(if (onSelect != null) Modifier.clickable(onClick = onSelect) else Modifier),
         shape = RoundedCornerShape(22.dp),
         color = cardColor,
+        shadowElevation = 2.dp,
         border = borderStroke
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -155,7 +161,7 @@ fun DevicePreviewCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = if (isOnline) EmeraldSafe.copy(alpha = 0.14f) else Color(0xFF232938)
+                                color = if (isOnline) EmeraldBg else MidnightDeep
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -178,7 +184,7 @@ fun DevicePreviewCard(
                                         fontWeight = FontWeight.SemiBold,
                                         color = when {
                                             batteryLevel in 0..15 -> CrimsonAlert
-                                            isOnline -> EmeraldSafe
+                                            isOnline -> EmeraldText
                                             else -> TextSecondary
                                         }
                                     )
@@ -280,7 +286,7 @@ fun DevicePreviewCard(
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (effectiveProtectionOn) EmeraldSafe else AmberWarn
+                                color = if (effectiveProtectionOn) EmeraldText else AmberWarn
                             )
                             Text(
                                 text = when {
@@ -301,15 +307,15 @@ fun DevicePreviewCard(
                             enabled = childSetupComplete,
                             onCheckedChange = onToggleProtection,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = MidnightSlate,
+                                checkedThumbColor = Color.White,
                                 checkedTrackColor = EmeraldSafe,
-                                uncheckedThumbColor = AmberWarn,
-                                uncheckedTrackColor = AmberWarn.copy(alpha = 0.22f),
-                                uncheckedBorderColor = AmberWarn.copy(alpha = 0.65f),
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = AmberTrack.copy(alpha = 0.35f),
+                                uncheckedBorderColor = AmberWarn.copy(alpha = 0.45f),
                                 disabledCheckedThumbColor = Color.White,
-                                disabledUncheckedThumbColor = AmberWarn.copy(alpha = 0.7f),
-                                disabledUncheckedTrackColor = AmberWarn.copy(alpha = 0.12f),
-                                disabledUncheckedBorderColor = AmberWarn.copy(alpha = 0.45f)
+                                disabledUncheckedThumbColor = Color.White,
+                                disabledUncheckedTrackColor = AmberTrack.copy(alpha = 0.22f),
+                                disabledUncheckedBorderColor = AmberWarn.copy(alpha = 0.35f)
                             )
                         )
                     }
@@ -380,9 +386,125 @@ fun PhoneMiniatureThumbnail(
                     .padding(1.dp)
                     .size(dotSize)
                     .clip(CircleShape)
-                    .background(if (isOnline) EmeraldSafe else Color(0xFF64748B))
-                    .border(1.5.dp, Color(0xFF151822), CircleShape)
+                    .background(if (isOnline) EmeraldSafe else TextMuted)
+                    .border(1.5.dp, SlateCard, CircleShape)
             )
+        }
+    }
+}
+
+@Composable
+fun HeroPhoneIllustration(
+    profile: ResolvedPhoneProfile,
+    photoBase64: String,
+    isOnline: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val customBitmap = rememberDecodedBase64Bitmap(photoBase64)
+    val palette = profile.finishPalette
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(112.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val baseCy = size.height * 0.80f
+            // Concentric wave halos like the reference Overview hero
+            listOf(
+                Triple(size.width * 0.64f, 36.dp.toPx(), Color(0xFFD6E0FF).copy(alpha = 0.42f)),
+                Triple(size.width * 0.46f, 26.dp.toPx(), Color(0xFFBAC8FF).copy(alpha = 0.48f)),
+                Triple(size.width * 0.30f, 16.dp.toPx(), Color(0xFF94A8FF).copy(alpha = 0.36f))
+            ).forEach { (w, h, color) ->
+                drawOval(
+                    color = color,
+                    topLeft = Offset(cx - w / 2f, baseCy - h / 2f),
+                    size = Size(w, h),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF7484FF).copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(cx, baseCy),
+                    radius = size.width * 0.25f
+                ),
+                topLeft = Offset(cx - size.width * 0.25f, baseCy - 18.dp.toPx()),
+                size = Size(size.width * 0.5f, 36.dp.toPx())
+            )
+        }
+
+        val frameW = 54.dp
+        val frameH = 96.dp
+        Surface(
+            modifier = Modifier.size(width = frameW, height = frameH),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF1E293B),
+            shadowElevation = 8.dp,
+            border = BorderStroke(2.dp, Color(0xFF94A3B8).copy(alpha = 0.6f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(11.dp))
+            ) {
+                if (customBitmap != null) {
+                    Image(
+                        bitmap = customBitmap,
+                        contentDescription = profile.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(palette.screenTopHex),
+                                        Color(palette.screenMidHex),
+                                        Color(palette.screenBottomHex)
+                                    )
+                                )
+                            )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.45f),
+                                            Color.Transparent
+                                        ),
+                                        radius = 120f
+                                    )
+                                )
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 5.dp)
+                        .size(width = 14.dp, height = 3.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF0F172A).copy(alpha = 0.72f))
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isOnline) EmeraldSafe else TextMuted)
+                        .border(1.dp, Color.White, CircleShape)
+                )
+            }
         }
     }
 }

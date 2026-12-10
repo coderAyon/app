@@ -225,7 +225,7 @@ fun EditDeviceSheet(
                                     phoneFinish = palette.id
                                 },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (active) ElectricIndigo.copy(alpha = 0.22f) else Color(0xFF141722),
+                            color = if (active) ElectricIndigo.copy(alpha = 0.14f) else com.example.app.ui.theme.MidnightSlate,
                             border = BorderStroke(
                                 width = if (active) 1.5.dp else 1.dp,
                                 color = if (active) IndigoSoft else SlateBorder
@@ -326,7 +326,7 @@ fun EditDeviceSheet(
                 },
                 enabled = !isSaving && !isProcessingPhoto,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

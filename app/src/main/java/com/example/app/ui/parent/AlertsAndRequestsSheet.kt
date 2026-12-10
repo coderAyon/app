@@ -67,6 +67,7 @@ import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.EmeraldText
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
@@ -125,7 +126,7 @@ fun AlertsAndRequestsSheet(
                 Text(
                     text = "Limit Extend Requests",
                     style = MaterialTheme.typography.titleMedium,
-                    color = EmeraldSafe
+                    color = EmeraldText
                 )
                 pendingRequests.forEach { req ->
                     key(req.id) {
@@ -202,7 +203,7 @@ fun AlertsAndRequestsSheet(
                                         onClick = { onRespondToRequest(req, true) },
                                         enabled = !isProcessing,
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = androidx.compose.ui.graphics.Color.White),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Accept", fontWeight = FontWeight.Bold)

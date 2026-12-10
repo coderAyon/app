@@ -149,14 +149,14 @@ fun PairChildSheet(
                         Text(
                             text = errorMessage ?: "Unable to generate pairing QR code.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFCA5A5),
+                            color = CrimsonAlert,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = onRegenerate,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -209,7 +209,7 @@ fun PairChildSheet(
                                 "Code expired — regenerate below"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (remaining > 0L) EmeraldSafe else Color(0xFFEF4444)
+                            color = if (remaining > 0L) EmeraldSafe else CrimsonAlert
                         )
                     }
                 }
@@ -331,7 +331,7 @@ fun PairChildSheet(
                     Button(
                         onClick = onRegenerate,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(

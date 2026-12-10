@@ -103,7 +103,7 @@ fun CircularGauge(
 
                 // Speedometer base track
                 drawArc(
-                    color = SlateBorder.copy(alpha = 0.45f),
+                    color = SlateBorder.copy(alpha = 0.7f),
                     startAngle = 135f,
                     sweepAngle = 270f,
                     useCenter = false,
@@ -119,14 +119,14 @@ fun CircularGauge(
                     val deg = 135f + (270f * frac)
                     val rad = (deg * PI / 180.0)
                     val isMajor = i % 5 == 0
-                    val innerR = (ringRadius - strokePx * if (isMajor) 1.35f else 1.05f).coerceAtLeast(4f)
-                    val outerR = (ringRadius - strokePx * 0.68f).coerceAtLeast(4f)
+                    val innerR = (ringRadius - strokePx * if (isMajor) 1.32f else 1.05f).coerceAtLeast(4f)
+                    val outerR = (ringRadius - strokePx * 0.7f).coerceAtLeast(4f)
                     val tickActive = frac <= effectiveProgress && effectiveProgress > 0.005f
                     drawLine(
                         color = if (tickActive) {
-                            animatedEnd.copy(alpha = if (isMajor) 0.95f else 0.72f)
+                            animatedEnd.copy(alpha = if (isMajor) 0.9f else 0.65f)
                         } else {
-                            SlateBorder.copy(alpha = if (isMajor) 0.65f else 0.35f)
+                            SlateBorder.copy(alpha = if (isMajor) 0.75f else 0.42f)
                         },
                         start = Offset(
                             center.x + (innerR * cos(rad)).toFloat(),
@@ -136,7 +136,7 @@ fun CircularGauge(
                             center.x + (outerR * cos(rad)).toFloat(),
                             center.y + (outerR * sin(rad)).toFloat()
                         ),
-                        strokeWidth = if (isMajor) 2.2.dp.toPx() else 1.3.dp.toPx(),
+                        strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
@@ -169,14 +169,14 @@ fun CircularGauge(
                     center.y + ((ringRadius - strokePx * 1.45f).coerceAtLeast(4f) * sin(pointerRad)).toFloat()
                 )
                 drawLine(
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = animatedEnd.copy(alpha = 0.85f),
                     start = needleInner,
                     end = needleOuter,
                     strokeWidth = 2.6.dp.toPx(),
                     cap = StrokeCap.Round
                 )
                 drawCircle(
-                    color = if (effectiveProgress > 0.01f) animatedEnd else animatedStart.copy(alpha = 0.7f),
+                    color = if (effectiveProgress > 0.01f) animatedEnd else animatedStart.copy(alpha = 0.75f),
                     radius = (strokePx * 0.38f).coerceAtLeast(3f),
                     center = needleOuter
                 )

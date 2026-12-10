@@ -62,7 +62,7 @@ fun RoleSelectionScreen(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        IndigoBright.copy(alpha = 0.28f),
+                        IndigoBright.copy(alpha = 0.12f),
                         MidnightSlate,
                         MidnightDeep
                     )
@@ -181,6 +181,7 @@ private fun MinimalRoleCard(
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         color = SlateCard,
+        shadowElevation = 2.dp,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(

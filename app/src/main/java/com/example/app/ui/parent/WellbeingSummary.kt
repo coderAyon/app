@@ -55,34 +55,43 @@ import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.ManagedAppIcon
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.EmeraldText
 import com.example.app.ui.theme.IndigoBright
 import com.example.app.ui.theme.IndigoSoft
+import com.example.app.ui.theme.IndigoTintBg
+import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.SlateCardElevated
+import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
-private val usageColors = listOf(IndigoSoft, EmeraldSafe, Color(0xFFFFB49C))
+private val usageColors = listOf(ElectricIndigo, EmeraldSafe, Color(0xFFF59E0B))
 
-private enum class WellbeingDetail(val label: String) {
+internal enum class WellbeingDetail(val label: String) {
     SCREEN_TIME("Screen Time"),
     REELS("Reels")
 }
 
-private data class ReelsUsage(val label: String, val count: Int, val limit: Int?, val packageName: String? = null) {
+internal data class ReelsUsage(val label: String, val count: Int, val limit: Int?, val packageName: String? = null) {
     val progress: Float get() = limit?.let { (count.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
     val color: Color get() = when {
         progress >= 1f -> CrimsonAlert
         progress >= 0.75f -> AmberWarn
-        else -> IndigoSoft
+        else -> ElectricIndigo
     }
 }
 
 @Composable
-internal fun WellbeingSummary(child: ChildDeviceDashboardState) {
+internal fun WellbeingSummary(
+    child: ChildDeviceDashboardState,
+    openDetail: WellbeingDetail?,
+    onOpenDetailChange: (WellbeingDetail?) -> Unit
+) {
     val policy = child.policy
-    var openDetail by rememberSaveable(policy.childDeviceId) { mutableStateOf<WellbeingDetail?>(null) }
     val globalReels = ReelsUsage(
         label = "Daily Reels",
         count = child.dailyReelsCount,
@@ -110,60 +119,58 @@ internal fun WellbeingSummary(child: ChildDeviceDashboardState) {
         else -> 14_400_000f
     }
     val scoreColor = when {
-        child.wellbeingScore >= 80 -> EmeraldSafe
+        child.wellbeingScore >= 80 -> EmeraldText
         child.wellbeingScore >= 55 -> AmberWarn
         else -> CrimsonAlert
     }
 
-    GuardianCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Today’s Wellbeing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (policy.isEffectiveProtectionOn() && child.lastTelemetryAt > 0L) {
-                Text(
-                    text = "Score ${child.wellbeingScore}",
-                    modifier = Modifier.clip(CircleShape).background(scoreColor.copy(alpha = 0.13f))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scoreColor
-                )
-            }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            val dialSize = ((maxWidth - 8.dp) / 2).coerceAtMost(126.dp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularGauge(
-                    progress = reels.progress,
-                    primaryValue = reels.count.toString(),
-                    secondaryValue = reels.limit?.let { "/ $it Reels" } ?: "No limit",
-                    title = reels.label,
-                    accentStart = reels.color,
-                    accentEnd = reels.color,
-                    size = dialSize,
-                    strokeWidth = 9.dp,
-                    replayTrigger = policy.childDeviceId,
-                    modifier = Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
-                        .clickable(role = Role.Button, onClickLabel = "Open Reels details") {
-                            openDetail = WellbeingDetail.REELS
-                        }
-                        .padding(bottom = 4.dp)
-                )
-                CircularGauge(
-                    progress = child.totalScreenTimeMs / timeScale,
-                    primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
-                    secondaryValue = "Today total",
-                    title = WellbeingDetail.SCREEN_TIME.label,
-                    accentStart = IndigoBright,
-                    accentEnd = EmeraldSafe,
-                    size = dialSize,
-                    strokeWidth = 9.dp,
-                    replayTrigger = policy.childDeviceId,
-                    modifier = Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
-                        .clickable(role = Role.Button, onClickLabel = "Open screen time details") {
-                            openDetail = WellbeingDetail.SCREEN_TIME
-                        }
-                        .padding(bottom = 4.dp)
-                )
-            }
+    // Airy side-by-side circular gauges without heavy dark outer frame, matching reference Overview
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 4.dp)
+    ) {
+        val dialSize = ((maxWidth - 16.dp) / 2).coerceAtMost(134.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularGauge(
+                progress = reels.progress,
+                primaryValue = reels.count.toString(),
+                secondaryValue = reels.limit?.let { "/ $it Reels" } ?: "No limit",
+                title = reels.label,
+                accentStart = IndigoBright,
+                accentEnd = ElectricIndigo,
+                size = dialSize,
+                strokeWidth = 10.dp,
+                replayTrigger = policy.childDeviceId,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button, onClickLabel = "Open Reels details") {
+                        onOpenDetailChange(WellbeingDetail.REELS)
+                    }
+                    .padding(vertical = 4.dp)
+            )
+            CircularGauge(
+                progress = child.totalScreenTimeMs / timeScale,
+                primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
+                secondaryValue = "Today total",
+                title = WellbeingDetail.SCREEN_TIME.label,
+                accentStart = IndigoBright,
+                accentEnd = ElectricIndigo,
+                size = dialSize,
+                strokeWidth = 10.dp,
+                replayTrigger = policy.childDeviceId,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button, onClickLabel = "Open screen time details") {
+                        onOpenDetailChange(WellbeingDetail.SCREEN_TIME)
+                    }
+                    .padding(vertical = 4.dp)
+            )
         }
     }
 
@@ -174,8 +181,8 @@ internal fun WellbeingSummary(child: ChildDeviceDashboardState) {
             globalReels = globalReels,
             perAppReels = perAppReels,
             scoreColor = scoreColor,
-            onSelect = { openDetail = it },
-            onDismiss = { openDetail = null }
+            onSelect = { onOpenDetailChange(it) },
+            onDismiss = { onOpenDetailChange(null) }
         )
     }
 }
@@ -203,14 +210,14 @@ private fun WellbeingDetailsSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Wellbeing details", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                Text("Wellbeing details", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                 IconButton(onClick = {
                     sheetScope.launch {
                         sheetState.hide()
                         onDismiss()
                     }
                 }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close wellbeing details")
+                    Icon(Icons.Rounded.Close, contentDescription = "Close wellbeing details", tint = TextSecondary)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -229,7 +236,7 @@ private fun WellbeingDetailsSheet(
                         WellbeingDetail.REELS -> {
                             ReelsUsageRow(globalReels)
                             if (perAppReels.isNotEmpty()) {
-                                Text("App limits", style = MaterialTheme.typography.titleMedium)
+                                Text("App limits", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 perAppReels.forEach { ReelsUsageRow(it) }
                             }
                         }
@@ -249,10 +256,14 @@ private fun ScreenTimeDetails(child: ChildDeviceDashboardState, scoreColor: Colo
             .take(3)
     }
     val policy = child.policy
-    Surface(shape = MaterialTheme.shapes.large, color = SlateCardElevated) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = SlateCardElevated,
+        border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder)
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xFF2B3050), SlateCardElevated)))
+                .background(Brush.verticalGradient(listOf(IndigoTintBg, SlateCardElevated)))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -260,14 +271,16 @@ private fun ScreenTimeDetails(child: ChildDeviceDashboardState, scoreColor: Colo
                 Column(Modifier.weight(1f)) {
                     Text(
                         Formatters.formatDurationMs(child.totalScreenTimeMs),
-                        style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum")
+                        style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+                        color = TextPrimary
                     )
                     Text("Total screen time today", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                 }
                 if (policy.isEffectiveProtectionOn() && child.lastTelemetryAt > 0L) {
                     Text(
                         text = "${child.wellbeingScore} · ${WellbeingScorer.statusLabel(child.wellbeingScore)}",
-                        modifier = Modifier.clip(CircleShape).background(scoreColor.copy(alpha = 0.13f))
+                        modifier = Modifier.clip(CircleShape)
+                            .background(if (child.wellbeingScore >= 80) EmeraldBg else scoreColor.copy(alpha = 0.14f))
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = scoreColor
@@ -277,7 +290,7 @@ private fun ScreenTimeDetails(child: ChildDeviceDashboardState, scoreColor: Colo
             if (topApps.isNotEmpty()) {
                 val total = maxOf(child.totalScreenTimeMs, topApps.sumOf { it.value }, 1L).toFloat()
                 Canvas(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape)) {
-                    drawRect(SlateCard)
+                    drawRect(SlateBorder.copy(alpha = 0.5f))
                     var left = 0f
                     topApps.forEachIndexed { index, app ->
                         val width = size.width * (app.value / total)
@@ -294,7 +307,7 @@ private fun ScreenTimeDetails(child: ChildDeviceDashboardState, scoreColor: Colo
                         ManagedAppIcon(app.key, size = 27.dp)
                         Text(
                             appLabel(child, app.key), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                            color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             Formatters.formatDurationMs(app.value),
@@ -319,7 +332,11 @@ private fun ScreenTimeDetails(child: ChildDeviceDashboardState, scoreColor: Colo
 
 @Composable
 private fun ReelsUsageRow(usage: ReelsUsage) {
-    Surface(shape = MaterialTheme.shapes.medium, color = SlateCardElevated) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = SlateCardElevated,
+        border = androidx.compose.foundation.BorderStroke(1.dp, SlateBorder)
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)

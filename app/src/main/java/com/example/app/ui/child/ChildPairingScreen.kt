@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.ui.components.GuardianCard
+import com.example.app.ui.theme.AmberWarn
+import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldSafe
@@ -287,7 +289,7 @@ fun ChildPairingScreen(
                             "Invite URL must include ?code=123456"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (urlExtractedCode != null) EmeraldSafe else Color(0xFFF59E0B)
+                        color = if (urlExtractedCode != null) EmeraldSafe else AmberWarn
                     )
                 }
 
@@ -331,7 +333,7 @@ fun ChildPairingScreen(
                         Text(
                             text = uiState.pairingError,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFCA5A5)
+                            color = CrimsonAlert
                         )
                     }
                 }
@@ -342,7 +344,7 @@ fun ChildPairingScreen(
                     onClick = { onPairSubmitted(effectivePayload) },
                     enabled = effectivePayload.isNotBlank() && !uiState.isPairingLoading,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="midnight_slate">#FF101521</color>
-    <color name="midnight_surface">#FF191F2E</color>
-    <color name="electric_indigo">#FF5155C8</color>
-    <color name="emerald_safe">#FF55D6AC</color>
-    <color name="crimson_alert">#FFFF838E</color>
-    <color name="slate_text">#FFF3F5FD</color>
+    <color name="midnight_slate">#FFF4F7FE</color>
+    <color name="midnight_surface">#FFFFFFFF</color>
+    <color name="electric_indigo">#FF4F5BFF</color>
+    <color name="emerald_safe">#FF10B981</color>
+    <color name="crimson_alert">#FFEF4444</color>
+    <color name="slate_text">#FF111827</color>
 </resources>
