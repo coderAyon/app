@@ -8,7 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -118,7 +120,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import kotlin.math.absoluteValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -302,7 +306,12 @@ fun ParentDashboardScreen(
             ) {
                 androidx.compose.animation.AnimatedContent(
                     targetState = if (activeChild == null) 0 else selectedTab,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                    transitionSpec = {
+                        val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (fadeIn(tween(240, easing = ease)) +
+                            slideInVertically(tween(240, easing = ease)) { it / 6 }) togetherWith
+                            fadeOut(tween(130))
+                    },
                     label = "dashboardHeaderTransition"
                 ) { headerTab ->
                     Column(
@@ -741,9 +750,9 @@ fun ParentDashboardScreen(
                         initialPage = selectedTab.coerceIn(0, 2),
                         pageCount = { 3 }
                     )
-                    LaunchedEffect(pagerState.currentPage) {
-                        if (selectedTab != pagerState.currentPage) {
-                            selectedTab = pagerState.currentPage
+                    LaunchedEffect(pagerState.settledPage) {
+                        if (selectedTab != pagerState.settledPage) {
+                            selectedTab = pagerState.settledPage
                         }
                     }
                     LaunchedEffect(selectedTab) {
@@ -751,7 +760,10 @@ fun ParentDashboardScreen(
                         if (pagerState.currentPage != targetPage) {
                             pagerState.animateScrollToPage(
                                 page = targetPage,
-                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                animationSpec = spring(
+                                    dampingRatio = 0.88f,
+                                    stiffness = 360f
+                                )
                             )
                         }
                     }
@@ -760,54 +772,69 @@ fun ParentDashboardScreen(
                         beyondViewportPageCount = 2,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
-                        when (page) {
-                            0 -> OverviewTab(
-                                child = activeChild,
-                                allDevices = uiState.pairedDevices,
-                                sevenDayLogs = uiState.sevenDayLogs,
-                                pendingBonusRequests = uiState.pendingBonusRequests,
-                                processingBonusRequestIds = uiState.processingBonusRequestIds,
-                                replayKey = overviewReplayTick,
-                                onSelectChild = onSelectChild,
-                                onEditDevice = onOpenEditDevice,
-                                onOpenAllDevices = onOpenAllDevicesSheet,
-                                onRespondToBonusRequest = onRespondToBonusRequest,
-                                onInspectBonusRequest = onInspectExtendRequest,
-                                onToggleDeviceLock = onToggleDeviceLock,
-                                onToggleStudyMode = onToggleStudyMode,
-                                onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
-                                onToggleSafeBrowsing = { enabled ->
-                                    onUpdateDnsShield(
-                                        enabled,
-                                        activeChild.policy.blockSocialWeb,
-                                        if (enabled) true else activeChild.policy.blockAdultDomains,
-                                        activeChild.policy.blockedDomains
-                                    )
-                                },
-                                onToggleDoomscrollGuard = onToggleDoomscrollGuard,
-                                onToggleProtection = onToggleProtection,
-                                onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
-                                onToggleBlockPowerMenu = onToggleBlockPowerMenu,
-                                isParentTamperGuardReady = isParentTamperGuardReady,
-                                onOpenParentTamperGuard = {
-                                    refreshParentTamperPermissions()
-                                    showTamperGuardDialog = true
-                                },
-                                onOpenSchedules = onOpenSchedulesSheet
-                            )
-                            1 -> SocialControlTab(
-                                child = activeChild,
-                                onApplyReelsLimit = onApplyReelsLimit,
-                                onSetAppReelsLimit = onSetAppReelsLimit,
-                                onToggleAppLock = onToggleAppLock
-                            )
-                            2 -> NetworkMonitorTab(
-                                child = activeChild,
-                                onToggleInternetKillSwitch = onToggleInternetKillSwitch,
-                                onUpdateDnsShield = onUpdateDnsShield,
-                                onAddBlockedDomain = onAddBlockedDomain,
-                                onRemoveBlockedDomain = onRemoveBlockedDomain
-                            )
+                        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                            .absoluteValue
+                            .coerceIn(0f, 1f)
+                        val pageAlpha = 1f - (0.28f * pageOffset)
+                        val pageScale = 1f - (0.038f * pageOffset)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = pageAlpha
+                                    scaleX = pageScale
+                                    scaleY = pageScale
+                                }
+                        ) {
+                            when (page) {
+                                0 -> OverviewTab(
+                                    child = activeChild,
+                                    allDevices = uiState.pairedDevices,
+                                    sevenDayLogs = uiState.sevenDayLogs,
+                                    pendingBonusRequests = uiState.pendingBonusRequests,
+                                    processingBonusRequestIds = uiState.processingBonusRequestIds,
+                                    replayKey = overviewReplayTick,
+                                    onSelectChild = onSelectChild,
+                                    onEditDevice = onOpenEditDevice,
+                                    onOpenAllDevices = onOpenAllDevicesSheet,
+                                    onRespondToBonusRequest = onRespondToBonusRequest,
+                                    onInspectBonusRequest = onInspectExtendRequest,
+                                    onToggleDeviceLock = onToggleDeviceLock,
+                                    onToggleStudyMode = onToggleStudyMode,
+                                    onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
+                                    onToggleSafeBrowsing = { enabled ->
+                                        onUpdateDnsShield(
+                                            enabled,
+                                            activeChild.policy.blockSocialWeb,
+                                            if (enabled) true else activeChild.policy.blockAdultDomains,
+                                            activeChild.policy.blockedDomains
+                                        )
+                                    },
+                                    onToggleDoomscrollGuard = onToggleDoomscrollGuard,
+                                    onToggleProtection = onToggleProtection,
+                                    onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
+                                    onToggleBlockPowerMenu = onToggleBlockPowerMenu,
+                                    isParentTamperGuardReady = isParentTamperGuardReady,
+                                    onOpenParentTamperGuard = {
+                                        refreshParentTamperPermissions()
+                                        showTamperGuardDialog = true
+                                    },
+                                    onOpenSchedules = onOpenSchedulesSheet
+                                )
+                                1 -> SocialControlTab(
+                                    child = activeChild,
+                                    onApplyReelsLimit = onApplyReelsLimit,
+                                    onSetAppReelsLimit = onSetAppReelsLimit,
+                                    onToggleAppLock = onToggleAppLock
+                                )
+                                2 -> NetworkMonitorTab(
+                                    child = activeChild,
+                                    onToggleInternetKillSwitch = onToggleInternetKillSwitch,
+                                    onUpdateDnsShield = onUpdateDnsShield,
+                                    onAddBlockedDomain = onAddBlockedDomain,
+                                    onRemoveBlockedDomain = onRemoveBlockedDomain
+                                )
+                            }
                         }
                     }
                 }

@@ -140,17 +140,12 @@ fun NetworkMonitorTab(
         item(key = "networkSummaryCard") {
             GuardianCard(borderColor = ElectricIndigo.copy(alpha = 0.5f)) {
                 Text(
-                    text = "Today's Network Consumption",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Wi-Fi & Mobile data usage",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    text = "Network Usage",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -378,7 +373,7 @@ fun NetworkMonitorTab(
 
         item(key = "appWiseHeader") {
             Text(
-                text = "App-Wise Data & Internet Kill-Switches",
+                text = "App Data & Kill-Switches",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 4.dp)
             )

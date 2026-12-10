@@ -406,7 +406,7 @@ fun OverviewTab(
             }
         }
 
-        // Live active app slim strip
+        // Clean active app status bar
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = SlateCard,
@@ -416,51 +416,45 @@ fun OverviewTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val protectionActive = policy.isEffectiveProtectionOn()
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background((if (protectionActive) ElectricIndigo else AmberWarn).copy(alpha = 0.18f)),
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background((if (protectionActive) ElectricIndigo else AmberWarn).copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
                         tint = if (protectionActive) IndigoSoft else AmberWarn,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (protectionActive) "ACTIVE APP" else "CONNECTION & TELEMETRY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (protectionActive) IndigoSoft else AmberWarn
-                    )
-                    Text(
-                        text = when {
-                            !policy.childSetupComplete -> "Allow Permissions on Child"
-                            !policy.protectionEnabled -> "Protection Paused • Not monitoring"
-                            else -> child.presence.activeAppName.ifBlank { "Idle" }
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = when {
+                        !policy.childSetupComplete -> "Setup pending on child"
+                        !policy.protectionEnabled -> "Monitoring paused"
+                        else -> "Now: ${child.presence.activeAppName.ifBlank { "Idle" }}"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (protectionActive) TextPrimary else AmberWarn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 if (protectionActive && child.presence.batteryLevel >= 0) {
                     Text(
                         text = "${child.presence.batteryLevel}%",
-                        style = MaterialTheme.typography.titleSmall.copy(
+                        style = MaterialTheme.typography.labelMedium.copy(
                             fontFeatureSettings = "tnum"
                         ),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (child.presence.batteryLevel <= 15) CrimsonAlert else EmeraldSafe
                     )
                 }
@@ -477,7 +471,7 @@ fun OverviewTab(
 
         val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
         Text(
-            text = "Quick Guards",
+            text = "Controls",
             style = MaterialTheme.typography.labelLarge,
             color = TextSecondary,
             modifier = Modifier.padding(top = 2.dp, start = 2.dp)
@@ -491,25 +485,25 @@ fun OverviewTab(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 CompactControlRow(
-                    title = "Instant Phone Lock",
-                    subtitle = if (policy.isDeviceLocked) "PIN lock screen active" else "Lock device remotely",
+                    title = "Phone Lock",
+                    subtitle = if (policy.isDeviceLocked) "Locked" else "Off",
                     icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                     checked = policy.isDeviceLocked,
                     activeColor = CrimsonAlert,
                     onCheckedChange = onToggleDeviceLock
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
                     title = "Study Mode",
                     subtitle = when {
                         policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
-                            "${policy.studyModeBlockedPackages.size} selected app(s) paused • Tap to edit"
+                            "${policy.studyModeBlockedPackages.size} apps paused"
                         policy.studyModeEnabled ->
-                            "All social apps paused • Tap to customize"
+                            "Active"
                         policy.studyModeBlockedPackages.isNotEmpty() ->
-                            "${policy.studyModeBlockedPackages.size} app(s) ready • Tap to select"
+                            "${policy.studyModeBlockedPackages.size} apps selected"
                         else ->
-                            "Tap to select apps for Study Mode"
+                            "Select apps"
                     },
                     icon = Icons.AutoMirrored.Rounded.MenuBook,
                     checked = policy.studyModeEnabled,
@@ -523,22 +517,22 @@ fun OverviewTab(
                         }
                     }
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
                     title = "Cut Social Internet",
-                    subtitle = if (policy.cutAllSocialInternet) "VPN dropping social data" else "Drop Wi-Fi/data for social",
+                    subtitle = if (policy.cutAllSocialInternet) "Blocked" else "Off",
                     icon = Icons.Rounded.PublicOff,
                     checked = policy.cutAllSocialInternet,
                     activeColor = AmberWarn,
                     onCheckedChange = onToggleCutAllSocialInternet
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
                     title = "Safe Browsing",
                     subtitle = when {
-                        policy.blockSocialWeb -> "Safe filter + social web active"
-                        safeBrowsingOn -> "Web & browser guard active"
-                        else -> "Protect browsers & search"
+                        policy.blockSocialWeb -> "Safe + Social"
+                        safeBrowsingOn -> "On"
+                        else -> "Off"
                     },
                     icon = Icons.Rounded.Search,
                     checked = safeBrowsingOn,
@@ -549,7 +543,7 @@ fun OverviewTab(
         }
 
         Text(
-            text = "Smart Defense & Routines",
+            text = "Security & Schedules",
             style = MaterialTheme.typography.labelLarge,
             color = TextSecondary,
             modifier = Modifier.padding(top = 2.dp, start = 2.dp)
@@ -563,32 +557,32 @@ fun OverviewTab(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 CompactControlRow(
-                    title = "Doomscroll Cool-Down",
-                    subtitle = "5m break after 20 rapid Reels",
+                    title = "Doomscroll Guard",
+                    subtitle = if (policy.doomscrollGuardEnabled) "Break at 20 Reels" else "Off",
                     icon = Icons.Rounded.Speed,
                     checked = policy.doomscrollGuardEnabled,
                     activeColor = EmeraldSafe,
                     onCheckedChange = onToggleDoomscrollGuard
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
-                    title = "Shield PIN After Restart",
-                    subtitle = if (policy.requirePinAfterBoot) "PIN locked on boot" else "Require PIN after reboot",
+                    title = "Boot PIN Lock",
+                    subtitle = if (policy.requirePinAfterBoot) "On restart" else "Off",
                     icon = Icons.Rounded.RestartAlt,
                     checked = policy.requirePinAfterBoot,
                     activeColor = IndigoSoft,
                     onCheckedChange = onToggleRequirePinAfterBoot
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
                 CompactControlRow(
-                    title = "Power Menu PIN Guard",
-                    subtitle = if (policy.blockPowerMenu) "Power/Restart PIN protected" else "Block unapproved power off",
+                    title = "Power Menu Lock",
+                    subtitle = if (policy.blockPowerMenu) "PIN required" else "Off",
                     icon = Icons.Rounded.PowerSettingsNew,
                     checked = policy.blockPowerMenu,
                     activeColor = AmberWarn,
                     onCheckedChange = onToggleBlockPowerMenu
                 )
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
 
                 val enabledSchedules = policy.schedules.count { it.enabled }
                 Row(
@@ -615,7 +609,7 @@ fun OverviewTab(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Bedtime & Study Schedules",
+                            text = "Schedules",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -623,7 +617,7 @@ fun OverviewTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (enabledSchedules > 0) "$enabledSchedules routine(s) active" else "Sleep lock & focus hours",
+                            text = if (enabledSchedules > 0) "$enabledSchedules active" else "Bedtime & focus",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -638,7 +632,7 @@ fun OverviewTab(
                     )
                 }
 
-                HorizontalDivider(color = SlateBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.35f), modifier = Modifier.padding(horizontal = 12.dp))
 
                 val guardAccent = if (isParentTamperGuardReady) EmeraldSafe else AmberWarn
                 Row(
@@ -665,7 +659,7 @@ fun OverviewTab(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Uninstall & Clear Data Guard",
+                            text = "Uninstall PIN Guard",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -673,11 +667,7 @@ fun OverviewTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isParentTamperGuardReady) {
-                                "Parent phone protected in App Manager & Launcher"
-                            } else {
-                                "Tap to lock Uninstall & Clear Data with PIN"
-                            },
+                            text = if (isParentTamperGuardReady) "Protected" else "Tap to setup",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,

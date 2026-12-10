@@ -213,18 +213,29 @@ fun DevicePreviewCard(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    SpecInfoRow(label = "Product name", value = profile.productName)
-                    SpecInfoRow(label = "Model name", value = profile.modelName)
-                    SpecInfoRow(
-                        label = "Device ID",
-                        value = "${profile.shortShieldId} • ${profile.androidVersionLabel}"
-                    )
+                    val cleanHardwareSummary = buildList {
+                        val modelLabel = profile.modelName.takeIf {
+                            it.isNotBlank() && !it.equals(profile.productName, ignoreCase = true)
+                        } ?: profile.productName
+                        if (modelLabel.isNotBlank()) add(modelLabel)
+                        if (profile.androidVersionLabel.isNotBlank()) add(profile.androidVersionLabel)
+                        if (profile.shortShieldId.isNotBlank()) add(profile.shortShieldId)
+                    }.joinToString(" • ")
+                    if (cleanHardwareSummary.isNotBlank()) {
+                        Text(
+                            text = cleanHardwareSummary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
             if (!childSetupComplete || onToggleProtection != null) {
                 HorizontalDivider(
-                    color = SlateBorder.copy(alpha = 0.55f),
+                    color = SlateBorder.copy(alpha = 0.4f),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 val rowCanToggle = childSetupComplete && onToggleProtection != null
@@ -238,7 +249,7 @@ fun DevicePreviewCard(
                                 Modifier
                             }
                         )
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -264,7 +275,7 @@ fun DevicePreviewCard(
                                 text = when {
                                     !childSetupComplete -> "Allow permission from child"
                                     protectionEnabled -> "Protection ON"
-                                    else -> "Protection OFF (Paused)"
+                                    else -> "Protection Paused"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
@@ -272,9 +283,9 @@ fun DevicePreviewCard(
                             )
                             Text(
                                 text = when {
-                                    !childSetupComplete -> "Allow permissions & slide to activate on child"
-                                    protectionEnabled -> "All locks, limits & filters active"
-                                    else -> "Device stays linked • guards temporarily off"
+                                    !childSetupComplete -> "Grant permissions & slide on child"
+                                    protectionEnabled -> "Active"
+                                    else -> "Linked • guards paused"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
@@ -304,35 +315,6 @@ fun DevicePreviewCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SpecInfoRow(
-    label: String,
-    value: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(104.dp)
-        )
-        Text(
-            text = value,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color(0xFFE2E8F0),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
     }
 }
 
