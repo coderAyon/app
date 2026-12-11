@@ -52,11 +52,12 @@ fun SevenDayTrendCard(
     reelsLimit: Int,
     todayReelsFallback: Int,
     todayScreenTimeFallback: Long,
-    todayDateKey: String
+    todayDateKey: String,
+    dateKeys: List<String>? = null
 ) {
     var mode by rememberSaveable { mutableIntStateOf(0) } // 0 = Reels, 1 = Screen Time (mins)
 
-    val displayPoints = remember(logs, todayReelsFallback, todayScreenTimeFallback, todayDateKey) {
+    val displayPoints = remember(logs, todayReelsFallback, todayScreenTimeFallback, todayDateKey, dateKeys) {
         val merged = logs.map { pt ->
             if (pt.date == todayDateKey) {
                 pt.copy(
@@ -67,7 +68,7 @@ fun SevenDayTrendCard(
                 pt
             }
         }.toMutableList()
-        if (merged.none { it.date == todayDateKey }) {
+        if (dateKeys == null && merged.none { it.date == todayDateKey }) {
             merged.add(
                 DailyLogPoint(
                     date = todayDateKey,
@@ -77,7 +78,12 @@ fun SevenDayTrendCard(
                 )
             )
         }
-        merged.sortedBy { it.date }.takeLast(7)
+        if (dateKeys != null) {
+            val byDate = merged.associateBy { it.date }
+            dateKeys.map { it to byDate[it] }
+        } else {
+            merged.sortedBy { it.date }.takeLast(7).map { it.date to it }
+        }
     }
 
     GuardianCard {
@@ -117,31 +123,31 @@ fun SevenDayTrendCard(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        val values = displayPoints.map { pt ->
-            if (mode == 0) pt.dailyReelsCount.toFloat()
-            else (pt.totalScreenTimeMs / 60_000f)
+        val values = displayPoints.map { (_, point) ->
+            point?.let { if (mode == 0) it.dailyReelsCount.toFloat() else it.totalScreenTimeMs / 60_000f }
         }
+        val maxValue = values.filterNotNull().maxOrNull()
         val maxVal = if (mode == 0) {
-            maxOf(if (reelsLimit > 0) reelsLimit.toFloat() else 0f, values.maxOrNull() ?: 10f, 10f)
+            maxOf(reelsLimit.toFloat(), maxValue ?: 10f, 10f)
         } else {
-            maxOf(values.maxOrNull() ?: 60f, 60f)
+            maxOf(maxValue ?: 60f, 60f)
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            displayPoints.forEachIndexed { index, pt ->
-                val raw = values[index]
-                val labelText = if (mode == 0) {
-                    "${pt.dailyReelsCount.coerceAtLeast(0)}"
-                } else {
-                    "${(pt.totalScreenTimeMs.coerceAtLeast(0L) / 60_000L)}m"
+            displayPoints.forEach { (_, point) ->
+                val labelText = when {
+                    point == null -> "—"
+                    mode == 0 -> point.dailyReelsCount.coerceAtLeast(0).toString()
+                    else -> "${point.totalScreenTimeMs.coerceAtLeast(0L) / 60_000L}m"
                 }
                 Text(
                     text = labelText,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (mode == 0 && reelsLimit > 0 && pt.dailyReelsCount >= reelsLimit) CrimsonAlert else TextSecondary,
+                    color = if (mode == 0 && reelsLimit > 0 && point != null && point.dailyReelsCount >= reelsLimit)
+                        CrimsonAlert else TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -177,8 +183,9 @@ fun SevenDayTrendCard(
                 )
             }
 
-            displayPoints.forEachIndexed { index, pt ->
+            displayPoints.forEachIndexed { index, (_, point) ->
                 val value = values[index]
+                if (value == null || point == null) return@forEachIndexed
                 val fraction = (value / maxVal).coerceIn(0.04f, 1f)
                 val barHeight = size.height * fraction
                 val x = index * slotWidth + (slotWidth - barWidth) / 2f
@@ -191,7 +198,7 @@ fun SevenDayTrendCard(
                     cornerRadius = corner
                 )
 
-                val barBrush = if (mode == 0 && reelsLimit > 0 && pt.dailyReelsCount >= reelsLimit) {
+                val barBrush = if (mode == 0 && reelsLimit > 0 && point.dailyReelsCount >= reelsLimit) {
                     Brush.verticalGradient(listOf(CrimsonAlert, Color(0xFFF87171)))
                 } else if (mode == 0) {
                     Brush.verticalGradient(listOf(IndigoBright, ElectricIndigo))
@@ -214,9 +221,9 @@ fun SevenDayTrendCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            displayPoints.forEach { pt ->
+            displayPoints.forEach { (dateKey, _) ->
                 Text(
-                    text = formatShortDay(pt.date),
+                    text = formatShortDay(dateKey),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,

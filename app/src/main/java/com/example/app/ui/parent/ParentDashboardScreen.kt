@@ -8,7 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -89,9 +89,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -120,8 +117,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -564,44 +563,57 @@ fun ParentDashboardScreen(
         },
         bottomBar = {
             if (uiState.selectedChild != null) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = SlateBorder)
-                    NavigationBar(containerColor = SlateCard, tonalElevation = 0.dp) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = ElectricIndigo,
-                            selectedTextColor = ElectricIndigo,
-                            indicatorColor = IndigoTintBg,
-                            unselectedIconColor = TextSecondary,
-                            unselectedTextColor = TextSecondary
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 0,
-                            onClick = { selectTab(0) },
-                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                            label = { Text("Overview", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 1,
-                            onClick = { selectTab(1) },
-                            icon = { Icon(Icons.Rounded.GridView, contentDescription = null) },
-                            label = { Text("Controls", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 2,
-                            onClick = { selectTab(2) },
-                            icon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
-                            label = { Text("Social & Reels", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 3,
-                            onClick = { selectTab(3) },
-                            icon = { Icon(Icons.Rounded.BarChart, contentDescription = null) },
-                            label = { Text("Network & Data", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                            colors = navColors
-                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = SlateCard.copy(alpha = 0.98f),
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.85f)),
+                        modifier = Modifier
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FloatingNavTabItem(
+                                label = "Overview",
+                                icon = Icons.Rounded.Home,
+                                selected = selectedTab == 0,
+                                onClick = { selectTab(0) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FloatingNavTabItem(
+                                label = "Controls",
+                                icon = Icons.Rounded.GridView,
+                                selected = selectedTab == 1,
+                                onClick = { selectTab(1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FloatingNavTabItem(
+                                label = "Social & Reels",
+                                icon = Icons.Rounded.PlayCircle,
+                                selected = selectedTab == 2,
+                                onClick = { selectTab(2) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FloatingNavTabItem(
+                                label = "Network & Data",
+                                icon = Icons.Rounded.BarChart,
+                                selected = selectedTab == 3,
+                                onClick = { selectTab(3) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -649,7 +661,8 @@ fun ParentDashboardScreen(
                                     onEditDevice = onOpenEditDevice,
                                     onOpenAllDevices = onOpenAllDevicesSheet,
                                     onToggleProtection = onToggleProtection,
-                                    onRequestUnlinkDevice = { showUnlinkConfirmDialog = true }
+                                    onRequestUnlinkDevice = { showUnlinkConfirmDialog = true },
+                                    isOverviewVisible = pagerState.currentPage == 0
                                 )
                                 1 -> ControlsTab(
                                     child = activeChild,
@@ -1044,49 +1057,82 @@ private fun ParentTamperGuardDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(context) { AppPreferences(context) }
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         onRefreshStatus()
+        scope.launch {
+            delay(180L)
+            onRefreshStatus()
+            delay(320L)
+            onRefreshStatus()
+        }
     }
     var pendingAdminAction by remember { mutableStateOf<ParentAdminPinAction?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
-    val hasUninstallGuard = hasDeviceAdmin || hasAccessibility
-    val hasFullDataAndUninstallGuard = hasAccessibility && hasOverlay
+    var optimisticAdminOff by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasDeviceAdmin) {
+        if (!hasDeviceAdmin) {
+            optimisticAdminOff = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            onRefreshStatus()
+            delay(350L)
+        }
+    }
+
+    val effectiveAdminActive = hasDeviceAdmin && !optimisticAdminOff
+    val hasUninstallGuard = effectiveAdminActive || hasAccessibility
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SlateCard,
-        title = { Text("Uninstall & Clear Data Guard") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Uninstall & Data Guard",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (hasUninstallGuard) EmeraldBg else AmberBg
+                ) {
+                    Text(
+                        text = if (hasUninstallGuard) "Active" else "Off",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasUninstallGuard) EmeraldText else AmberWarn,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = when {
-                        hasFullDataAndUninstallGuard ->
-                            "Full PIN protection is active. Clearing app data or uninstalling requires your 4-digit Parent PIN."
-                        hasDeviceAdmin && hasOverlay ->
-                            "Uninstall PIN Lock is active via Device Admin + Overlay. Tap Device Admin or the Uninstall button below to turn it OFF anytime with Parent PIN."
-                        hasAccessibility ->
-                            "Accessibility PIN Guard is active (locks Uninstall & Clear Data). Allow Display Over Other Apps (1) for instant overlay lock."
-                        hasDeviceAdmin ->
-                            "Device Admin Uninstall Lock is active. Tap option 2 or the Uninstall button below with Parent PIN if Android restricts Settings."
-                        else ->
-                            "Allow Display Over Other Apps + Device Admin Uninstall Lock below so uninstalling requires your 4-digit Parent PIN (you can deactivate it here anytime with PIN)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (hasUninstallGuard) EmeraldSafe else TextSecondary
-                )
-
                 ParentGuardPermissionCard(
-                    title = "1. Display Over Other Apps (Recommended)",
-                    subtitle = "Shows the Parent PIN lock immediately over Settings & Uninstall prompts.",
+                    title = "Display Over Apps",
+                    subtitle = "Instant PIN overlay",
                     icon = Icons.Rounded.Layers,
                     isGranted = hasOverlay,
                     onClick = {
+                        if (hasOverlay) {
+                            prefs.grantTamperBypass(60_000L)
+                        }
                         val intent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:${context.packageName}")
@@ -1096,21 +1142,16 @@ private fun ParentTamperGuardDialog(
                 )
 
                 ParentGuardPermissionCard(
-                    title = "2. Device Admin Uninstall Lock",
-                    subtitle = if (hasDeviceAdmin) {
-                        "Active — Tap here with Parent PIN to turn OFF (even if Android Settings shows restricted)."
-                    } else {
-                        "Locks uninstall at OS level. Can be turned OFF here anytime with Parent PIN."
-                    },
+                    title = "Device Admin Lock",
+                    subtitle = "OS uninstall protection",
                     icon = Icons.Rounded.AdminPanelSettings,
-                    isGranted = hasDeviceAdmin,
-                    allowClickWhenGranted = true,
-                    grantedActionText = "Turn OFF",
+                    isGranted = effectiveAdminActive,
                     onClick = {
-                        if (hasDeviceAdmin) {
+                        if (effectiveAdminActive) {
                             pinError = null
                             pendingAdminAction = ParentAdminPinAction.DISABLE_ADMIN
                         } else {
+                            optimisticAdminOff = false
                             runCatching {
                                 launcher.launch(DeviceAdminHelper.createActivationIntent(context))
                             }
@@ -1119,21 +1160,27 @@ private fun ParentTamperGuardDialog(
                 )
 
                 ParentGuardPermissionCard(
-                    title = "3. Accessibility PIN Guard (Optional Clear Data)",
-                    subtitle = "Also guards in-Settings Clear Data & App List actions. Android 13+ sideloads may require Restricted Settings.",
+                    title = "Accessibility Guard",
+                    subtitle = "Clear data & Settings lock",
                     icon = Icons.Rounded.AccessibilityNew,
                     isGranted = hasAccessibility,
                     onClick = {
+                        if (hasAccessibility) {
+                            prefs.grantTamperBypass(60_000L)
+                        }
                         runCatching { launcher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                             .onFailure { openParentAppInfo(context) }
                     }
                 )
 
-                if (!hasAccessibility || hasDeviceAdmin) {
+                if (!hasAccessibility || effectiveAdminActive) {
                     OutlinedButton(
-                        onClick = { openParentAppInfo(context) },
-                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(10.dp),
+                        onClick = {
+                            if (hasUninstallGuard) prefs.grantTamperBypass(60_000L)
+                            openParentAppInfo(context)
+                        },
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -1144,22 +1191,23 @@ private fun ParentTamperGuardDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "App Info ⋮ -> Allow Restricted Settings",
+                            text = "Allow Restricted Settings",
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = AmberWarn
                         )
                     }
                 }
 
-                if (hasDeviceAdmin || hasAccessibility) {
+                if (effectiveAdminActive || hasAccessibility) {
                     OutlinedButton(
                         onClick = {
                             pinError = null
                             pendingAdminAction = ParentAdminPinAction.DISABLE_ADMIN_AND_UNINSTALL
                         },
-                        border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = IndigoSoft),
-                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigo),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -1169,8 +1217,9 @@ private fun ParentTamperGuardDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Turn OFF Admin & Uninstall (Parent PIN)",
-                            style = MaterialTheme.typography.labelMedium
+                            text = "Uninstall with Parent PIN",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1178,9 +1227,9 @@ private fun ParentTamperGuardDialog(
                 if (pairedDeviceCount > 0) {
                     OutlinedButton(
                         onClick = onDisconnectAllChildren,
-                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -1190,8 +1239,9 @@ private fun ParentTamperGuardDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Disconnect All ($pairedDeviceCount) Before Uninstall",
-                            style = MaterialTheme.typography.labelMedium
+                            text = "Disconnect All ($pairedDeviceCount)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1205,7 +1255,7 @@ private fun ParentTamperGuardDialog(
                     contentColor = Color.White
                 )
             ) {
-                Text(if (hasUninstallGuard) "Done" else "Close", fontWeight = FontWeight.Bold)
+                Text("Done", fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -1228,7 +1278,7 @@ private fun ParentTamperGuardDialog(
                     } else {
                         "Turn OFF Device Admin"
                     },
-                    subtitle = "Enter your 4-digit Parent PIN to unlock.",
+                    subtitle = "Enter 4-digit Parent PIN to unlock.",
                     errorMessage = pinError,
                     requireManualSubmit = true,
                     submitButtonText = "Slide to Confirm",
@@ -1242,9 +1292,16 @@ private fun ParentTamperGuardDialog(
                         } else {
                             pinError = null
                             pendingAdminAction = null
+                            optimisticAdminOff = true
                             prefs.grantTamperBypass(3 * 60_000L)
                             DeviceAdminHelper.removeActiveAdminIfEnabled(context)
                             onRefreshStatus()
+                            scope.launch {
+                                repeat(6) {
+                                    delay(140L)
+                                    onRefreshStatus()
+                                }
+                            }
                             if (action == ParentAdminPinAction.DISABLE_ADMIN_AND_UNINSTALL) {
                                 onDismiss()
                                 val uninstallIntent = Intent(
@@ -1262,24 +1319,74 @@ private fun ParentTamperGuardDialog(
 }
 
 @Composable
+private fun FloatingNavTabItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) IndigoTintBg else Color.Transparent,
+        animationSpec = tween(220),
+        label = "floatingNavBg"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (selected) ElectricIndigo else TextSecondary,
+        animationSpec = tween(220),
+        label = "floatingNavTint"
+    )
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = bgColor,
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentTint,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentTint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun ParentGuardPermissionCard(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     isGranted: Boolean,
-    allowClickWhenGranted: Boolean = false,
-    grantedActionText: String = "Active",
     onClick: () -> Unit
 ) {
-    val accent = if (isGranted) EmeraldSafe else ElectricIndigo
+    val iconTint = if (isGranted) EmeraldText else ElectricIndigo
+    val iconBg = if (isGranted) EmeraldBg else IndigoTintBg
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isGranted) EmeraldBg.copy(alpha = 0.3f) else MidnightSlate,
-        border = BorderStroke(1.dp, accent.copy(alpha = if (isGranted) 0.55f else 0.4f)),
+        shape = RoundedCornerShape(16.dp),
+        color = SlateCard,
+        border = BorderStroke(1.dp, if (isGranted) EmeraldSafe.copy(alpha = 0.45f) else SlateBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !isGranted || allowClickWhenGranted, onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -1288,30 +1395,48 @@ private fun ParentGuardPermissionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = if (isGranted) Icons.Rounded.CheckCircle else icon,
-                contentDescription = null,
-                tint = if (isGranted) EmeraldSafe else IndigoSoft,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isGranted) Icons.Rounded.CheckCircle else icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = if (isGranted) grantedActionText else "Allow",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (isGranted) EmeraldSafe else IndigoSoft
+            Switch(
+                checked = isGranted,
+                onCheckedChange = { onClick() },
+                modifier = Modifier.scale(0.84f),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = EmeraldSafe,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = SlateBorder,
+                    uncheckedBorderColor = Color.Transparent
+                )
             )
         }
     }

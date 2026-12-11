@@ -2,12 +2,26 @@ package com.example.app.domain.model
 
 enum class PhoneCameraStyle {
     SAMSUNG_PILL,
+    SAMSUNG_STACK,
     SAMSUNG_ULTRA,
     XIAOMI_DUAL,
     REDMI_SQUARE,
     PIXEL_VISOR,
     CIRCLE_HALO,
+    REALME_DUAL,
+    IPHONE_SINGLE,
+    IPHONE_DUAL,
+    IPHONE_VERTICAL_DUAL,
+    IPHONE_PRO,
     MODERN_DUAL
+}
+
+enum class PhoneFrontStyle {
+    PUNCH_HOLE,
+    WATERDROP,
+    BEZEL,
+    NOTCH,
+    ISLAND
 }
 
 enum class PhoneFinishPalette(
@@ -80,12 +94,14 @@ data class ResolvedPhoneProfile(
     val shortShieldId: String,
     val androidVersionLabel: String,
     val cameraStyle: PhoneCameraStyle,
-    val finishPalette: PhoneFinishPalette
+    val finishPalette: PhoneFinishPalette,
+    val frontStyle: PhoneFrontStyle = PhoneFrontStyle.PUNCH_HOLE
 )
 
 object DeviceHardwareCatalog {
 
     private val SAMSUNG_MODEL_MAP = listOf(
+        "SM-A505" to "Galaxy A50",
         "SM-A366" to "Galaxy A36 5G",
         "SM-A566" to "Galaxy A56 5G",
         "SM-A556" to "Galaxy A55 5G",
@@ -125,6 +141,11 @@ object DeviceHardwareCatalog {
         "2201117TY" to "Redmi Note 11"
     )
 
+    private val iphoneGeneration = Regex("""\biphone\s*(\d{1,2})([a-z]?)\b(?!,)""")
+    private val realme12Pro = Regex("""\brealme\s*12\s*pro\b|\brmx384[0-3]\b""")
+    private val samsungExposedLenses = Regex("""\bgalaxy\s*(?:s2[3-6]|a[35][45])\b""")
+    private val samsungWaterdrop = Regex("""\bgalaxy\s*(?:a50s?|a1[2356]|a2[2456]|a3[234])\b""")
+
     fun resolveProfile(
         childDeviceId: String,
         deviceName: String,
@@ -149,8 +170,11 @@ object DeviceHardwareCatalog {
             inferFallbackModelCode(productName = resolvedProduct, deviceName = cleanTitle)
         }
 
-        val signature = "$manufacturer $brand $cleanModel $resolvedProduct $cleanTitle".lowercase()
-        val cameraStyle = inferCameraStyle(signature)
+        val productFromHardware = resolveProductName(manufacturer, model, brand = brand)
+        val hardware = "$manufacturer $brand $cleanModel $productFromHardware".lowercase()
+        val labels = "$resolvedProduct $cleanTitle".lowercase()
+        val signature = if (cleanModel.isNotBlank() && inferCameraStyle(hardware) != null) hardware else "$hardware $labels"
+        val cameraStyle = inferCameraStyle(signature) ?: PhoneCameraStyle.MODERN_DUAL
         val finishPalette = PhoneFinishPalette.fromIdOrNull(explicitFinish)
             ?: inferDefaultPalette(signature, childDeviceId, cleanModel)
 
@@ -161,7 +185,8 @@ object DeviceHardwareCatalog {
             shortShieldId = formatShortShieldId(childDeviceId),
             androidVersionLabel = if (androidVersion.isNotBlank()) "Android $androidVersion" else "Android",
             cameraStyle = cameraStyle,
-            finishPalette = finishPalette
+            finishPalette = finishPalette,
+            frontStyle = inferFrontStyle(signature, cameraStyle)
         )
     }
 
@@ -285,20 +310,52 @@ object DeviceHardwareCatalog {
         }
     }
 
-    private fun inferCameraStyle(signature: String): PhoneCameraStyle {
+    private fun inferCameraStyle(signature: String): PhoneCameraStyle? {
+        val apple = iphoneGeneration.find(signature)
+        val appleNumber = apple?.groupValues?.get(1)?.toIntOrNull()
         return when {
+            signature.contains("iphone") -> when {
+                signature.contains("iphone se") || (appleNumber ?: 0) in 5..8 ||
+                    apple?.groupValues?.get(2) == "e" || signature.contains("iphone air") -> PhoneCameraStyle.IPHONE_SINGLE
+                signature.contains("pro") -> PhoneCameraStyle.IPHONE_PRO
+                appleNumber != null && appleNumber >= 16 -> PhoneCameraStyle.IPHONE_VERTICAL_DUAL
+                else -> PhoneCameraStyle.IPHONE_DUAL
+            }
             signature.contains("ultra") && signature.contains("galaxy") -> PhoneCameraStyle.SAMSUNG_ULTRA
+            samsungExposedLenses.containsMatchIn(signature) -> PhoneCameraStyle.SAMSUNG_STACK
             signature.contains("samsung") || signature.contains("galaxy") || signature.contains("sm-") ||
                 Regex("""\b[asmf]\d{2}\b""").containsMatchIn(signature) -> PhoneCameraStyle.SAMSUNG_PILL
             signature.contains("mi a1") || signature.contains("mi a2") || signature.contains("mi a3") -> PhoneCameraStyle.XIAOMI_DUAL
             signature.contains("xiaomi") || signature.contains("redmi") || signature.contains("poco") ||
                 signature.contains("infinix") || signature.contains("tecno") -> PhoneCameraStyle.REDMI_SQUARE
             signature.contains("pixel") || signature.contains("google") -> PhoneCameraStyle.PIXEL_VISOR
-            signature.contains("oneplus") || signature.contains("realme") ||
+            realme12Pro.containsMatchIn(signature) -> PhoneCameraStyle.CIRCLE_HALO
+            signature.contains("realme") || signature.contains("rmx") -> PhoneCameraStyle.REALME_DUAL
+            signature.contains("oneplus") ||
                 signature.contains("oppo") || signature.contains("vivo") ||
-                signature.contains("iqoo") || signature.contains("rmx") ||
+                signature.contains("iqoo") ||
                 signature.contains("cph") -> PhoneCameraStyle.CIRCLE_HALO
-            else -> PhoneCameraStyle.MODERN_DUAL
+            else -> null
+        }
+    }
+
+    private fun inferFrontStyle(signature: String, cameraStyle: PhoneCameraStyle): PhoneFrontStyle {
+        if (signature.contains("iphone")) {
+            val apple = iphoneGeneration.find(signature)
+            val generation = apple?.groupValues?.get(1)?.toIntOrNull()
+            return when {
+                signature.contains("iphone se") || (generation ?: 0) in 5..8 -> PhoneFrontStyle.BEZEL
+                apple?.groupValues?.get(2) == "e" -> PhoneFrontStyle.NOTCH
+                (generation != null && generation >= 15) ||
+                    (generation == 14 && cameraStyle == PhoneCameraStyle.IPHONE_PRO) ||
+                    signature.contains("iphone air") -> PhoneFrontStyle.ISLAND
+                else -> PhoneFrontStyle.NOTCH
+            }
+        }
+        return when {
+            samsungWaterdrop.containsMatchIn(signature) -> PhoneFrontStyle.WATERDROP
+            signature.contains("mi a1") || signature.contains("mi a2") -> PhoneFrontStyle.BEZEL
+            else -> PhoneFrontStyle.PUNCH_HOLE
         }
     }
 

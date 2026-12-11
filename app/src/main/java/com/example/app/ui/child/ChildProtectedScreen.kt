@@ -151,17 +151,25 @@ fun ChildProtectedScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                ChildProtectionEmblem(
+                AnimatedFirewallWebShield(
                     protectionActive = protectionActive,
                     limitReached = limitReached
                 )
 
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = (if (protectionActive) EmeraldBg else AmberBg).copy(alpha = 0.65f),
+                    color = when {
+                        !protectionActive -> AmberBg
+                        limitReached -> CrimsonBg
+                        else -> EmeraldBg
+                    },
                     border = BorderStroke(
                         1.dp,
-                        (if (protectionActive) EmeraldSafe else AmberWarn).copy(alpha = 0.55f)
+                        when {
+                            !protectionActive -> AmberWarn.copy(alpha = 0.45f)
+                            limitReached -> CrimsonAlert.copy(alpha = 0.45f)
+                            else -> EmeraldSafe.copy(alpha = 0.45f)
+                        }
                     )
                 ) {
                     Text(
@@ -171,10 +179,11 @@ fun ChildProtectedScreen(
                             else -> "PROTECTION ACTIVE"
                         },
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
                         color = when {
                             !protectionActive -> AmberWarn
                             limitReached -> CrimsonAlert
-                            else -> EmeraldSafe
+                            else -> EmeraldText
                         },
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                     )
@@ -486,28 +495,136 @@ fun ChildProtectedScreen(
 }
 
 @Composable
-private fun ChildProtectionEmblem(protectionActive: Boolean, limitReached: Boolean) {
-    val accent by animateColorAsState(
+private fun AnimatedFirewallWebShield(
+    protectionActive: Boolean,
+    limitReached: Boolean
+) {
+    val transition = rememberInfiniteTransition(label = "firewallWebAnim")
+    val rotationDeg by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "webRotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "webPulse"
+    )
+
+    val coreColor by animateColorAsState(
         targetValue = when {
             !protectionActive -> AmberWarn
             limitReached -> CrimsonAlert
             else -> EmeraldSafe
         },
         animationSpec = tween(280),
-        label = "childProtectionColor"
+        label = "firewallCoreColor"
     )
+
     Box(
-        modifier = Modifier.size(146.dp).clip(CircleShape)
-            .background(Brush.radialGradient(listOf(accent.copy(alpha = 0.25f), accent.copy(alpha = 0.04f)))),
+        modifier = Modifier.size(220.dp),
         contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxR = (size.minDimension / 2f) * 0.92f
+            val webSpokes = 10
+            val rings = 4
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.24f),
+                        coreColor.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxR * 1.05f
+                ),
+                radius = maxR * 1.05f,
+                center = center
+            )
+
+            // Polygonal spider-web firewall mesh rings
+            for (ringIdx in 1..rings) {
+                val r = (maxR * ringIdx / rings.toFloat()) * (if (ringIdx == rings) 1f else 0.96f)
+                val path = Path()
+                for (i in 0 until webSpokes) {
+                    val angleRad = ((i * (360f / webSpokes) + rotationDeg * 0.15f) * PI / 180.0)
+                    val px = center.x + (r * cos(angleRad)).toFloat()
+                    val py = center.y + (r * sin(angleRad)).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                drawPath(
+                    path = path,
+                    color = coreColor.copy(alpha = 0.20f + ringIdx * 0.07f),
+                    style = Stroke(width = 1.8f)
+                )
+            }
+
+            // Radial firewall web strands
+            for (i in 0 until webSpokes) {
+                val angleRad = ((i * (360f / webSpokes) + rotationDeg * 0.15f) * PI / 180.0)
+                val end = Offset(
+                    x = center.x + (maxR * cos(angleRad)).toFloat(),
+                    y = center.y + (maxR * sin(angleRad)).toFloat()
+                )
+                drawLine(
+                    color = coreColor.copy(alpha = 0.30f),
+                    start = center,
+                    end = end,
+                    strokeWidth = 1.6f
+                )
+            }
+
+            // Outer rotating firewall scanner arcs
+            val outerDiameter = maxR * 2f
+            val arcTopLeft = Offset(center.x - maxR, center.y - maxR)
+            val arcSize = Size(outerDiameter, outerDiameter)
+            drawArc(
+                color = coreColor.copy(alpha = 0.88f),
+                startAngle = rotationDeg,
+                sweepAngle = 72f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 5f, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = coreColor.copy(alpha = 0.55f),
+                startAngle = rotationDeg + 180f,
+                sweepAngle = 54f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 4f, cap = StrokeCap.Round)
+            )
+        }
+
         Surface(
-            modifier = Modifier.size(96.dp),
-            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .size(86.dp)
+                .scale(pulse),
             shape = CircleShape,
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.40f))
+            color = SlateCard,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.5.dp, coreColor.copy(alpha = 0.45f))
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(coreColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = when {
                         !protectionActive -> Icons.Rounded.PauseCircle
@@ -515,8 +632,8 @@ private fun ChildProtectionEmblem(protectionActive: Boolean, limitReached: Boole
                         else -> Icons.Rounded.VerifiedUser
                     },
                     contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(46.dp)
+                    tint = coreColor,
+                    modifier = Modifier.size(42.dp)
                 )
             }
         }

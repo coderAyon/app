@@ -29,7 +29,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -360,16 +359,10 @@ fun PhoneMiniatureThumbnail(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Tiny punch-hole cutout to preserve the real smartphone frame feel
                 if (width >= 40.dp) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 4.dp)
-                            .size(width * 0.09f)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.85f))
-                    )
+                    Canvas(Modifier.matchParentSize()) {
+                        drawPhoneCutout(profile.frontStyle, 0f, 0f, size.width, size.height)
+                    }
                 }
             }
         } else {
@@ -389,122 +382,6 @@ fun PhoneMiniatureThumbnail(
                     .background(if (isOnline) EmeraldSafe else TextMuted)
                     .border(1.5.dp, SlateCard, CircleShape)
             )
-        }
-    }
-}
-
-@Composable
-fun HeroPhoneIllustration(
-    profile: ResolvedPhoneProfile,
-    photoBase64: String,
-    isOnline: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val customBitmap = rememberDecodedBase64Bitmap(photoBase64)
-    val palette = profile.finishPalette
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(112.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val baseCy = size.height * 0.80f
-            // Concentric wave halos like the reference Overview hero
-            listOf(
-                Triple(size.width * 0.64f, 36.dp.toPx(), Color(0xFFD6E0FF).copy(alpha = 0.42f)),
-                Triple(size.width * 0.46f, 26.dp.toPx(), Color(0xFFBAC8FF).copy(alpha = 0.48f)),
-                Triple(size.width * 0.30f, 16.dp.toPx(), Color(0xFF94A8FF).copy(alpha = 0.36f))
-            ).forEach { (w, h, color) ->
-                drawOval(
-                    color = color,
-                    topLeft = Offset(cx - w / 2f, baseCy - h / 2f),
-                    size = Size(w, h),
-                    style = Stroke(width = 1.4.dp.toPx())
-                )
-            }
-            drawOval(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF7484FF).copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(cx, baseCy),
-                    radius = size.width * 0.25f
-                ),
-                topLeft = Offset(cx - size.width * 0.25f, baseCy - 18.dp.toPx()),
-                size = Size(size.width * 0.5f, 36.dp.toPx())
-            )
-        }
-
-        val frameW = 54.dp
-        val frameH = 96.dp
-        Surface(
-            modifier = Modifier.size(width = frameW, height = frameH),
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFF1E293B),
-            shadowElevation = 8.dp,
-            border = BorderStroke(2.dp, Color(0xFF94A3B8).copy(alpha = 0.6f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(3.dp)
-                    .clip(RoundedCornerShape(11.dp))
-            ) {
-                if (customBitmap != null) {
-                    Image(
-                        bitmap = customBitmap,
-                        contentDescription = profile.displayTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        Color(palette.screenTopHex),
-                                        Color(palette.screenMidHex),
-                                        Color(palette.screenBottomHex)
-                                    )
-                                )
-                            )
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.45f),
-                                            Color.Transparent
-                                        ),
-                                        radius = 120f
-                                    )
-                                )
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 5.dp)
-                        .size(width = 14.dp, height = 3.5.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xFF0F172A).copy(alpha = 0.72f))
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (isOnline) EmeraldSafe else TextMuted)
-                        .border(1.dp, Color.White, CircleShape)
-                )
-            }
         }
     }
 }
@@ -634,15 +511,10 @@ private fun DrawScope.drawDualAnglePhone(profile: ResolvedPhoneProfile) {
         )
     }
 
-    // Front punch-hole camera dot
-    drawCircle(
-        color = Color(0xFF0A0D14),
-        radius = (w * 0.021f).coerceAtLeast(1.1f),
-        center = Offset(screenLeft + screenW * 0.5f, screenTop + screenH * 0.055f)
-    )
+    drawPhoneCutout(profile.frontStyle, screenLeft, screenTop, screenW, screenH)
 }
 
-private fun DrawScope.drawCameraModule(
+internal fun DrawScope.drawCameraModule(
     style: PhoneCameraStyle,
     backLeft: Float,
     backTop: Float,
@@ -675,7 +547,7 @@ private fun DrawScope.drawCameraModule(
             )
         }
 
-        PhoneCameraStyle.SAMSUNG_ULTRA -> {
+        PhoneCameraStyle.SAMSUNG_STACK, PhoneCameraStyle.SAMSUNG_ULTRA -> {
             val cx = backLeft + backW * 0.24f
             val lensRadius = backW * 0.085f
             for (i in 0 until 3) {
@@ -687,6 +559,9 @@ private fun DrawScope.drawCameraModule(
                 radius = lensRadius * 0.45f,
                 center = Offset(cx + backW * 0.16f, backTop + backH * 0.25f)
             )
+            if (style == PhoneCameraStyle.SAMSUNG_ULTRA) {
+                drawLensDot(cx + backW * 0.22f, backTop + backH * 0.15f, lensRadius * 0.65f)
+            }
         }
 
         PhoneCameraStyle.XIAOMI_DUAL -> {
@@ -773,6 +648,43 @@ private fun DrawScope.drawCameraModule(
                 radius = lensR * 0.48f,
                 center = Offset(cx + haloR * 0.34f, cy + haloR * 0.32f)
             )
+        }
+
+        PhoneCameraStyle.REALME_DUAL -> {
+            val x = backLeft + backW * 0.25f
+            val radius = backW * 0.12f
+            drawLensDot(x, backTop + backH * 0.16f, radius)
+            drawLensDot(x, backTop + backH * 0.32f, radius)
+            drawCircle(Color(0xFFFFF3C4), radius * 0.28f, Offset(x + backW * 0.22f, backTop + backH * 0.17f))
+        }
+
+        PhoneCameraStyle.IPHONE_SINGLE,
+        PhoneCameraStyle.IPHONE_DUAL,
+        PhoneCameraStyle.IPHONE_VERTICAL_DUAL,
+        PhoneCameraStyle.IPHONE_PRO -> {
+            val left = backLeft + backW * 0.11f
+            val top = backTop + backH * 0.07f
+            val radius = backW * 0.083f
+            val first = Offset(left + radius * 1.55f, top + radius * 1.55f)
+            val vertical = style == PhoneCameraStyle.IPHONE_VERTICAL_DUAL
+            val single = style == PhoneCameraStyle.IPHONE_SINGLE
+            if (!single) {
+                val moduleWidth = backW * if (vertical) 0.26f else 0.43f
+                drawRoundRect(
+                    color = Color(0xFF243044),
+                    topLeft = Offset(left, top),
+                    size = Size(moduleWidth, backW * 0.43f),
+                    cornerRadius = CornerRadius(backW * 0.085f)
+                )
+            }
+            drawLensDot(first.x, first.y, radius)
+            if (!single) {
+                val secondX = if (vertical || style == PhoneCameraStyle.IPHONE_PRO) first.x else first.x + radius * 2f
+                drawLensDot(secondX, first.y + radius * 2f, radius)
+                if (style == PhoneCameraStyle.IPHONE_PRO) {
+                    drawLensDot(first.x + radius * 2.1f, first.y + radius, radius)
+                }
+            }
         }
 
         PhoneCameraStyle.MODERN_DUAL -> {

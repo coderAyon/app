@@ -22,7 +22,45 @@ class DeviceHardwareCatalogTest {
         assertEquals("SG-8F3A2C91", profile.shortShieldId)
         assertEquals("Android 15", profile.androidVersionLabel)
         assertEquals(PhoneCameraStyle.SAMSUNG_PILL, profile.cameraStyle)
+        assertEquals(PhoneFrontStyle.PUNCH_HOLE, profile.frontStyle)
         assertEquals(PhoneFinishPalette.LAVENDER_MINT, profile.finishPalette)
+    }
+
+    @Test
+    fun `recognizes the Galaxy A50 notch from its model code`() {
+        val profile = DeviceHardwareCatalog.resolveProfile(
+            childDeviceId = "child_a50",
+            deviceName = "Ayon's phone",
+            manufacturer = "Samsung",
+            model = "SM-A505F"
+        )
+
+        assertEquals("Galaxy A50", profile.productName)
+        assertEquals(PhoneFrontStyle.WATERDROP, profile.frontStyle)
+        assertEquals(PhoneCameraStyle.SAMSUNG_PILL, profile.cameraStyle)
+    }
+
+    @Test
+    fun `distinguishes Realme circular and dual camera models`() {
+        val realme12Pro = DeviceHardwareCatalog.resolveProfile("child_12", "Phone", "realme", "RMX3842")
+        val realmeC55 = DeviceHardwareCatalog.resolveProfile("child_c55", "Phone", "realme", "C55")
+
+        assertEquals(PhoneCameraStyle.CIRCLE_HALO, realme12Pro.cameraStyle)
+        assertEquals(PhoneCameraStyle.REALME_DUAL, realmeC55.cameraStyle)
+    }
+
+    @Test
+    fun `distinguishes the iPhone 14 Pro, 16 and 16e silhouettes`() {
+        val pro = DeviceHardwareCatalog.resolveProfile("child_14", "Phone", "Apple", "iPhone 14 Pro")
+        val standard = DeviceHardwareCatalog.resolveProfile("child_16", "Phone", "Apple", "iPhone 16")
+        val economy = DeviceHardwareCatalog.resolveProfile("child_16e", "Phone", "Apple", "iPhone 16e")
+
+        assertEquals(PhoneFrontStyle.ISLAND, pro.frontStyle)
+        assertEquals(PhoneCameraStyle.IPHONE_PRO, pro.cameraStyle)
+        assertEquals(PhoneFrontStyle.ISLAND, standard.frontStyle)
+        assertEquals(PhoneCameraStyle.IPHONE_VERTICAL_DUAL, standard.cameraStyle)
+        assertEquals(PhoneFrontStyle.NOTCH, economy.frontStyle)
+        assertEquals(PhoneCameraStyle.IPHONE_SINGLE, economy.cameraStyle)
     }
 
     @Test
@@ -91,7 +129,7 @@ class DeviceHardwareCatalogTest {
         assertEquals("Rafi's Phone", realme.displayTitle)
         assertEquals("Realme RMX3890", realme.productName)
         assertEquals("RMX3890", realme.modelName)
-        assertEquals(PhoneCameraStyle.CIRCLE_HALO, realme.cameraStyle)
+        assertEquals(PhoneCameraStyle.REALME_DUAL, realme.cameraStyle)
 
         val redmi = DeviceHardwareCatalog.resolveProfile(
             childDeviceId = "child_redmi_02",

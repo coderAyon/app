@@ -288,7 +288,7 @@ class OverlayLockManager(
                 }
                 BonusRequestStatus.APPROVED -> {
                     statusTv.text = "Approved by Parent!"
-                    statusTv.setTextColor(Color.parseColor("#10B981"))
+                    statusTv.setTextColor(Color.parseColor("#059669"))
                     statusTv.visibility = View.VISIBLE
                 }
                 BonusRequestStatus.PENDING -> Unit
@@ -501,16 +501,17 @@ class OverlayLockManager(
         onRequestBonusReels: (Int, String) -> Unit,
         onPinUnlocked: () -> Unit
     ): View {
-        val accentHex = when (mode) {
+        val (accentHex, accentBgHex) = when (mode) {
             LockOverlayMode.DEVICE_LOCKED,
             LockOverlayMode.TAMPER_PIN_PROMPT,
-            LockOverlayMode.BROWSER_BLOCKED -> "#FF838E"
-            LockOverlayMode.BOOT_PIN_REQUIRED -> "#B2B9FF"
-            LockOverlayMode.REELS_LIMIT_REACHED -> "#FFCC82"
+            LockOverlayMode.BROWSER_BLOCKED -> "#EF4444" to "#FEF1F2"
+            LockOverlayMode.BOOT_PIN_REQUIRED,
             LockOverlayMode.MINDFUL_BREAK,
-            LockOverlayMode.APP_BLOCKED -> "#B2B9FF"
+            LockOverlayMode.APP_BLOCKED -> "#4F5BFF" to "#EEF2FF"
+            LockOverlayMode.REELS_LIMIT_REACHED -> "#D97706" to "#FEF6E6"
         }
         val accentColor = Color.parseColor(accentHex)
+        val accentBgColor = Color.parseColor(accentBgHex)
 
         val root = object : FrameLayout(appContext) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -525,9 +526,9 @@ class OverlayLockManager(
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#FA171C2C"),
-                    Color.parseColor("#FF101521"),
-                    Color.parseColor("#FF0C1019")
+                    Color.parseColor("#EB0F172A"),
+                    Color.parseColor("#F00C1220"),
+                    Color.parseColor("#F2090D18")
                 )
             )
             isFocusable = true
@@ -536,12 +537,16 @@ class OverlayLockManager(
             setPadding(dp(18), dp(28), dp(18), dp(28))
         }
 
-        val surface = appContext.getColor(R.color.midnight_surface)
-        val primaryText = appContext.getColor(R.color.slate_text)
-        val mutedText = Color.parseColor("#ABB6CA")
-        val outline = Color.parseColor("#303A50")
-        val fieldSurface = appContext.getColor(R.color.midnight_slate)
-        val mint = appContext.getColor(R.color.emerald_safe)
+        val surface = Color.WHITE
+        val primaryText = Color.parseColor("#111827")
+        val mutedText = Color.parseColor("#64748B")
+        val outline = Color.parseColor("#DCE4F2")
+        val fieldSurface = Color.parseColor("#F4F7FE")
+        val indigo = Color.parseColor("#4F5BFF")
+        val indigoBg = Color.parseColor("#EEF2FF")
+        val mint = Color.parseColor("#10B981")
+        val mintDarkText = Color.parseColor("#059669")
+        val mintBg = Color.parseColor("#E6FAF2")
 
         val card = object : LinearLayout(appContext) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -557,13 +562,13 @@ class OverlayLockManager(
                 strokeWidthPx = dp(1),
                 cornerRadiusPx = dp(28).toFloat()
             )
-            setPadding(dp(18), dp(22), dp(18), dp(12))
+            setPadding(dp(18), dp(22), dp(18), dp(14))
         }
 
         val shieldEmblemWrap = FrameLayout(appContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(accentColor and 0x00FFFFFF or 0x26000000)
+                setColor(accentBgColor)
             }
         }
         val emblemIcon = ImageView(appContext).apply {
@@ -574,7 +579,7 @@ class OverlayLockManager(
         shieldEmblemWrap.addView(emblemIcon, emblemIconLp)
         card.addView(
             shieldEmblemWrap,
-            LinearLayout.LayoutParams(dp(50), dp(50)).apply {
+            LinearLayout.LayoutParams(dp(52), dp(52)).apply {
                 bottomMargin = dp(12)
             }
         )
@@ -587,7 +592,7 @@ class OverlayLockManager(
             gravity = Gravity.CENTER
             letterSpacing = 0.05f
             background = roundedDrawable(
-                fillColor = accentColor and 0x00FFFFFF or 0x1C000000,
+                fillColor = accentBgColor,
                 strokeColor = Color.TRANSPARENT,
                 strokeWidthPx = 0,
                 cornerRadiusPx = dp(50).toFloat()
@@ -602,43 +607,68 @@ class OverlayLockManager(
         val titleView = TextView(appContext).apply {
             text = headline
             setTextColor(primaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(6))
+            setPadding(0, dp(12), 0, dp(6))
         }
         card.addView(titleView)
 
         val subtitleView = TextView(appContext).apply {
             text = subtitle
             setTextColor(mutedText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1.0f)
-            setPadding(0, 0, 0, dp(18))
+            setPadding(0, 0, 0, dp(16))
         }
         card.addView(subtitleView)
 
         if (showBonusRequestButton) {
             val unitLabel = if (bonusUnitIsMinutes) "Min" else "Reels"
             val maxAmount = if (bonusUnitIsMinutes) 180 else 200
-            val defaultAmount = if (bonusUnitIsMinutes) 15 else 15
+            val defaultAmount = 15
+            var requestExpanded = false
+
+            val expandToggleBtn = TextView(appContext).apply {
+                text = if (bonusUnitIsMinutes) "Request More Time" else "Request Extra Reels"
+                setTextColor(Color.WHITE)
+                minHeight = dp(48)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = roundedDrawable(
+                    fillColor = indigo,
+                    strokeColor = Color.TRANSPARENT,
+                    strokeWidthPx = 0,
+                    cornerRadiusPx = dp(14).toFloat()
+                )
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+            }
+            card.addView(
+                expandToggleBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            )
 
             val requestBox = LinearLayout(appContext).apply {
                 orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#222B3D"),
-                    strokeColor = Color.TRANSPARENT,
-                    strokeWidthPx = 0,
+                    fillColor = fieldSurface,
+                    strokeColor = outline,
+                    strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(18).toFloat()
                 )
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
 
             val reqTitle = TextView(appContext).apply {
-                text = if (bonusUnitIsMinutes) "Request more time" else "Request extra Reels"
+                text = if (bonusUnitIsMinutes) "Custom time request" else "Custom Reels request"
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             requestBox.addView(reqTitle)
@@ -646,16 +676,16 @@ class OverlayLockManager(
             val amountInput = EditText(appContext).apply {
                 setText(defaultAmount.toString())
                 setTextColor(primaryText)
-                setHintTextColor(mutedText)
-                hint = if (bonusUnitIsMinutes) "Custom minutes" else "Custom Reels"
+                setHintTextColor(Color.parseColor("#94A3B8"))
+                hint = if (bonusUnitIsMinutes) "Minutes" else "Reels"
                 contentDescription = hint
-                minHeight = dp(46)
+                minHeight = dp(44)
                 inputType = InputType.TYPE_CLASS_NUMBER
                 filters = arrayOf(InputFilter.LengthFilter(3))
                 textSize = 15f
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = fieldSurface,
+                    fillColor = surface,
                     strokeColor = outline,
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(10).toFloat()
@@ -674,9 +704,9 @@ class OverlayLockManager(
                 presetChipViews.forEach { (preset, tv) ->
                     val isSelected = activeValue == preset
                     tv.isSelected = isSelected
-                    tv.setTextColor(if (isSelected) mint else primaryText)
+                    tv.setTextColor(if (isSelected) mintDarkText else primaryText)
                     tv.background = roundedDrawable(
-                        fillColor = if (isSelected) Color.parseColor("#173C37") else fieldSurface,
+                        fillColor = if (isSelected) mintBg else surface,
                         strokeColor = if (isSelected) mint else outline,
                         strokeWidthPx = dp(1),
                         cornerRadiusPx = dp(10).toFloat()
@@ -686,11 +716,11 @@ class OverlayLockManager(
             presets.forEachIndexed { index, preset ->
                 val chip = TextView(appContext).apply {
                     text = "+$preset $unitLabel"
-                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setTextColor(primaryText)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     gravity = Gravity.CENTER
-                    minHeight = dp(44)
+                    minHeight = dp(42)
                     setPadding(dp(4), dp(6), dp(4), dp(6))
                     setOnClickListener {
                         runCatching { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
@@ -717,12 +747,13 @@ class OverlayLockManager(
             })
             updatePresetChipStyles(defaultAmount)
             requestBox.addView(chipsRow)
+
             val amountRow = LinearLayout(appContext).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             val amountLabel = TextView(appContext).apply {
-                text = if (bonusUnitIsMinutes) "Minutes requested" else "Reels requested"
+                text = if (bonusUnitIsMinutes) "Minutes requested" else "Custom Reels amount"
                 setTextColor(mutedText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             }
@@ -736,14 +767,14 @@ class OverlayLockManager(
 
             val noteInput = EditText(appContext).apply {
                 hint = "Note for parent (optional)"
-                minHeight = dp(46)
+                minHeight = dp(44)
                 setTextColor(primaryText)
-                setHintTextColor(mutedText)
+                setHintTextColor(Color.parseColor("#94A3B8"))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 filters = arrayOf(InputFilter.LengthFilter(80))
                 textSize = 13f
                 background = roundedDrawable(
-                    fillColor = fieldSurface,
+                    fillColor = surface,
                     strokeColor = outline,
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(10).toFloat()
@@ -758,20 +789,10 @@ class OverlayLockManager(
                 ).apply { bottomMargin = dp(8) }
             )
 
-            val statusTv = TextView(appContext).apply {
-                text = ""
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                visibility = View.GONE
-                setPadding(0, 0, 0, dp(6))
-            }
-            bonusStatusLabel = statusTv
-            requestBox.addView(statusTv)
-
             val requestBtn = TextView(appContext).apply {
-                text = "Send request"
-                setTextColor(fieldSurface)
-                minHeight = dp(48)
+                text = "Send Request"
+                setTextColor(Color.WHITE)
+                minHeight = dp(46)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -782,27 +803,6 @@ class OverlayLockManager(
                     cornerRadiusPx = dp(12).toFloat()
                 )
                 setPadding(dp(16), dp(11), dp(16), dp(11))
-                setOnClickListener {
-                    hideSoftKeyboard(noteInput)
-                    hideSoftKeyboard(amountInput)
-                    val parsed = amountInput.text?.toString()?.trim()?.toIntOrNull()
-                    if (parsed == null || parsed <= 0) {
-                        statusTv.text = "Enter a valid number (1-$maxAmount)"
-                        statusTv.setTextColor(Color.parseColor("#F59E0B"))
-                        statusTv.visibility = View.VISIBLE
-                        return@setOnClickListener
-                    }
-                    val bounded = parsed.coerceIn(1, maxAmount)
-                    val customReason = noteInput.text?.toString()?.trim().orEmpty()
-                    lastBonusSubmittedAtMs = System.currentTimeMillis()
-                    isEnabled = false
-                    alpha = 0.72f
-                    text = "Waiting for Parent..."
-                    statusTv.text = "Request sent · +$bounded $unitLabel"
-                    statusTv.setTextColor(Color.parseColor("#34D399"))
-                    statusTv.visibility = View.VISIBLE
-                    onRequestBonusReels(bounded, customReason)
-                }
             }
             bonusActionBtn = requestBtn
             requestBox.addView(
@@ -820,6 +820,68 @@ class OverlayLockManager(
                 bottomMargin = dp(10)
             }
             card.addView(requestBox, reqParams)
+
+            val statusTv = TextView(appContext).apply {
+                text = ""
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                setPadding(0, 0, 0, dp(8))
+            }
+            bonusStatusLabel = statusTv
+            card.addView(statusTv)
+
+            requestBtn.setOnClickListener {
+                hideSoftKeyboard(noteInput)
+                hideSoftKeyboard(amountInput)
+                val parsed = amountInput.text?.toString()?.trim()?.toIntOrNull()
+                if (parsed == null || parsed <= 0) {
+                    statusTv.text = "Enter a valid number (1-$maxAmount)"
+                    statusTv.setTextColor(Color.parseColor("#D97706"))
+                    statusTv.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val bounded = parsed.coerceIn(1, maxAmount)
+                val customReason = noteInput.text?.toString()?.trim().orEmpty()
+                lastBonusSubmittedAtMs = System.currentTimeMillis()
+                requestBtn.isEnabled = false
+                requestBtn.alpha = 0.72f
+                requestBtn.text = "Waiting for Parent..."
+                statusTv.text = "Request sent · +$bounded $unitLabel"
+                statusTv.setTextColor(mintDarkText)
+                statusTv.visibility = View.VISIBLE
+                onRequestBonusReels(bounded, customReason)
+            }
+
+            expandToggleBtn.setOnClickListener {
+                requestExpanded = !requestExpanded
+                if (requestExpanded) {
+                    requestBox.visibility = View.VISIBLE
+                    requestBox.alpha = 0f
+                    requestBox.animate().alpha(1f).setDuration(180L).start()
+                    expandToggleBtn.text = "Hide Request Options"
+                    expandToggleBtn.setTextColor(indigo)
+                    expandToggleBtn.background = roundedDrawable(
+                        fillColor = indigoBg,
+                        strokeColor = Color.TRANSPARENT,
+                        strokeWidthPx = 0,
+                        cornerRadiusPx = dp(14).toFloat()
+                    )
+                } else {
+                    hideSoftKeyboard(noteInput)
+                    hideSoftKeyboard(amountInput)
+                    requestBox.visibility = View.GONE
+                    expandToggleBtn.text = if (bonusUnitIsMinutes) "Request More Time" else "Request Extra Reels"
+                    expandToggleBtn.setTextColor(Color.WHITE)
+                    expandToggleBtn.background = roundedDrawable(
+                        fillColor = indigo,
+                        strokeColor = Color.TRANSPARENT,
+                        strokeWidthPx = 0,
+                        cornerRadiusPx = dp(14).toFloat()
+                    )
+                }
+            }
         }
 
         val pinContainer = LinearLayout(appContext).apply {
@@ -838,8 +900,8 @@ class OverlayLockManager(
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0B1221"),
-                    strokeColor = Color.parseColor("#334155"),
+                    fillColor = surface,
+                    strokeColor = outline,
                     strokeWidthPx = dp(1),
                     cornerRadiusPx = dp(14).toFloat()
                 )
@@ -867,8 +929,8 @@ class OverlayLockManager(
         repeat(4) {
             val dot = View(appContext).apply {
                 background = roundedDrawable(
-                    fillColor = Color.parseColor("#0F172A"),
-                    strokeColor = Color.parseColor("#475569"),
+                    fillColor = fieldSurface,
+                    strokeColor = Color.parseColor("#CBD5E1"),
                     strokeWidthPx = dp(2),
                     cornerRadiusPx = dp(12).toFloat()
                 )
@@ -884,7 +946,7 @@ class OverlayLockManager(
 
         val errorLabel = TextView(appContext).apply {
             text = "Enter 4-digit Parent PIN"
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(mutedText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
@@ -896,13 +958,13 @@ class OverlayLockManager(
                 val filled = index < enteredPin.length
                 val fill = when {
                     isError -> Color.parseColor("#EF4444")
-                    filled -> Color.parseColor("#6366F1")
-                    else -> Color.parseColor("#0F172A")
+                    filled -> indigo
+                    else -> fieldSurface
                 }
                 val stroke = when {
                     isError -> Color.parseColor("#EF4444")
-                    filled -> Color.parseColor("#A5B4FC")
-                    else -> Color.parseColor("#475569")
+                    filled -> indigo
+                    else -> Color.parseColor("#CBD5E1")
                 }
                 view.background = roundedDrawable(fill, stroke, dp(2), dp(12).toFloat())
             }
@@ -951,7 +1013,7 @@ class OverlayLockManager(
                 }
             } else {
                 errorLabel.text = "Enter 4-digit Parent PIN"
-                errorLabel.setTextColor(Color.parseColor("#94A3B8"))
+                errorLabel.setTextColor(mutedText)
             }
         }
 
@@ -977,8 +1039,8 @@ class OverlayLockManager(
                     addState(
                         intArrayOf(android.R.attr.state_pressed),
                         roundedDrawable(
-                            fillColor = Color.parseColor("#312E81"),
-                            strokeColor = Color.parseColor("#818CF8"),
+                            fillColor = indigoBg,
+                            strokeColor = indigo,
                             strokeWidthPx = dp(1),
                             cornerRadiusPx = dp(18).toFloat()
                         )
@@ -986,8 +1048,8 @@ class OverlayLockManager(
                     addState(
                         intArrayOf(),
                         roundedDrawable(
-                            fillColor = Color.parseColor(if (isActionKey) "#0D1526" else "#1A243B"),
-                            strokeColor = Color.parseColor(if (isActionKey) "#27344E" else "#334155"),
+                            fillColor = Color.parseColor(if (isActionKey) "#E8EEF9" else "#F4F7FE"),
+                            strokeColor = outline,
                             strokeWidthPx = dp(1),
                             cornerRadiusPx = dp(18).toFloat()
                         )
@@ -995,10 +1057,7 @@ class OverlayLockManager(
                 }
                 val keyBtn = TextView(appContext).apply {
                     text = key
-                    setTextColor(
-                        if (isActionKey) Color.parseColor("#94A3B8")
-                        else Color.parseColor("#F8FAFC")
-                    )
+                    setTextColor(if (isActionKey) mutedText else primaryText)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, if (key == "CLR") 12.5f else 19f)
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     gravity = Gravity.CENTER
@@ -1057,7 +1116,7 @@ class OverlayLockManager(
         if (showReturnHomeButton) {
             val homeButton = TextView(appContext).apply {
                 text = returnHomeLabel
-                setTextColor(Color.parseColor("#B2B9FF"))
+                setTextColor(indigo)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER

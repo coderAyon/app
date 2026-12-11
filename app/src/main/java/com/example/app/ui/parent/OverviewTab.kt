@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,8 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.data.local.AppPreferences
@@ -71,6 +79,7 @@ import com.example.app.ui.theme.EmeraldText
 import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
@@ -85,7 +94,8 @@ fun OverviewTab(
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
     onToggleProtection: (Boolean) -> Unit,
-    onRequestUnlinkDevice: () -> Unit = {}
+    onRequestUnlinkDevice: () -> Unit = {},
+    isOverviewVisible: Boolean = true
 ) {
     val policy = child.policy
     val devices = allDevices.ifEmpty { listOf(child) }
@@ -93,6 +103,7 @@ fun OverviewTab(
     val profile = activeDevice.policy.resolvePhoneProfile()
     val effectiveProtectionOn = policy.isEffectiveProtectionOn()
     val reelsLimit = if (policy.hasGlobalReelsLimit()) policy.reelsLimit else 0
+    val todayDateKey = AppPreferences.todayDateKey()
 
     var openWellbeingDetail by rememberSaveable(policy.childDeviceId) { mutableStateOf<WellbeingDetail?>(null) }
     var showDeviceDetailsSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
@@ -104,11 +115,37 @@ fun OverviewTab(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Centered phone visual hero with soft concentric wave rings
-        HeroPhoneIllustration(
-            profile = profile,
-            photoBase64 = policy.devicePhotoBase64,
-            isOnline = child.presence.online
+        val modelLine = listOf(profile.modelName, profile.androidVersionLabel)
+            .filter { it.isNotBlank() && !it.equals(profile.displayTitle, ignoreCase = true) }
+            .distinct()
+            .joinToString(" · ")
+        val batteryLevel = child.presence.batteryLevel.takeIf { it in 0..100 }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            HeroPhoneIllustration(
+                childDeviceId = policy.childDeviceId,
+                profile = profile,
+                photoBase64 = policy.devicePhotoBase64,
+                isOnline = child.presence.online,
+                protectionOn = effectiveProtectionOn,
+                isVisible = isOverviewVisible
+            )
+            DeviceIdentityLine(
+                name = profile.displayTitle,
+                modelLine = modelLine,
+                batteryLevel = batteryLevel,
+                isCharging = child.presence.isCharging,
+                onClick = { showDeviceDetailsSheet = true }
+            )
+        }
+
+        // Open side-by-side speedometer dials matching reference Overview
+        WellbeingSummary(
+            child = child,
+            dailyLogs = sevenDayLogs,
+            todayDateKey = todayDateKey,
+            openDetail = openWellbeingDetail,
+            onOpenDetailChange = { openWellbeingDetail = it }
         )
 
         if (devices.size > 1) {
@@ -149,107 +186,6 @@ fun OverviewTab(
                         )
                     }
                 }
-            }
-        }
-
-        // Open side-by-side speedometer dials matching reference Overview
-        WellbeingSummary(
-            child = child,
-            openDetail = openWellbeingDetail,
-            onOpenDetailChange = { openWellbeingDetail = it }
-        )
-
-        // Active Device Summary Card (tapping opens Device Details sheet)
-        val statusDotColor = when {
-            !effectiveProtectionOn -> AmberWarn
-            child.presence.online -> EmeraldSafe
-            else -> TextMuted
-        }
-        val statusSummary = when {
-            !policy.childSetupComplete -> "Setup pending on child"
-            !policy.protectionEnabled -> "Protection paused"
-            child.presence.online && child.presence.batteryLevel >= 0 -> "Online • ${child.presence.batteryLevel}%"
-            child.presence.online -> "Online"
-            child.presence.batteryLevel >= 0 -> "Offline • ${child.presence.batteryLevel}%"
-            else -> "Offline"
-        }
-        val modelLine = listOfNotNull(
-            profile.modelName.takeIf { it.isNotBlank() },
-            profile.androidVersionLabel.takeIf { it.isNotBlank() }
-        ).distinct().joinToString(" • ")
-
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = SlateCard,
-            shadowElevation = 2.dp,
-            border = BorderStroke(1.dp, SlateBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .clickable { showDeviceDetailsSheet = true }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PhoneMiniatureThumbnail(
-                    profile = profile,
-                    photoBase64 = policy.devicePhotoBase64,
-                    isOnline = child.presence.online,
-                    showOnlineDot = false,
-                    width = 48.dp,
-                    height = 60.dp
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = profile.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Text(
-                            text = statusSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (modelLine.isNotBlank()) {
-                        Text(
-                            text = modelLine,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "Open device details",
-                    tint = TextMuted,
-                    modifier = Modifier.size(22.dp)
-                )
             }
         }
 
@@ -380,26 +316,36 @@ fun OverviewTab(
             }
         }
 
-        // Today's Wellbeing Header + Score pill (matching Screen 1 of reference)
+        val score = child.wellbeingScore.takeIf {
+            child.lastTelemetryAt > 0L && AppPreferences.todayDateKey(child.lastTelemetryAt) == todayDateKey
+        } ?: sevenDayLogs.firstOrNull { it.date == todayDateKey }?.wellbeingScore
         val scoreBg = when {
-            child.wellbeingScore >= 80 -> EmeraldBg
-            child.wellbeingScore >= 55 -> AmberBg
+            score == null -> SlateCardElevated
+            score >= 80 -> EmeraldBg
+            score >= 55 -> AmberBg
             else -> CrimsonBg
         }
         val scoreFg = when {
-            child.wellbeingScore >= 80 -> EmeraldText
-            child.wellbeingScore >= 55 -> AmberWarn
+            score == null -> TextSecondary
+            score >= 80 -> EmeraldText
+            score >= 55 -> AmberWarn
             else -> CrimsonAlert
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .clip(MaterialTheme.shapes.small)
+                .clickable(role = Role.Button, onClickLabel = "Open today's wellbeing report") {
+                    openWellbeingDetail = WellbeingDetail.TODAY
+                }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "Today’s Wellbeing",
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
@@ -409,17 +355,15 @@ fun OverviewTab(
                 color = scoreBg
             ) {
                 Text(
-                    text = if (policy.isEffectiveProtectionOn() && child.lastTelemetryAt > 0L) {
-                        "Score ${child.wellbeingScore}"
-                    } else {
-                        "Score 100"
-                    },
+                    text = score?.let { "Score $it" } ?: "Score —",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = scoreFg,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
+            Text("Details", style = MaterialTheme.typography.labelMedium, color = ElectricIndigo)
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = ElectricIndigo, modifier = Modifier.size(16.dp))
         }
 
         SevenDayTrendCard(
@@ -427,7 +371,7 @@ fun OverviewTab(
             reelsLimit = reelsLimit,
             todayReelsFallback = child.dailyReelsCount,
             todayScreenTimeFallback = child.totalScreenTimeMs,
-            todayDateKey = AppPreferences.todayDateKey()
+            todayDateKey = todayDateKey
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -455,6 +399,79 @@ fun OverviewTab(
             },
             onDismiss = { showDeviceDetailsSheet = false }
         )
+    }
+}
+
+@Composable
+private fun DeviceIdentityLine(
+    name: String,
+    modelLine: String,
+    batteryLevel: Int?,
+    isCharging: Boolean,
+    onClick: () -> Unit
+) {
+    val charging = batteryLevel != null && isCharging
+    val lowBattery = batteryLevel != null && batteryLevel <= 15
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = "Open device details", onClick = onClick)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = TextPrimary, fontWeight = FontWeight.Bold)) { append(name) }
+                    if (modelLine.isNotEmpty()) append(" · $modelLine")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Surface(
+                shape = CircleShape,
+                color = when {
+                    lowBattery -> CrimsonBg
+                    batteryLevel != null -> EmeraldBg
+                    else -> SlateCardElevated
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = if (charging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                        contentDescription = when {
+                            batteryLevel == null -> "Battery level unavailable"
+                            charging -> "Charging"
+                            else -> "Battery level"
+                        },
+                        tint = when {
+                            lowBattery -> CrimsonAlert
+                            batteryLevel != null -> EmeraldText
+                            else -> TextSecondary
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = batteryLevel?.let { "$it%" } ?: "—",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+        }
     }
 }
 
