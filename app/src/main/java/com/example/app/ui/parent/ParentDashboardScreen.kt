@@ -107,6 +107,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -223,11 +224,35 @@ fun ParentDashboardScreen(
     onSignOut: () -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { 4 })
-    val selectedTab = pagerState.settledPage
+    var pendingClickTab by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage) {
+        if (!pagerState.isScrollInProgress || pagerState.settledPage == pendingClickTab) {
+            pendingClickTab = null
+        }
+    }
+    val selectedTab by remember {
+        derivedStateOf {
+            pendingClickTab ?: if (pagerState.isScrollInProgress && pagerState.targetPage != pagerState.settledPage) {
+                pagerState.targetPage
+            } else {
+                pagerState.currentPage
+            }
+        }
+    }
+    val isOverviewActive by remember {
+        derivedStateOf { pagerState.settledPage == 0 || pagerState.currentPage == 0 }
+    }
     val navigationScope = rememberCoroutineScope()
     fun selectTab(page: Int) {
+        if (page == pagerState.currentPage && !pagerState.isScrollInProgress) return
+        pendingClickTab = page
         navigationScope.launch {
-            pagerState.animateScrollToPage(page, animationSpec = spring(dampingRatio = 1f, stiffness = 400f))
+            val distance = kotlin.math.abs(page - pagerState.currentPage)
+            val stiffness = if (distance > 1) 760f else 620f
+            pagerState.animateScrollToPage(
+                page = page,
+                animationSpec = spring(dampingRatio = 1f, stiffness = stiffness)
+            )
         }
     }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -648,7 +673,8 @@ fun ParentDashboardScreen(
                 } else {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 3,
+                        key = { it },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -662,7 +688,7 @@ fun ParentDashboardScreen(
                                     onOpenAllDevices = onOpenAllDevicesSheet,
                                     onToggleProtection = onToggleProtection,
                                     onRequestUnlinkDevice = { showUnlinkConfirmDialog = true },
-                                    isOverviewVisible = pagerState.currentPage == 0
+                                    isOverviewVisible = isOverviewActive
                                 )
                                 1 -> ControlsTab(
                                     child = activeChild,

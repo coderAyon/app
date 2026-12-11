@@ -1,9 +1,15 @@
 package com.example.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -18,14 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -43,7 +54,9 @@ import com.example.app.domain.model.PhoneFrontStyle
 import com.example.app.domain.model.ResolvedPhoneProfile
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.TextMuted
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -53,9 +66,11 @@ import kotlin.math.sin
 
 private const val TURN_DEGREES = 360f
 private const val TURN_MILLIS = 4_800
+private const val FRONT_PAUSE_MILLIS = 3_000L
 private const val MAX_SETTLE_MILLIS = 3_600
 private val settleEasing = CubicBezierEasing(0.22f, 0.33f, 0.55f, 1f)
 private val phoneBezel = Color(0xFF181E2A)
+private val screenOffBlack = Color(0xFF06080D)
 
 @Composable
 fun HeroPhoneIllustration(
@@ -71,28 +86,60 @@ fun HeroPhoneIllustration(
     val palette = profile.finishPalette
     val angle = remember(childDeviceId) { Animatable(0f) }
 
+    val screenLightAlpha by animateFloatAsState(
+        targetValue = if (protectionOn) 1f else 0f,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "heroScreenLight"
+    )
+    val haloRingColor by animateColorAsState(
+        targetValue = if (protectionOn) Color(0xFF7D8EFF) else Color(0xFF94A3B8),
+        animationSpec = tween(durationMillis = 420),
+        label = "heroHaloColor"
+    )
+
+    val activeGlowPulse = if (protectionOn && isVisible) {
+        val glowTransition = rememberInfiniteTransition(label = "heroScreenGlow")
+        glowTransition.animateFloat(
+            initialValue = 0.58f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "screenGlowPulse"
+        ).value
+    } else {
+        0.7f
+    }
+
     LaunchedEffect(angle, protectionOn, isVisible) {
         val motionScale = coroutineContext[MotionDurationScale]
         snapshotFlow { motionScale?.scaleFactor != 0f }.collectLatest { motionEnabled ->
             when {
-                !isVisible || !motionEnabled -> angle.snapTo(0f)
+                !isVisible || !motionEnabled -> {
+                    angle.snapTo(0f)
+                }
 
                 protectionOn -> {
+                    // Finish any in-progress rotation back to the front, pause 3s on front, then repeat.
                     if (angle.value > 0f) {
                         val remainingMillis = ((TURN_DEGREES - angle.value) / TURN_DEGREES * TURN_MILLIS)
                             .roundToInt().coerceAtLeast(1)
                         angle.animateTo(TURN_DEGREES, tween(remainingMillis, easing = LinearEasing))
                         angle.snapTo(0f)
+                        delay(FRONT_PAUSE_MILLIS)
                     }
-                    angle.animateTo(
-                        TURN_DEGREES,
-                        infiniteRepeatable(tween(TURN_MILLIS, easing = LinearEasing))
-                    )
+                    while (isActive) {
+                        angle.animateTo(TURN_DEGREES, tween(TURN_MILLIS, easing = LinearEasing))
+                        angle.snapTo(0f)
+                        delay(FRONT_PAUSE_MILLIS)
+                    }
                 }
 
                 angle.value > 0f -> {
-                    val remainingMillis = ((TURN_DEGREES - angle.value) / TURN_DEGREES * TURN_MILLIS * 1.5f)
-                        .roundToInt().coerceIn(160, MAX_SETTLE_MILLIS)
+                    // Protection switched OFF: rotate cleanly to the front side and come to a stop.
+                    val remainingMillis = ((TURN_DEGREES - angle.value) / TURN_DEGREES * TURN_MILLIS * 1.4f)
+                        .roundToInt().coerceIn(220, MAX_SETTLE_MILLIS)
                     angle.animateTo(TURN_DEGREES, tween(remainingMillis, easing = settleEasing))
                     angle.snapTo(0f)
                 }
@@ -118,15 +165,29 @@ fun HeroPhoneIllustration(
             val centerX = size.width / 2f
             val baseY = size.height * 0.8f
             val widthRatios = listOf(0.64f, 0.46f, 0.30f)
-            val colors = listOf(Color(0xFFD6E0FF), Color(0xFFBAC8FF), Color(0xFF94A8FF))
             widthRatios.forEachIndexed { index, ratio ->
                 val width = size.width * ratio
                 val height = (36 - index * 10).dp.toPx()
+                val ringAlpha = if (protectionOn) (0.38f + index * 0.12f) else 0.22f
                 drawOval(
-                    color = colors[index].copy(alpha = 0.42f),
+                    color = haloRingColor.copy(alpha = ringAlpha),
                     topLeft = Offset(centerX - width / 2f, baseY - height / 2f),
                     size = Size(width, height),
                     style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
+            if (screenLightAlpha > 0.02f) {
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF6B7CFF).copy(alpha = 0.24f * screenLightAlpha * activeGlowPulse),
+                            Color.Transparent
+                        ),
+                        center = Offset(centerX, size.height * 0.52f),
+                        radius = size.width * 0.24f
+                    ),
+                    topLeft = Offset(centerX - size.width * 0.24f, size.height * 0.16f),
+                    size = Size(size.width * 0.48f, size.height * 0.72f)
                 )
             }
         }
@@ -160,31 +221,85 @@ fun HeroPhoneIllustration(
                 },
                 shape = shape,
                 color = phoneBezel,
-                border = BorderStroke(1.5.dp, rimColor),
-                shadowElevation = 4.dp
+                border = BorderStroke(
+                    width = 1.5.dp,
+                    color = if (protectionOn) Color(0xFF8C9AFF) else rimColor
+                ),
+                shadowElevation = if (protectionOn) 6.dp else 3.dp
             ) {
                 val classic = profile.frontStyle == PhoneFrontStyle.BEZEL
                 Box(
                     Modifier.fillMaxSize()
                         .padding(horizontal = 3.dp, vertical = if (classic) 8.dp else 3.dp)
                         .clip(RoundedCornerShape((frameRadius - 3.dp).coerceAtLeast(2.dp)))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(palette.screenTopHex), Color(palette.screenMidHex), Color(palette.screenBottomHex))
-                            )
-                        )
+                        .background(screenOffBlack)
                 ) {
-                    if (customBitmap != null) {
-                        Image(customBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    // Powered screen wallpaper + luminous screen glow (fades out cleanly to pitch black when OFF)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(screenLightAlpha)
+                    ) {
+                        if (customBitmap != null) {
+                            Image(customBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color(palette.screenTopHex),
+                                                Color(palette.screenMidHex),
+                                                Color(palette.screenBottomHex)
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                        // Inner bright screen-light pulse showing screen is actively lit
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.42f * activeGlowPulse),
+                                            EmeraldSafe.copy(alpha = 0.22f * activeGlowPulse),
+                                            Color.Transparent
+                                        ),
+                                        radius = 140f
+                                    )
+                                )
+                        )
+                        // Subtle glowing mini shield icon inside active lit screen
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f * activeGlowPulse)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
+
                     Canvas(Modifier.matchParentSize()) {
                         drawPhoneCutout(profile.frontStyle, 0f, 0f, size.width, size.height)
                     }
-                    Box(
-                        Modifier.align(Alignment.BottomEnd).padding(5.dp).size(7.dp).clip(CircleShape)
-                            .background(if (isOnline) EmeraldSafe else TextMuted)
-                            .border(1.dp, Color.White, CircleShape)
-                    )
+                    if (protectionOn) {
+                        Box(
+                            Modifier.align(Alignment.BottomEnd).padding(5.dp).size(7.dp).clip(CircleShape)
+                                .background(if (isOnline) EmeraldSafe else TextMuted)
+                                .border(1.dp, Color.White, CircleShape)
+                        )
+                    }
                 }
             }
 
@@ -200,7 +315,7 @@ fun HeroPhoneIllustration(
                 shape = shape,
                 color = Color(palette.backBottomHex),
                 border = BorderStroke(1.5.dp, rimColor),
-                shadowElevation = 4.dp
+                shadowElevation = if (protectionOn) 6.dp else 3.dp
             ) {
                 Canvas(Modifier.fillMaxSize()) {
                     drawRect(Brush.linearGradient(listOf(Color(palette.backTopHex), Color(palette.backBottomHex))))
@@ -255,4 +370,3 @@ internal fun DrawScope.drawPhoneCutout(
         }
     }
 }
-
