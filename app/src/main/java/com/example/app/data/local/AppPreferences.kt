@@ -8,6 +8,8 @@ import android.provider.Settings
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.DoomscrollLimit
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.DeviceHardwareCatalog
 import com.example.app.domain.model.HideAppMode
@@ -639,6 +641,7 @@ class AppPreferences(context: Context) {
                 put("parentAvatarBase64", p.parentAvatarBase64)
                 put("reelsLimit", p.reelsLimit)
                 put("perAppReelsLimitsJson", IntMapCodec.encode(p.perAppReelsLimits))
+                put("perAppTimeLimitsMinutesJson", IntMapCodec.encode(p.perAppTimeLimitsMinutes))
                 put("isDeviceLocked", p.isDeviceLocked)
                 put("studyModeEnabled", p.studyModeEnabled)
                 put("studyModeBlockedPackagesCsv", p.studyModeBlockedPackages.sorted().joinToString(","))
@@ -647,6 +650,8 @@ class AppPreferences(context: Context) {
                 put("blockSocialWeb", p.blockSocialWeb)
                 put("blockAdultDomains", p.blockAdultDomains)
                 put("doomscrollGuardEnabled", p.doomscrollGuardEnabled)
+                put("doomscrollReelsThreshold", p.doomscrollReelsThreshold)
+                put("prayerRemindersConfig", p.prayerReminders.encode())
                 put("mindfulBreakUntilMs", p.mindfulBreakUntilMs)
                 put("hideAppIcon", p.hideAppIcon)
                 put("hideAppMode", p.effectiveHideAppMode().name)
@@ -728,6 +733,7 @@ class AppPreferences(context: Context) {
                     parentAvatarBase64 = obj.optString("parentAvatarBase64"),
                     reelsLimit = obj.optInt("reelsLimit", 0).coerceIn(0, 500),
                     perAppReelsLimits = IntMapCodec.decode(obj.optString("perAppReelsLimitsJson")),
+                    perAppTimeLimitsMinutes = IntMapCodec.decode(obj.optString("perAppTimeLimitsMinutesJson")),
                     isDeviceLocked = obj.optBoolean("isDeviceLocked", false),
                     studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
                     studyModeBlockedPackages = decodeCsvSet(obj.optString("studyModeBlockedPackagesCsv")),
@@ -739,6 +745,8 @@ class AppPreferences(context: Context) {
                     blockAdultDomains = obj.optBoolean("blockAdultDomains", true),
                     blockedDomains = decodeCsvSet(obj.optString("blockedDomainsCsv")),
                     doomscrollGuardEnabled = obj.optBoolean("doomscrollGuardEnabled", true),
+                    doomscrollReelsThreshold = DoomscrollLimit.fromStored(obj.optLong("doomscrollReelsThreshold")),
+                    prayerReminders = PrayerReminderSettings.decode(obj.optString("prayerRemindersConfig")),
                     mindfulBreakUntilMs = obj.optLong("mindfulBreakUntilMs", 0L),
                     hideAppIcon = cachedHideIcon,
                     hideAppMode = cachedHideMode,

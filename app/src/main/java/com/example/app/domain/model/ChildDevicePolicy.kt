@@ -137,6 +137,8 @@ data class ChildDevicePolicy(
     val blockAdultDomains: Boolean = true,
     val blockedDomains: Set<String> = emptySet(),
     val doomscrollGuardEnabled: Boolean = true,
+    val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,
+    val prayerReminders: PrayerReminderSettings = PrayerReminderSettings(),
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
     val hideAppMode: HideAppMode = if (hideAppIcon) HideAppMode.STEALTH_CALCULATOR else HideAppMode.VISIBLE,
@@ -148,6 +150,7 @@ data class ChildDevicePolicy(
     val lockSequence: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
     val perAppReelsLimits: Map<String, Int> = emptyMap(),
+    val perAppTimeLimitsMinutes: Map<String, Int> = emptyMap(),
     val perAppTempUnlockUntilMs: Map<String, Long> = emptyMap(),
     val pairedAt: Long = 0L,
     val updatedAt: Long = 0L
@@ -158,12 +161,25 @@ data class ChildDevicePolicy(
         hasGlobalReelsLimit() && totalDailyReels >= reelsLimit.coerceIn(1, 500)
 
     fun customReelsLimitForPackage(packageName: String): Int? {
-        if (packageName.isBlank()) return null
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return null
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         return perAppReelsLimits[canonical]?.coerceIn(1, 500)
     }
 
+    fun timeLimitForPackage(packageName: String): Int? {
+        if (packageName.isBlank()) return null
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return perAppTimeLimitsMinutes[canonical]?.takeIf { it in 1..1440 }
+    }
+
+    fun dailyAppTimeLimit(packageName: String): DailyAppTimeLimit? {
+        val minutes = timeLimitForPackage(packageName) ?: return null
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return DailyAppTimeLimit(minutes, perAppTempUnlockUntilMs[canonical] ?: 0L)
+    }
+
     fun effectiveReelsLimitForPackage(packageName: String): Int {
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return 0
         return customReelsLimitForPackage(packageName)
             ?: if (hasGlobalReelsLimit()) reelsLimit.coerceIn(1, 500) else 0
     }
@@ -173,6 +189,7 @@ data class ChildDevicePolicy(
         totalDailyReels: Int,
         perAppReelsCount: Map<String, Int> = emptyMap()
     ): Boolean {
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         val customLimit = customReelsLimitForPackage(canonical)
         return if (customLimit != null) {
@@ -192,6 +209,7 @@ data class ChildDevicePolicy(
 
     fun firstExceededCustomPackage(perAppReelsCount: Map<String, Int> = emptyMap()): String? {
         for ((rawPkg, rawCap) in perAppReelsLimits) {
+            if (!SocialAppCatalog.isShortFormCapablePackage(rawPkg)) continue
             val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
             val count = perAppReelsCount[canonical] ?: 0
             if (count >= rawCap.coerceIn(1, 500)) return canonical
@@ -424,6 +442,8 @@ data class ChildDeviceDashboardState(
     val dailyReelsCount: Int = 0,
     val perAppReelsCount: Map<String, Int> = emptyMap(),
     val installedApps: Map<String, String> = emptyMap(),
+    val installedGamePackages: Set<String> = emptySet(),
+    val installedAppIcons: Map<String, String> = emptyMap(),
     val totalScreenTimeMs: Long = 0L,
     val socialAppUsageMs: Map<String, Long> = emptyMap(),
     val appNetworkStats: List<AppNetworkStats> = emptyList(),
@@ -457,6 +477,7 @@ data class ChildDeviceCatalogEntry(
     val unlinkedReason: String = "",
     val reelsLimit: Int = 0,
     val perAppReelsLimits: Map<String, Int> = emptyMap(),
+    val perAppTimeLimitsMinutes: Map<String, Int> = emptyMap(),
     val blockedPackages: Set<String> = emptySet(),
     val blockedDomains: Set<String> = emptySet(),
     val internetBlockedPackages: Set<String> = emptySet(),
@@ -466,6 +487,8 @@ data class ChildDeviceCatalogEntry(
     val studyModeBlockedPackages: Set<String> = emptySet(),
     val hideAppMode: HideAppMode = HideAppMode.VISIBLE,
     val doomscrollGuardEnabled: Boolean = true,
+    val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,
+    val prayerReminders: PrayerReminderSettings = PrayerReminderSettings(),
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val schedules: List<ScheduleRule> = emptyList()

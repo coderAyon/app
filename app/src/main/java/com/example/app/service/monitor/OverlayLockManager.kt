@@ -40,6 +40,7 @@ enum class LockOverlayMode {
     BOOT_PIN_REQUIRED,
     REELS_LIMIT_REACHED,
     APP_BLOCKED,
+    APP_TIME_LIMIT_REACHED,
     MINDFUL_BREAK,
     TAMPER_PIN_PROMPT,
     BROWSER_BLOCKED;
@@ -180,7 +181,7 @@ class OverlayLockManager(
             mode = LockOverlayMode.MINDFUL_BREAK,
             badgeText = "SMART DOOMSCROLL GUARD",
             headline = "Take a ${minsLeft}-Minute Mindful Break",
-            subtitle = "You scrolled through 20+ short videos rapidly. Pause for $minsLeft min to reset your focus, or verify Parent PIN.",
+            subtitle = "Take a $minsLeft-minute break from short videos, or verify the Parent PIN.",
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             onReturnHome = onReturnHome,
@@ -220,6 +221,32 @@ class OverlayLockManager(
             returnHomeLabel = "Return to Home",
             onReturnHome = onReturnHome,
             onRequestBonusReels = onRequestBonusReels,
+            onPinUnlocked = onParentOverride
+        )
+    }
+
+    fun showAppTimeLimitReached(
+        appName: String,
+        packageName: String,
+        limitMinutes: Int,
+        dateKey: String,
+        onReturnHome: () -> Unit,
+        onRequestExtension: (Int, String) -> Unit,
+        onParentOverride: () -> Unit
+    ) {
+        showInternal(
+            mode = LockOverlayMode.APP_TIME_LIMIT_REACHED,
+            targetKey = "$packageName:$limitMinutes:$dateKey",
+            badgeText = "DAILY TIME LIMIT",
+            headline = "$appName Time Limit Reached",
+            subtitle = "You've used $limitMinutes minutes today. You can ask your parent for more time.",
+            showReturnHomeButton = true,
+            showBonusRequestButton = true,
+            bonusUnitIsMinutes = true,
+            expandPinByDefault = false,
+            returnHomeLabel = "Return to Home",
+            onReturnHome = onReturnHome,
+            onRequestBonusReels = onRequestExtension,
             onPinUnlocked = onParentOverride
         )
     }
@@ -507,7 +534,7 @@ class OverlayLockManager(
             LockOverlayMode.BROWSER_BLOCKED -> "#EF4444" to "#FEF1F2"
             LockOverlayMode.BOOT_PIN_REQUIRED,
             LockOverlayMode.MINDFUL_BREAK,
-            LockOverlayMode.APP_BLOCKED -> "#4F5BFF" to "#EEF2FF"
+            LockOverlayMode.APP_BLOCKED, LockOverlayMode.APP_TIME_LIMIT_REACHED -> "#4F5BFF" to "#EEF2FF"
             LockOverlayMode.REELS_LIMIT_REACHED -> "#D97706" to "#FEF6E6"
         }
         val accentColor = Color.parseColor(accentHex)

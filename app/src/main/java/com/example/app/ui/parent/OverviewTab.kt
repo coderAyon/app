@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.ChildDeviceDashboardState
@@ -95,7 +96,8 @@ fun OverviewTab(
     onOpenAllDevices: () -> Unit,
     onToggleProtection: (Boolean) -> Unit,
     onRequestUnlinkDevice: () -> Unit = {},
-    isOverviewVisible: Boolean = true
+    isOverviewVisible: Boolean = true,
+    bottomContentPadding: Dp = 0.dp
 ) {
     val policy = child.policy
     val devices = allDevices.ifEmpty { listOf(child) }
@@ -104,6 +106,7 @@ fun OverviewTab(
     val effectiveProtectionOn = policy.isEffectiveProtectionOn()
     val reelsLimit = if (policy.hasGlobalReelsLimit()) policy.reelsLimit else 0
     val todayDateKey = AppPreferences.todayDateKey()
+    val syncedToday = child.lastTelemetryAt > 0L && AppPreferences.todayDateKey(child.lastTelemetryAt) == todayDateKey
 
     var openWellbeingDetail by rememberSaveable(policy.childDeviceId) { mutableStateOf<WellbeingDetail?>(null) }
     var showDeviceDetailsSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
@@ -112,7 +115,8 @@ fun OverviewTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val modelLine = listOf(profile.modelName, profile.androidVersionLabel)
@@ -316,9 +320,8 @@ fun OverviewTab(
             }
         }
 
-        val score = child.wellbeingScore.takeIf {
-            child.lastTelemetryAt > 0L && AppPreferences.todayDateKey(child.lastTelemetryAt) == todayDateKey
-        } ?: sevenDayLogs.firstOrNull { it.date == todayDateKey }?.wellbeingScore
+        val score = child.wellbeingScore.takeIf { syncedToday }
+            ?: sevenDayLogs.firstOrNull { it.date == todayDateKey }?.wellbeingScore
         val scoreBg = when {
             score == null -> SlateCardElevated
             score >= 80 -> EmeraldBg
@@ -371,7 +374,8 @@ fun OverviewTab(
             reelsLimit = reelsLimit,
             todayReelsFallback = child.dailyReelsCount,
             todayScreenTimeFallback = child.totalScreenTimeMs,
-            todayDateKey = todayDateKey
+            todayDateKey = todayDateKey,
+            includeTodayFallback = syncedToday || child.dailyReelsCount > 0 || child.totalScreenTimeMs > 0L
         )
 
         Spacer(modifier = Modifier.height(10.dp))

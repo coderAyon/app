@@ -397,9 +397,9 @@ class ChildViewModel(
                             }
                         }
                         val installed = withContext(Dispatchers.IO) {
-                            runCatching { usageStatsCollector.listInstalledMonitoredPackages() }.getOrDefault(emptyMap())
+                            runCatching { usageStatsCollector.readInstalledAppInventory() }.getOrNull()
                         }
-                        if (installed.isNotEmpty()) {
+                        if (installed != null) {
                             firebaseRepository.syncChildSetupActivated(
                                 childDeviceId = childId,
                                 setupComplete = false,
@@ -497,9 +497,8 @@ class ChildViewModel(
             preferences.setPendingActivationSync(false)
         }
         if (includeInstalledApps) {
-            val installed = runCatching { usageStatsCollector.listInstalledMonitoredPackages() }
-                .getOrDefault(emptyMap())
-            if (installed.isNotEmpty()) {
+            val installed = runCatching { usageStatsCollector.readInstalledAppInventory() }.getOrNull()
+            if (installed != null) {
                 firebaseRepository.syncChildSetupActivated(
                     childDeviceId = childId,
                     setupComplete = true,

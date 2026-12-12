@@ -168,6 +168,16 @@ class PolicyEnforcementCoordinator(
             }
         }
 
+        if (overlayLockManager.currentMode() == LockOverlayMode.APP_TIME_LIMIT_REACHED) {
+            val key = overlayLockManager.currentTargetKey().split(':', limit = 3)
+            val target = key.first()
+            if (policy.timeLimitForPackage(target) != key.getOrNull(1)?.toIntOrNull() ||
+                policy.isPackageTemporarilyUnlocked(target, now) || key.getOrNull(2) != AppPreferences.todayDateKey(now)
+            ) {
+                overlayLockManager.hideOverlay()
+            }
+        }
+
         if (overlayLockManager.currentMode() == LockOverlayMode.MINDFUL_BREAK &&
             !policy.isMindfulBreakActive(now)
         ) {

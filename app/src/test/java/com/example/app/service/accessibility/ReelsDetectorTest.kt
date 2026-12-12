@@ -200,6 +200,32 @@ class ReelsDetectorTest {
     }
 
     @Test
+    fun `custom doomscroll limit leaves the twentieth Reel available`() {
+        val screen = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Original audio"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        for (threshold in listOf(30, 50, 63)) {
+            val customDetector = ReelsDetector()
+            for (reel in 1..threshold) {
+                val now = 10_000L + reel * 2_000L
+                assertTrue(customDetector.shouldCountReelScroll(
+                    packageName = "com.instagram.android",
+                    uiContext = screen,
+                    eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                    fromIndex = reel - 1,
+                    toIndex = reel,
+                    scrollX = 0,
+                    scrollY = 1200,
+                    nowElapsedMs = now
+                ))
+                assertEquals(reel == threshold, customDetector.checkAndTriggerDoomscrollBurst(now, threshold))
+            }
+        }
+    }
+
+    @Test
     fun `counts Snapchat Spotlight and generic short-video feeds`() {
         val snapSpotlight = ScreenUiContext(
             viewIds = listOf("com.snapchat.android:id/spotlight_feed"),
@@ -523,51 +549,19 @@ class ReelsDetectorTest {
     }
 
     @Test
-    fun `counts custom app reels only when allowCustomFeedMode is enabled`() {
-        val customAppFeed1 = ScreenUiContext(
-            viewIds = listOf("com.custom.shortvideos:id/feed_list"),
-            textsAndDescriptions = listOf("@creator1", "Dance challenge", "Follow"),
-            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+    fun `messengers search and browsers ignore short video pager events`() {
+        val feed = ScreenUiContext(
+            viewIds = listOf("reel_video_pager"),
+            textsAndDescriptions = listOf("Like", "Comment", "Share"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
         )
-        assertFalse(
-            detector.shouldCountReelScroll(
-                packageName = "com.custom.shortvideos",
-                uiContext = customAppFeed1,
-                eventClassName = "androidx.recyclerview.widget.RecyclerView",
-                fromIndex = 0,
-                toIndex = 1,
-                scrollX = 0,
-                scrollY = 750,
-                nowElapsedMs = 2_000L,
-                allowCustomFeedMode = false
-            )
-        )
-
-        assertTrue(
-            detector.shouldCountReelScroll(
-                packageName = "com.custom.shortvideos",
-                uiContext = customAppFeed1,
-                eventClassName = "androidx.recyclerview.widget.RecyclerView",
-                fromIndex = 0,
-                toIndex = 1,
-                scrollX = 0,
-                scrollY = 750,
-                nowElapsedMs = 2_000L,
-                allowCustomFeedMode = true
-            )
-        )
-
-        val customAppFeed2 = customAppFeed1.copy(
-            textsAndDescriptions = listOf("@creator2", "Funny puppy clips", "Follow")
-        )
-        assertTrue(
-            detector.checkContentAdvanceAndShouldCount(
-                packageName = "com.custom.shortvideos",
-                uiContext = customAppFeed2,
-                nowElapsedMs = 4_000L,
-                allowCustomFeedMode = true
-            )
-        )
+        for (pkg in listOf("com.facebook.orca", "org.telegram.messenger", "com.android.chrome",
+            "com.google.android.googlequicksearchbox", "com.roblox.client")) {
+            assertFalse(detector.updateConfirmedContext(pkg, feed, nowElapsedMs = 1_000L))
+            assertFalse(detector.shouldCountReelScroll(
+                pkg, feed, "androidx.viewpager2.widget.ViewPager2", 0, 1, 0, 900, 2_000L
+            ))
+        }
     }
 
     @Test

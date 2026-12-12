@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -25,6 +26,7 @@ import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildTelemetryGate
+import com.example.app.domain.model.DailyAppTimeLimit
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
@@ -36,7 +38,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -50,8 +57,10 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var seenSessionResetSeq: Long = sessionResetSeq.get()
 
-    @Volatile
-    private var currentForegroundPackage: String = ""
+    private val foregroundPackage = MutableStateFlow("")
+    private var currentForegroundPackage: String
+        get() = foregroundPackage.value
+        set(value) { foregroundPackage.value = value }
 
     @Volatile
     private var lastTamperActionElapsedMs: Long = 0L
@@ -68,22 +77,12 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var pendingTamperRescanRunnable: Runnable? = null
 
-    @Volatile
-    private var customReelsPackages: Set<String> = emptySet()
+    private var timeLimitWatchJob: Job? = null
 
-    private var customReelsObserveJob: Job? = null
-
-    private fun isCustomAppReelsMode(pkg: String): Boolean {
-        val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-        return canonical in customReelsPackages && SocialAppCatalog.findByPackage(canonical) == null
-    }
-
-    private fun isReelsTrackingPackage(pkg: String): Boolean {
-        if (pkg.isBlank()) return false
-        val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-        return SocialAppCatalog.isShortFormCapablePackage(canonical) ||
-            canonical in customReelsPackages
-    }
+    private fun isReelsTrackingPackage(pkg: String): Boolean =
+        SocialAppCatalog.isShortFormCapablePackage(pkg) &&
+            !BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
+            !container.usageStatsCollector.isInstalledGame(pkg)
 
     @Volatile
     private var lastShieldGuardContextElapsedMs: Long = 0L
@@ -155,24 +154,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
-        customReelsObserveJob?.cancel()
-        customReelsObserveJob = serviceScope.launch {
-            container.policyDao.observePolicy().collect { entity ->
-                customReelsPackages = entity?.toDomain()?.perAppReelsLimits?.keys
-                    ?.map { SocialAppCatalog.canonicalPackageFor(it) }
-                    ?.toSet()
-                    .orEmpty()
-            }
-        }
+        startAppTimeLimitWatch()
         val prefs = container.preferences
         com.example.app.service.monitor.GuardianForegroundService.clearAllAppNotifications(applicationContext)
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
             serviceScope.launch {
                 val policy = container.policyDao.getPolicy()?.toDomain()
-                customReelsPackages = policy?.perAppReelsLimits?.keys
-                    ?.map { SocialAppCatalog.canonicalPackageFor(it) }
-                    ?.toSet()
-                    .orEmpty()
                 val mode = policy?.effectiveHideAppMode() ?: prefs.getChildHideAppMode()
                 prefs.setChildHideAppMode(mode)
                 com.example.app.service.monitor.AppIconManager.syncLauncherVisibility(
@@ -189,6 +176,79 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+        }
+    }
+
+    private data class AppTimeWatch(
+        val childDeviceId: String,
+        val packageName: String,
+        val limit: DailyAppTimeLimit
+    )
+
+    private fun startAppTimeLimitWatch() {
+        timeLimitWatchJob?.cancel()
+        timeLimitWatchJob = serviceScope.launch {
+            val prefs = container.preferences
+            val power = getSystemService(PowerManager::class.java)
+            val keyguard = getSystemService(KeyguardManager::class.java)
+            combine(container.policyDao.observePolicy(), foregroundPackage, prefs.childPairedFlow, prefs.roleFlow) {
+                entity, pkg, paired, role ->
+                val policy = entity?.takeIf { paired && role == AppRole.CHILD && it.protectionEnabled }?.toDomain()
+                val limit = policy?.dailyAppTimeLimit(pkg)
+                if (policy != null && limit != null) {
+                    AppTimeWatch(policy.childDeviceId, pkg, limit)
+                } else null
+            }.distinctUntilChanged().collectLatest { watch ->
+                if (watch == null) return@collectLatest
+                val canonical = SocialAppCatalog.canonicalPackageFor(watch.packageName)
+                val collector = container.usageStatsCollector
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    var waitMs = 8_000L
+                    if (power?.isInteractive != false && keyguard?.isKeyguardLocked != true &&
+                        prefs.isChildSetupComplete() && prefs.isProtectionEnabled() &&
+                        watch.limit.appliesAt(now) && !prefs.isContentOverrideActive() && collector.hasUsageAccessPermission()
+                    ) {
+                        val used = collector.collectTodayScreenTime(now).packageUsageMs[canonical] ?: 0L
+                        val remaining = watch.limit.remainingMs(used)
+                        if (remaining <= 0L) {
+                            showAppTimeLimit(watch, canonical, AppPreferences.todayDateKey(now))
+                        } else {
+                            waitMs = remaining.coerceIn(1_000L, waitMs)
+                        }
+                    }
+                    delay(waitMs)
+                }
+            }
+        }
+    }
+
+    private suspend fun showAppTimeLimit(watch: AppTimeWatch, canonical: String, dateKey: String) {
+        val appName = container.usageStatsCollector.resolveAppLabel(watch.packageName)
+        val coordinator = container.policyEnforcementCoordinator
+        withContext(Dispatchers.Main) {
+            if (foregroundPackage.value != watch.packageName || coordinator.overlayLockManager.isShowing()) return@withContext
+            val rootPkg = rootInActiveWindow?.packageName?.toString()
+            if (rootPkg != null && SocialAppCatalog.canonicalPackageFor(rootPkg) != canonical) return@withContext
+            stopMediaAndExitToHome(targetPackage = watch.packageName, sendBackFirst = true)
+            coordinator.overlayLockManager.showAppTimeLimitReached(
+                appName = appName,
+                packageName = canonical,
+                limitMinutes = watch.limit.minutes,
+                dateKey = dateKey,
+                onReturnHome = { stopMediaAndExitToHome(targetPackage = watch.packageName, sendBackFirst = false) },
+                onRequestExtension = { minutes, reason ->
+                    coordinator.requestCustomExtension(
+                        childDeviceId = watch.childDeviceId,
+                        requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
+                        requestedReels = 0,
+                        requestedMinutes = minutes,
+                        reason = reason.ifBlank { "Requested +$minutes min access to $appName" },
+                        targetPackage = canonical
+                    )
+                },
+                onParentOverride = coordinator::grantShortOverrideBypass
+            )
         }
     }
 
@@ -489,7 +549,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
 
                 val browserTargetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
-                val reelsTargetPkg = if (isReelsTrackingPackage(eventPkg)) eventPkg else activePkg
+                val reelsTargetPkg = eventPkg
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(browserTargetPkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
@@ -499,7 +559,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else if (isReelsTrackingPackage(reelsTargetPkg)) {
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
-                        val allowCustomMode = isCustomAppReelsMode(reelsTargetPkg)
                         val eventSource = runCatching { event.source }.getOrNull()
                         val uiContext = extractReelsUiContext(
                             targetPkg = reelsTargetPkg,
@@ -510,16 +569,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                         if (reelsDetector.checkContentAdvanceAndShouldCount(
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
-                                nowElapsedMs = nowElapsed,
-                                allowCustomFeedMode = allowCustomMode
+                                nowElapsedMs = nowElapsed
                             )
                         ) {
                             recordReelWatchedAndEnforce(reelsTargetPkg, nowElapsed)
                         } else if (reelsDetector.updateConfirmedContext(
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
-                                nowElapsedMs = nowElapsed,
-                                allowCustomFeedMode = allowCustomMode
+                                nowElapsedMs = nowElapsed
                             )
                         ) {
                             checkReelsLimitReachedAsync(reelsTargetPkg)
@@ -530,14 +587,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 if (protectionPaused) return
-                val activePkg = if (isReelsTrackingPackage(eventPkg)) {
-                    eventPkg
-                } else {
-                    currentForegroundPackage
-                }
+                val activePkg = eventPkg
                 if (!isReelsTrackingPackage(activePkg)) return
 
-                val allowCustomMode = isCustomAppReelsMode(activePkg)
                 val eventSource = runCatching { event.source }.getOrNull()
                 val uiContext = extractReelsUiContext(
                     targetPkg = activePkg,
@@ -557,8 +609,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     scrollY = event.scrollY,
                     nowElapsedMs = nowElapsed,
                     scrollDeltaX = scrollDeltaX,
-                    scrollDeltaY = scrollDeltaY,
-                    allowCustomFeedMode = allowCustomMode
+                    scrollDeltaY = scrollDeltaY
                 )
                 if (shouldCount) {
                     recordReelWatchedAndEnforce(activePkg, nowElapsed)
@@ -583,9 +634,6 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            customReelsPackages = policy.perAppReelsLimits.keys
-                .map { SocialAppCatalog.canonicalPackageFor(it) }
-                .toSet()
             if (!policy.protectionEnabled) {
                 val overlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
                 if (overlayMode != null &&
@@ -654,8 +702,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val inShortForm = reelsDetector.updateConfirmedContext(
                     packageName = pkg,
                     uiContext = reelsUiContext,
-                    nowElapsedMs = nowElapsed,
-                    allowCustomFeedMode = isCustomAppReelsMode(pkg)
+                    nowElapsedMs = nowElapsed
                 )
                 if (inShortForm) {
                     val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
@@ -1293,7 +1340,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
 
                     if (policy.doomscrollGuardEnabled &&
-                        reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed)
+                        reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed, policy.doomscrollReelsThreshold)
                     ) {
                         forceRemoteSync = true
                         val breakUntil = now + MINDFUL_BREAK_DURATION_MS
@@ -1306,7 +1353,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 alert = SecurityAlert(
                                     type = SecurityAlertType.DOOMSCROLL_BURST,
                                     title = "Doomscrolling Cool-Down",
-                                    detail = "Triggered 5-min Mindful Break after 20+ rapid Reels in 10 min",
+                                    detail = "Triggered a 5-minute break after ${policy.doomscrollReelsThreshold} Reels in 10 minutes",
                                     timestamp = now
                                 )
                             )

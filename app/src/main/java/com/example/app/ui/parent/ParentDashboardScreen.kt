@@ -142,6 +142,7 @@ import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.service.accessibility.GuardianAccessibilityService
@@ -186,7 +187,7 @@ fun ParentDashboardScreen(
     onCloseAlertsSheet: () -> Unit,
     onOpenSchedulesSheet: () -> Unit,
     onCloseSchedulesSheet: () -> Unit,
-    onSaveSchedules: (List<ScheduleRule>) -> Unit,
+    onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
     onOpenAllDevicesSheet: () -> Unit,
     onCloseAllDevicesSheet: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
@@ -198,9 +199,10 @@ fun ParentDashboardScreen(
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
-    onToggleDoomscrollGuard: (Boolean) -> Unit,
+    onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onApplyReelsLimit: (Int) -> Unit,
     onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
+    onSetAppTimeLimit: (String, Int?) -> Unit,
     onToggleAppLock: (String, Boolean) -> Unit,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
     onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
@@ -591,23 +593,23 @@ fun ParentDashboardScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 19.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
                         shape = RoundedCornerShape(28.dp),
-                        color = SlateCard.copy(alpha = 0.98f),
-                        shadowElevation = 10.dp,
-                        border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.85f)),
+                        color = androidx.compose.ui.graphics.lerp(SlateCard, MidnightSlate, 0.46f).copy(alpha = 0.96f),
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f)),
                         modifier = Modifier
-                            .widthIn(max = 520.dp)
+                            .widthIn(max = 496.dp)
                             .fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FloatingNavTabItem(
@@ -647,7 +649,10 @@ fun ParentDashboardScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = if (uiState.selectedChild == null) innerPadding.calculateBottomPadding() else 0.dp
+                )
                 .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -688,7 +693,8 @@ fun ParentDashboardScreen(
                                     onOpenAllDevices = onOpenAllDevicesSheet,
                                     onToggleProtection = onToggleProtection,
                                     onRequestUnlinkDevice = { showUnlinkConfirmDialog = true },
-                                    isOverviewVisible = isOverviewActive
+                                    isOverviewVisible = isOverviewActive,
+                                    bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 1 -> ControlsTab(
                                     child = activeChild,
@@ -706,20 +712,25 @@ fun ParentDashboardScreen(
                                         refreshParentTamperPermissions()
                                         showTamperGuardDialog = true
                                     },
-                                    onOpenSchedules = onOpenSchedulesSheet
+                                    onOpenSchedules = onOpenSchedulesSheet,
+                                    bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 2 -> SocialControlTab(
                                     child = activeChild,
                                     onApplyReelsLimit = onApplyReelsLimit,
                                     onSetAppReelsLimit = onSetAppReelsLimit,
-                                    onToggleAppLock = onToggleAppLock
+                                    onSetAppTimeLimit = onSetAppTimeLimit,
+                                    onToggleAppLock = onToggleAppLock,
+                                    bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 3 -> NetworkMonitorTab(
                                     child = activeChild,
+                                    onToggleAppLock = onToggleAppLock,
                                     onToggleInternetKillSwitch = onToggleInternetKillSwitch,
                                     onUpdateDnsShield = onUpdateDnsShield,
                                     onAddBlockedDomain = onAddBlockedDomain,
-                                    onRemoveBlockedDomain = onRemoveBlockedDomain
+                                    onRemoveBlockedDomain = onRemoveBlockedDomain,
+                                    bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                             }
                         }
@@ -818,9 +829,11 @@ fun ParentDashboardScreen(
         )
     }
 
-    if (uiState.showSchedulesSheet && uiState.selectedChild != null) {
+    val schedulePolicy = uiState.selectedChild?.policy
+    if (uiState.showSchedulesSheet && schedulePolicy != null) {
         SchedulesSheet(
-            schedules = uiState.selectedChild!!.policy.schedules,
+            schedules = schedulePolicy.schedules,
+            prayerReminders = schedulePolicy.prayerReminders,
             onSaveSchedules = onSaveSchedules,
             onDismiss = onCloseSchedulesSheet
         )
@@ -1364,7 +1377,7 @@ private fun FloatingNavTabItem(
     )
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = bgColor,
+        color = Color.Transparent,
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
@@ -1372,16 +1385,18 @@ private fun FloatingNavTabItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 2.dp, vertical = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentTint,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(
+                modifier = Modifier.size(width = 42.dp, height = 26.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(bgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(22.dp))
+            }
             Text(
                 text = label,
                 fontSize = 10.5.sp,

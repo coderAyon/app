@@ -169,12 +169,13 @@ private val brandStyles = mapOf(
 )
 
 @Composable
-fun ManagedAppIcon(packageName: String, modifier: Modifier = Modifier, size: Dp = 42.dp) {
+fun ManagedAppIcon(packageName: String, modifier: Modifier = Modifier, size: Dp = 42.dp, syncedIcon: String? = null) {
     val context = LocalContext.current
     val brandStyle = brandStyles[SocialAppCatalog.canonicalPackageFor(packageName)]
-    val installedIcon by produceState<ImageBitmap?>(null, packageName, brandStyle, context) {
-        value = if (brandStyle != null) null else withContext(Dispatchers.IO) {
-            runCatching {
+    val installedIcon by produceState<ImageBitmap?>(null, packageName, syncedIcon, context) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            AvatarImageCodec.decodeBase64ToImageBitmap(syncedIcon, 48) ?: if (brandStyle != null) null else runCatching {
                 context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).asImageBitmap()
             }.getOrNull()
         }
@@ -197,13 +198,13 @@ fun ManagedAppIcon(packageName: String, modifier: Modifier = Modifier, size: Dp 
         contentAlignment = Alignment.Center
     ) {
         when {
+            bitmap != null -> Image(bitmap, null, Modifier.size(size * 0.78f))
             brandStyle != null -> Image(
                 painter = painterResource(brandStyle.resId),
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.54f),
                 colorFilter = brandStyle.tint?.let { ColorFilter.tint(it) }
             )
-            bitmap != null -> Image(bitmap, null, Modifier.size(size * 0.72f))
             else -> {
                 val fallback = when {
                     SocialAppCatalog.isShortFormCapablePackage(packageName) -> Icons.Rounded.PlayCircleOutline

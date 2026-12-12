@@ -19,6 +19,9 @@ import com.example.app.domain.model.BonusRequestType
 import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.InstalledAppInventory
+import com.example.app.domain.model.DoomscrollLimit
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.ChildPresence
 import com.example.app.domain.model.ChildRemoteSyncEvaluator
@@ -411,6 +414,7 @@ class FirebaseRepository(
                                 payload["relinkDevicePhotoBase64"] = relinkTarget.devicePhotoBase64
                                 payload["relinkReelsLimit"] = relinkTarget.reelsLimit
                                 payload["relinkPerAppReelsLimits"] = relinkTarget.perAppReelsLimits
+                                payload["relinkPerAppTimeLimitsMinutes"] = relinkTarget.perAppTimeLimitsMinutes
                                 payload["relinkBlockedPackages"] = relinkTarget.blockedPackages.toList()
                                 payload["relinkInternetBlockedPackages"] = relinkTarget.internetBlockedPackages.toList()
                                 payload["relinkBlockedDomains"] = relinkTarget.blockedDomains.toList()
@@ -420,6 +424,8 @@ class FirebaseRepository(
                                 payload["relinkBlockAdultDomains"] = relinkTarget.blockAdultDomains
                                 payload["relinkHideAppMode"] = relinkTarget.hideAppMode.name
                                 payload["relinkDoomscrollGuardEnabled"] = relinkTarget.doomscrollGuardEnabled
+                                payload["relinkDoomscrollReelsThreshold"] = relinkTarget.doomscrollReelsThreshold
+                                payload["relinkPrayerRemindersConfig"] = relinkTarget.prayerReminders.encode()
                                 payload["relinkRequirePinAfterBoot"] = relinkTarget.requirePinAfterBoot
                                 payload["relinkBlockPowerMenu"] = relinkTarget.blockPowerMenu
                                 if (relinkTarget.schedules.isNotEmpty()) {
@@ -534,6 +540,7 @@ class FirebaseRepository(
                         parentPinHash = parentPinHash,
                         reelsLimit = if (hasRelinkTemplate) (snapshot.getLong("relinkReelsLimit") ?: 0L).toInt().coerceIn(0, 500) else 0,
                         perAppReelsLimits = if (hasRelinkTemplate) parseIntMapField(snapshot, "relinkPerAppReelsLimits") else emptyMap(),
+                        perAppTimeLimitsMinutes = if (hasRelinkTemplate) parseIntMapField(snapshot, "relinkPerAppTimeLimitsMinutes", 1440) else emptyMap(),
                         isDeviceLocked = false,
                         studyModeEnabled = false,
                         studyModeBlockedPackages = if (hasRelinkTemplate) {
@@ -566,6 +573,12 @@ class FirebaseRepository(
                             emptySet()
                         },
                         doomscrollGuardEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkDoomscrollGuardEnabled") ?: true) else true,
+                        doomscrollReelsThreshold = DoomscrollLimit.fromStored(
+                            snapshot.getLong("relinkDoomscrollReelsThreshold").takeIf { hasRelinkTemplate }
+                        ),
+                        prayerReminders = PrayerReminderSettings.decode(
+                            snapshot.getString("relinkPrayerRemindersConfig").takeIf { hasRelinkTemplate }.orEmpty()
+                        ),
                         hideAppIcon = relinkHideMode != HideAppMode.VISIBLE,
                         hideAppMode = relinkHideMode,
                         protectionEnabled = false,
@@ -670,9 +683,12 @@ class FirebaseRepository(
             "parentPinHash" to policy.parentPinHash,
             "reelsLimit" to policy.reelsLimit,
             "perAppReelsLimits" to policy.perAppReelsLimits,
+            "perAppTimeLimitsMinutes" to policy.perAppTimeLimitsMinutes,
             "perAppTempUnlockUntilMs" to policy.perAppTempUnlockUntilMs,
             "perAppReelsCount" to emptyMap<String, Int>(),
             "installedMonitoredApps" to emptyMap<String, String>(),
+            "installedGamePackages" to emptyList<String>(),
+            "installedAppIcons" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
             "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
@@ -686,6 +702,8 @@ class FirebaseRepository(
             "blockAdultDomains" to policy.blockAdultDomains,
             "blockedDomains" to policy.blockedDomains.toList(),
             "doomscrollGuardEnabled" to policy.doomscrollGuardEnabled,
+            "doomscrollReelsThreshold" to policy.doomscrollReelsThreshold,
+            "prayerRemindersConfig" to policy.prayerReminders.encode(),
             "mindfulBreakUntilMs" to 0L,
             "hideAppIcon" to policy.hideAppIcon,
             "hideAppMode" to policy.hideAppMode.name,
@@ -931,16 +949,30 @@ class FirebaseRepository(
     suspend fun setAppReelsLimit(
         childDeviceId: String,
         packageName: String,
+        limit: Int?
+    ): Result<Unit> = setAppLimit(childDeviceId, packageName, limit, "perAppReelsLimits", 500)
+
+    suspend fun setAppTimeLimit(childDeviceId: String, packageName: String, minutes: Int?): Result<Unit> =
+        setAppLimit(childDeviceId, packageName, minutes, "perAppTimeLimitsMinutes", 1440)
+
+    private suspend fun setAppLimit(
+        childDeviceId: String,
+        packageName: String,
         limit: Int?,
-        @Suppress("UNUSED_PARAMETER") currentLimits: Map<String, Int> = emptyMap()
+        field: String,
+        maximum: Int
     ): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName.trim())
+        require(canonical.isNotBlank())
+        if (limit != null && field == "perAppReelsLimits") {
+            require(SocialAppCatalog.isShortFormCapablePackage(canonical))
+        }
         val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
         withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
             db.runTransaction { tx ->
                 val snap = tx.get(deviceRef)
-                val rawMap = snap.get("perAppReelsLimits") as? Map<*, *>
+                val rawMap = snap.get(field) as? Map<*, *>
                 val updated = LinkedHashMap<String, Int>()
                 if (rawMap != null) {
                     for ((k, v) in rawMap) {
@@ -948,7 +980,7 @@ class FirebaseRepository(
                         val num = (v as? Number)?.toInt() ?: continue
                         if (keyStr.isNotBlank() && num > 0) {
                             val canonKey = SocialAppCatalog.canonicalPackageFor(keyStr)
-                            updated[canonKey] = num.coerceIn(1, 500)
+                            updated[canonKey] = num.coerceIn(1, maximum)
                         }
                     }
                 }
@@ -956,12 +988,12 @@ class FirebaseRepository(
                     updated.remove(canonical)
                     updated.remove(packageName.trim())
                 } else if (canonical.isNotBlank()) {
-                    updated[canonical] = limit.coerceIn(1, 500)
+                    updated[canonical] = limit.coerceIn(1, maximum)
                 }
                 tx.update(
                     deviceRef,
                     mapOf(
-                        "perAppReelsLimits" to updated,
+                        field to updated,
                         "updatedAt" to System.currentTimeMillis()
                     )
                 )
@@ -1277,22 +1309,30 @@ class FirebaseRepository(
         return updateDeviceFields(childDeviceId, fields)
     }
 
-    suspend fun setDoomscrollGuard(childDeviceId: String, enabled: Boolean): Result<Unit> {
+    suspend fun setDoomscrollGuard(childDeviceId: String, enabled: Boolean, threshold: Int?): Result<Unit> {
         val fields = mutableMapOf<String, Any>(
             "doomscrollGuardEnabled" to enabled,
             "updatedAt" to System.currentTimeMillis()
         )
+        if (threshold != null) {
+            fields["doomscrollReelsThreshold"] = DoomscrollLimit.fromStored(threshold.toLong())
+        }
         if (!enabled) {
             fields["mindfulBreakUntilMs"] = 0L
         }
         return updateDeviceFields(childDeviceId, fields)
     }
 
-    suspend fun saveSchedules(childDeviceId: String, schedules: List<ScheduleRule>): Result<Unit> {
+    suspend fun saveSchedules(
+        childDeviceId: String,
+        schedules: List<ScheduleRule>,
+        prayerReminders: PrayerReminderSettings
+    ): Result<Unit> {
         return updateDeviceFields(
             childDeviceId,
             mapOf(
                 "schedulesJson" to ScheduleCodec.encode(schedules),
+                "prayerRemindersConfig" to prayerReminders.encode(),
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -1340,7 +1380,7 @@ class FirebaseRepository(
         childDeviceId: String,
         setupComplete: Boolean,
         protectionEnabled: Boolean,
-        installedApps: Map<String, String> = emptyMap()
+        installedApps: InstalledAppInventory? = null
     ): Result<Unit> {
         val coreFields = mapOf<String, Any>(
             "childSetupComplete" to setupComplete,
@@ -1350,12 +1390,14 @@ class FirebaseRepository(
         val coreResult = updateDeviceFieldsWithRetry(childDeviceId, coreFields, maxAttempts = 3)
         if (coreResult.isFailure) return coreResult
 
-        if (installedApps.isNotEmpty()) {
+        if (installedApps != null) {
             // Sync installed app inventory non-fatally so core activation state is never blocked by large app maps.
             updateDeviceFields(
                 childDeviceId,
                 mapOf(
-                    "installedMonitoredApps" to installedApps,
+                    "installedMonitoredApps" to installedApps.apps,
+                    "installedGamePackages" to installedApps.gamePackages.sorted(),
+                    "installedAppIcons" to installedApps.icons,
                     "updatedAt" to System.currentTimeMillis()
                 )
             )
@@ -1996,9 +2038,9 @@ class FirebaseRepository(
         activeAppPackage: String,
         activeAppName: String,
         extraAppUsageMs: Map<String, Long> = emptyMap(),
-        installedApps: Map<String, String>? = null,
+        installedApps: InstalledAppInventory? = null,
         includeAppUsageMaps: Boolean = true
-    ): Result<Unit> = runCatching {
+    ): Result<Boolean> = runCatching {
         if (!ChildTelemetryGate.shouldStreamTelemetry(
                 role = preferences.getRole(),
                 isChildPaired = preferences.isChildPaired(),
@@ -2006,7 +2048,7 @@ class FirebaseRepository(
                 isProtectionEnabled = preferences.isProtectionEnabled()
             ) || !isOnline()
         ) {
-            return@runCatching
+            return@runCatching false
         }
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
@@ -2058,7 +2100,9 @@ class FirebaseRepository(
             summaryUpdate["socialAppUsageMs"] = if (extraAppUsageMs.isNotEmpty()) fullSocialMap else baseSocialMap
         }
         if (installedApps != null) {
-            summaryUpdate["installedMonitoredApps"] = installedApps
+            summaryUpdate["installedMonitoredApps"] = installedApps.apps
+            summaryUpdate["installedGamePackages"] = installedApps.gamePackages.sorted()
+            summaryUpdate["installedAppIcons"] = installedApps.icons
         }
         if (batteryLevel in 0..100) {
             summaryUpdate["batteryLevel"] = batteryLevel
@@ -2104,6 +2148,7 @@ class FirebaseRepository(
         if (includeAppUsageMaps) {
             networkUsageDao.markDateSynced(dateKey)
         }
+        true
     }
 
     suspend fun pushEmergencyUnlock(childDeviceId: String, unlockedUntilMs: Long) {
@@ -2402,6 +2447,7 @@ class FirebaseRepository(
             unlinkedReason = doc.getString("unlinkedReason").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 0L).toInt().coerceIn(0, 500),
             perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits"),
+            perAppTimeLimitsMinutes = parseIntMapField(doc, "perAppTimeLimitsMinutes", 1440),
             blockedPackages = blockedList,
             blockedDomains = blockedDomainsList,
             internetBlockedPackages = internetBlockedList,
@@ -2414,6 +2460,8 @@ class FirebaseRepository(
                 fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
             ),
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
+            doomscrollReelsThreshold = DoomscrollLimit.fromStored(doc.getLong("doomscrollReelsThreshold")),
+            prayerReminders = PrayerReminderSettings.decode(doc.getString("prayerRemindersConfig").orEmpty()),
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             schedules = ScheduleCodec.decode(schedulesJson)
@@ -2477,6 +2525,7 @@ class FirebaseRepository(
             parentPinHash = doc.getString("parentPinHash").orEmpty(),
             reelsLimit = (doc.getLong("reelsLimit") ?: 0L).toInt().coerceIn(0, 500),
             perAppReelsLimits = perAppReelsLimits,
+            perAppTimeLimitsMinutes = parseIntMapField(doc, "perAppTimeLimitsMinutes", 1440),
             perAppTempUnlockUntilMs = perAppTempUnlockUntilMs,
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
@@ -2490,6 +2539,8 @@ class FirebaseRepository(
             blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
             blockedDomains = blockedDomainsList,
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
+            doomscrollReelsThreshold = DoomscrollLimit.fromStored(doc.getLong("doomscrollReelsThreshold")),
+            prayerReminders = PrayerReminderSettings.decode(doc.getString("prayerRemindersConfig").orEmpty()),
             mindfulBreakUntilMs = doc.getLong("mindfulBreakUntilMs") ?: 0L,
             hideAppIcon = doc.getBoolean("hideAppIcon") ?: false,
             hideAppMode = HideAppMode.fromRaw(
@@ -2587,6 +2638,9 @@ class FirebaseRepository(
             dailyReelsCount = reelsCount,
             perAppReelsCount = perAppReelsCount,
             installedApps = installedApps,
+            installedAppIcons = parseStringMapField(doc, "installedAppIcons").filterKeys { it in installedApps },
+            installedGamePackages = (doc.get("installedGamePackages") as? List<*>)
+                .orEmpty().filterIsInstance<String>().map(SocialAppCatalog::canonicalPackageFor).toSet(),
             totalScreenTimeMs = totalScreenTime,
             socialAppUsageMs = socialUsage,
             appNetworkStats = networkStats,
@@ -2596,13 +2650,13 @@ class FirebaseRepository(
         )
     }
 
-    private fun parseIntMapField(doc: DocumentSnapshot, field: String): Map<String, Int> {
+    private fun parseIntMapField(doc: DocumentSnapshot, field: String, maximum: Int = Int.MAX_VALUE): Map<String, Int> {
         val raw = doc.get(field) as? Map<*, *> ?: return emptyMap()
         val out = LinkedHashMap<String, Int>()
         for ((k, v) in raw) {
             val key = (k as? String)?.trim().orEmpty()
             val value = (v as? Number)?.toInt() ?: continue
-            if (key.isNotBlank() && value > 0) {
+            if (key.isNotBlank() && value in 1..maximum) {
                 val canonical = SocialAppCatalog.canonicalPackageFor(key)
                 out[canonical] = maxOf(out[canonical] ?: 0, value)
             }

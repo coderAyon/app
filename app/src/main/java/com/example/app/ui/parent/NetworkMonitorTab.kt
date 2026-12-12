@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CellTower
@@ -75,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.example.app.domain.model.AppListSortOrder
 import com.example.app.domain.model.AppNetworkStats
 import com.example.app.domain.model.BlockedDomainsCatalog
@@ -103,47 +106,32 @@ import kotlinx.coroutines.launch
 @Composable
 fun NetworkMonitorTab(
     child: ChildDeviceDashboardState,
+    onToggleAppLock: (String, Boolean) -> Unit,
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
     onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
-    onRemoveBlockedDomain: (String) -> Unit
+    onRemoveBlockedDomain: (String) -> Unit,
+    bottomContentPadding: Dp = 0.dp
 ) {
     val policy = child.policy
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     var inspectedApp by remember { mutableStateOf<AppNetworkStats?>(null) }
     val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
+    val appLocks = SocialAppCatalog.expandWithAliases(policy.blockedPackages)
     val installedCanonical = remember(child.installedApps) {
         child.installedApps.keys.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
     }
     val statsList = remember(child.appNetworkStats, child.installedApps, expandedInternetBlocked) {
-        val rawStats = if (child.appNetworkStats.isNotEmpty()) {
-            child.appNetworkStats.filter { stat ->
-                val canonical = SocialAppCatalog.canonicalPackageFor(stat.packageName)
-                val isBlockedRule = canonical in expandedInternetBlocked || stat.packageName in expandedInternetBlocked
-                val isInstalledOrAllowed = if (installedCanonical.isNotEmpty()) {
-                    canonical in installedCanonical
-                } else {
-                    stat.totalBytes > 0L || isBlockedRule
-                }
-                val isRelevant = SocialAppCatalog.isRelevantMonitoredApp(canonical, stat.appName) ||
-                    isBlockedRule ||
-                    stat.totalBytes >= 51_200L
-                isInstalledOrAllowed && isRelevant
-            }
-        } else if (child.installedApps.isNotEmpty()) {
-            child.installedApps.entries.map { (pkg, appName) ->
+        val recorded = child.appNetworkStats.associateBy { SocialAppCatalog.canonicalPackageFor(it.packageName) }
+        val rawStats = if (installedCanonical.isNotEmpty()) {
+            child.installedApps.entries.distinctBy { SocialAppCatalog.canonicalPackageFor(it.key) }.map { (pkg, name) ->
                 val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-                AppNetworkStats(
-                    packageName = canonical,
-                    appName = appName,
-                    wifiBytes = 0L,
-                    mobileBytes = 0L,
-                    isSocialApp = SocialAppCatalog.isSocialPackage(canonical)
-                )
+                recorded[canonical]?.copy(packageName = canonical, appName = name)
+                    ?: AppNetworkStats(canonical, name, 0L, 0L, SocialAppCatalog.isSocialPackage(canonical))
             }
         } else {
-            emptyList()
+            child.appNetworkStats.filter { it.totalBytes > 0L || it.packageName in expandedInternetBlocked }
         }
         AppListSortOrder.sortNetworkStatsStably(rawStats)
     }
@@ -156,7 +144,7 @@ fun NetworkMonitorTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp + bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "networkTopHeader") {
@@ -442,7 +430,7 @@ fun NetworkMonitorTab(
 
         item(key = "appWiseHeader") {
             Text(
-                text = "App Data & Kill-Switches",
+                text = "App Data & Locks",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
@@ -490,7 +478,7 @@ fun NetworkMonitorTab(
                             Icon(Icons.Rounded.PublicOff, null, Modifier.size(20.dp), tint = CrimsonAlert)
                         }
                     } else {
-                        ManagedAppIcon(app.packageName, size = 40.dp)
+                        ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = child.installedAppIcons[canonicalPkg])
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -549,21 +537,14 @@ fun NetworkMonitorTab(
                         )
                     }
 
-                    Switch(
-                        checked = isConfiguredBlocked,
-                        enabled = !forcedByCutAll,
-                        onCheckedChange = { cut ->
-                            onToggleInternetKillSwitch(app.packageName, cut)
-                        },
-                        modifier = Modifier.scale(0.9f),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = CrimsonAlert,
-                            uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = SlateBorder,
-                            uncheckedBorderColor = Color.Transparent
+                    val locked = canonicalPkg in appLocks || app.packageName in appLocks
+                    IconButton(onClick = { onToggleAppLock(canonicalPkg, !locked) }) {
+                        Icon(
+                            imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (locked) "Unlock ${app.appName}" else "Lock ${app.appName}",
+                            tint = if (locked) CrimsonAlert else TextSecondary
                         )
-                    )
+                    }
                 }
             }
         }
@@ -585,6 +566,7 @@ fun NetworkMonitorTab(
 
         AppDataUsageSheet(
             app = appForDetails,
+            syncedIcon = child.installedAppIcons[canonicalPkg],
             isInternetCut = isConfiguredBlocked,
             forcedByCutAll = forcedByCutAll,
             onToggleInternetCut = { cut ->
@@ -655,6 +637,7 @@ private fun NetworkStatTile(
 @Composable
 private fun AppDataUsageSheet(
     app: AppNetworkStats,
+    syncedIcon: String?,
     isInternetCut: Boolean,
     forcedByCutAll: Boolean,
     onToggleInternetCut: (Boolean) -> Unit,
@@ -704,7 +687,7 @@ private fun AppDataUsageSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(vertical = 4.dp)
             ) {
-                ManagedAppIcon(app.packageName, size = 40.dp)
+                ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
                 Text(
                     text = app.appName,
                     style = MaterialTheme.typography.titleLarge,

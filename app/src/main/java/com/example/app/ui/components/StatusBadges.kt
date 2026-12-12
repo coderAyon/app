@@ -109,6 +109,7 @@ fun GuardianCard(
     modifier: Modifier = Modifier,
     borderColor: Color = SlateBorder,
     containerColor: Color = SlateCard,
+    shadowElevation: Dp = 2.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val animatedBorder by animateColorAsState(
@@ -127,7 +128,7 @@ fun GuardianCard(
             .animateContentSize(animationSpec = tween(durationMillis = 240)),
         shape = MaterialTheme.shapes.large,
         color = animatedContainer,
-        shadowElevation = 2.dp,
+        shadowElevation = shadowElevation,
         border = BorderStroke(1.dp, animatedBorder)
     ) {
         Column(

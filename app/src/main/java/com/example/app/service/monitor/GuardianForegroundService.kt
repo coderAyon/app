@@ -23,6 +23,8 @@ import com.example.app.data.local.DailyUsageEntity
 import com.example.app.data.local.PolicyEntity
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.InstalledAppInventory
+import com.example.app.service.reminders.PrayerReminderAlarm
 import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.HideAppMode
 import com.example.app.service.accessibility.GuardianAccessibilityService
@@ -59,9 +61,10 @@ class GuardianForegroundService : Service() {
     private var lastPrunedDateKey: String = ""
 
     @Volatile
-    private var cachedInstalledApps: Map<String, String> = emptyMap()
+    private var installedInventory: InstalledAppInventory? = null
 
-    @Volatile
+    private val installedAppsRevision = java.util.concurrent.atomic.AtomicLong()
+    private var syncedInstalledAppsRevision = -1L
     private var lastInstalledAppsRefreshElapsedMs: Long = 0L
 
     @Volatile
@@ -71,7 +74,7 @@ class GuardianForegroundService : Service() {
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
-            lastInstalledAppsRefreshElapsedMs = 0L
+            installedAppsRevision.incrementAndGet()
         }
     }
 
@@ -248,6 +251,7 @@ class GuardianForegroundService : Service() {
     }
 
     private fun pauseTelemetryAndPresence(childId: String) {
+        installedAppsRevision.incrementAndGet()
         synchronized(listenerLock) {
             telemetryLoopJob?.cancel()
             telemetryLoopJob = null
@@ -507,19 +511,18 @@ class GuardianForegroundService : Service() {
             return@withLock
         }
         val nowElapsed = SystemClock.elapsedRealtime()
-        val installedAppsToSync: Map<String, String>? = if (
-            cachedInstalledApps.isEmpty() ||
+        val revision = installedAppsRevision.get()
+        val installedAppsToSync = if (
+            revision != syncedInstalledAppsRevision ||
             nowElapsed - lastInstalledAppsRefreshElapsedMs >= INSTALLED_APPS_REFRESH_MS
         ) {
-            val fresh = container.usageStatsCollector.listInstalledMonitoredPackages()
-            cachedInstalledApps = fresh
-            lastInstalledAppsRefreshElapsedMs = nowElapsed
-            fresh
+            runCatching { container.usageStatsCollector.readInstalledAppInventory() }.getOrNull()
         } else {
             null
         }
+        val installed = installedAppsToSync ?: installedInventory
         val syncedDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: latestDailyEntity
-        container.firebaseRepository.pushChildTelemetry(
+        val result = container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
             dailyUsage = syncedDailyEntity,
@@ -529,10 +532,16 @@ class GuardianForegroundService : Service() {
             isCharging = isCharging,
             activeAppPackage = effectivePkg,
             activeAppName = effectiveAppName,
-            extraAppUsageMs = screenSnapshot.packageUsageMs,
+            extraAppUsageMs = installed?.let { inventory -> screenSnapshot.packageUsageMs.filterKeys { it in inventory.apps } }
+                ?: screenSnapshot.packageUsageMs,
             installedApps = installedAppsToSync,
             includeAppUsageMaps = true
         )
+        if (result.getOrDefault(false) && installedAppsToSync != null) {
+            installedInventory = installedAppsToSync
+            syncedInstalledAppsRevision = revision
+            lastInstalledAppsRefreshElapsedMs = nowElapsed
+        }
     }
 
     private fun readBatteryStatus(): Pair<Int, Boolean> {
@@ -696,11 +705,12 @@ class GuardianForegroundService : Service() {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             runCatching {
                 manager.cancel(NOTIFICATION_ID)
-                manager.cancelAll()
+                manager.activeNotifications.filterNot { it.tag == PrayerReminderAlarm.NOTIFICATION_TAG }
+                    .forEach { manager.cancel(it.tag, it.id) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching {
-                    manager.notificationChannels?.forEach { ch ->
+                    manager.notificationChannels?.filterNot { it.id == PrayerReminderAlarm.CHANNEL_ID }?.forEach { ch ->
                         runCatching { manager.deleteNotificationChannel(ch.id) }
                     }
                 }

@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.ScheduleEvaluator
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.ScheduleType
 import com.example.app.ui.theme.AmberBg
@@ -75,10 +76,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun SchedulesSheet(
     schedules: List<ScheduleRule>,
-    onSaveSchedules: (List<ScheduleRule>) -> Unit,
+    prayerReminders: PrayerReminderSettings,
+    onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
     var draftRules by remember(schedules) { mutableStateOf(schedules) }
+    var draftPrayerReminders by rememberSaveable(prayerReminders, stateSaver = PrayerSettingsSaver) {
+        mutableStateOf(prayerReminders)
+    }
     var editingIndex by rememberSaveable { mutableIntStateOf(-1) }
     var editingIsStart by rememberSaveable { mutableStateOf(true) }
     var showAddSchedulePicker by remember { mutableStateOf(false) }
@@ -94,10 +99,9 @@ fun SchedulesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
+                .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -112,7 +116,7 @@ fun SchedulesSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Enforced automatically on child device even offline",
+                        text = "Bedtime, focus and reminders for the child device",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -129,164 +133,171 @@ fun SchedulesSheet(
 
             HorizontalDivider(color = SlateBorder)
 
-            draftRules.forEachIndexed { index, rule ->
-                val isBedtime = rule.type == ScheduleType.BEDTIME_LOCK
-                val iconBg = if (isBedtime) IndigoTintBg else AmberBg
-                val iconTint = if (isBedtime) ElectricIndigo else AmberWarn
-                val isCustomExtra = rule.id != "bedtime_default" && rule.id != "study_default"
+            Column(
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PrayerReminderCard(draftPrayerReminders) { draftPrayerReminders = it }
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = SlateCard,
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        if (rule.enabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                draftRules.forEachIndexed { index, rule ->
+                    val isBedtime = rule.type == ScheduleType.BEDTIME_LOCK
+                    val iconBg = if (isBedtime) IndigoTintBg else AmberBg
+                    val iconTint = if (isBedtime) ElectricIndigo else AmberWarn
+                    val isCustomExtra = rule.id != "bedtime_default" && rule.id != "study_default"
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SlateCard,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            if (rule.enabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(if (rule.enabled) iconBg else SlateCardElevated),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = null,
-                                        tint = if (rule.enabled) iconTint else TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(if (rule.enabled) iconBg else SlateCardElevated),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            tint = if (rule.enabled) iconTint else TextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = rule.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "${ScheduleEvaluator.formatTimeRange(rule)} • ${if (isBedtime) "Locks phone" else "Study block"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
                                 }
-                                Column {
+
+                                if (isCustomExtra) {
+                                    IconButton(
+                                        onClick = {
+                                            draftRules = draftRules.toMutableList().apply { removeAt(index) }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete schedule",
+                                            tint = CrimsonAlert,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = rule.enabled,
+                                    onCheckedChange = { enabled ->
+                                        draftRules = draftRules.toMutableList().apply {
+                                            this[index] = rule.copy(enabled = enabled)
+                                        }
+                                    },
+                                    modifier = Modifier.scale(0.9f),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = ElectricIndigo,
+                                        uncheckedThumbColor = Color.White,
+                                        uncheckedTrackColor = SlateBorder,
+                                        uncheckedBorderColor = Color.Transparent
+                                    )
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingIndex = index
+                                        editingIsStart = true
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, SlateBorder),
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Text(
-                                        text = rule.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "From: ${ScheduleEvaluator.formatClock(rule.startHour, rule.startMinute)}",
                                         color = TextPrimary
                                     )
-                                    Text(
-                                        text = "${ScheduleEvaluator.formatTimeRange(rule)} • ${if (isBedtime) "Locks phone" else "Study block"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
                                 }
-                            }
-
-                            if (isCustomExtra) {
-                                IconButton(
+                                OutlinedButton(
                                     onClick = {
-                                        draftRules = draftRules.toMutableList().apply { removeAt(index) }
+                                        editingIndex = index
+                                        editingIsStart = false
                                     },
-                                    modifier = Modifier.size(32.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, SlateBorder),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete schedule",
-                                        tint = CrimsonAlert,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = "To: ${ScheduleEvaluator.formatClock(rule.endHour, rule.endMinute)}",
+                                        color = TextPrimary
                                     )
                                 }
                             }
 
-                            Switch(
-                                checked = rule.enabled,
-                                onCheckedChange = { enabled ->
-                                    draftRules = draftRules.toMutableList().apply {
-                                        this[index] = rule.copy(enabled = enabled)
-                                    }
-                                },
-                                modifier = Modifier.scale(0.9f),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = ElectricIndigo,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = SlateBorder,
-                                    uncheckedBorderColor = Color.Transparent
-                                )
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    editingIndex = index
-                                    editingIsStart = true
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, SlateBorder),
-                                modifier = Modifier.weight(1f)
-                            ) {
+                            if (rule.enabled && rule.startHour == rule.endHour && rule.startMinute == rule.endMinute) {
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "From: ${ScheduleEvaluator.formatClock(rule.startHour, rule.startMinute)}",
-                                    color = TextPrimary
+                                    text = "Start and End times cannot match — pick different times.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonAlert
                                 )
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    editingIndex = index
-                                    editingIsStart = false
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, SlateBorder),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "To: ${ScheduleEvaluator.formatClock(rule.endHour, rule.endMinute)}",
-                                    color = TextPrimary
-                                )
-                            }
-                        }
-
-                        if (rule.enabled && rule.startHour == rule.endHour && rule.startMinute == rule.endMinute) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Start and End times cannot match — pick different times.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CrimsonAlert
-                            )
                         }
                     }
                 }
-            }
 
-            if (draftRules.size < 6) {
-                OutlinedButton(
-                    onClick = { showAddSchedulePicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = ElectricIndigo,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = " Add Schedule",
-                        color = ElectricIndigo,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (draftRules.size < 6) {
+                    OutlinedButton(
+                        onClick = { showAddSchedulePicker = true },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = ElectricIndigo,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = " Add Schedule",
+                            color = ElectricIndigo,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -299,7 +310,7 @@ fun SchedulesSheet(
                             rule
                         }
                     }
-                    onSaveSchedules(sanitized)
+                    onSaveSchedules(sanitized, draftPrayerReminders)
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
@@ -308,7 +319,7 @@ fun SchedulesSheet(
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
-                Text("Save Schedules", fontWeight = FontWeight.Bold)
+                Text("Save Schedules", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }

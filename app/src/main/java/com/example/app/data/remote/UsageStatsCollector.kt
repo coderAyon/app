@@ -4,6 +4,10 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.Base64
+import androidx.core.graphics.drawable.toBitmap
+import java.io.ByteArrayOutputStream
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -11,6 +15,7 @@ import android.os.Build
 import android.os.Process
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.domain.model.InstalledAppInventory
 import java.util.Calendar
 import java.util.Locale
 
@@ -28,6 +33,7 @@ data class ScreenTimeSnapshot(
 class UsageStatsCollector(private val context: Context) {
 
     private val appLabelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val appGameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     @Suppress("DEPRECATION")
     fun hasUsageAccessPermission(): Boolean {
@@ -183,23 +189,6 @@ class UsageStatsCollector(private val context: Context) {
             }
         }
 
-        // Guarantee canonical tracked apps always exist in the map, plus top active user apps.
-        val sortedExtra = canonicalUsage.entries
-            .sortedByDescending { it.value }
-            .take(35)
-        val exposedUsageMap = LinkedHashMap<String, Long>()
-        for (app in SocialAppCatalog.entriesList) {
-            exposedUsageMap[app.primaryPackage] = canonicalUsage[app.primaryPackage] ?: 0L
-        }
-        for ((pkg, ms) in sortedExtra) {
-            if (pkg !in exposedUsageMap &&
-                !isInfrastructurePackage(pkg) &&
-                SocialAppCatalog.isRelevantMonitoredApp(pkg, resolveAppLabel(pkg))
-            ) {
-                exposedUsageMap[pkg] = ms
-            }
-        }
-
         val appName = if (latestResumedPackage.isNotBlank()) {
             resolveAppLabel(latestResumedPackage)
         } else {
@@ -214,22 +203,12 @@ class UsageStatsCollector(private val context: Context) {
             tiktokTimeMs = tiktokMs,
             currentForegroundPackage = latestResumedPackage,
             currentForegroundName = appName,
-            packageUsageMs = exposedUsageMap
+            packageUsageMs = canonicalUsage
         )
     }
 
     fun listInstalledUserPackages(): List<Pair<String, String>> {
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, 0)
-            }
-        }.getOrDefault(emptyList())
-
+        val resolved = runCatching { launcherActivities() }.getOrDefault(emptyList())
         val result = LinkedHashMap<String, String>()
         for (info in resolved) {
             val pkg = info.activityInfo?.packageName ?: continue
@@ -272,17 +251,58 @@ class UsageStatsCollector(private val context: Context) {
         }
     }
 
-    fun listInstalledMonitoredPackages(): Map<String, String> {
-        val installed = LinkedHashMap<String, String>()
-        for (socialApp in SocialAppCatalog.entriesList) {
-            if (isPackageInstalledOnDevice(socialApp.primaryPackage)) {
-                installed[socialApp.primaryPackage] = socialApp.displayName
+    fun readInstalledAppInventory(): InstalledAppInventory {
+        val apps = LinkedHashMap<String, String>()
+        val games = LinkedHashSet<String>()
+        val icons = LinkedHashMap<String, String>()
+        var iconBudget = 480_000
+        for (entry in launcherActivities()) {
+            val info = entry.activityInfo?.applicationInfo ?: continue
+            val pkg = info.packageName
+            if (pkg == context.packageName || isInfrastructurePackage(pkg)) continue
+            val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+            apps.putIfAbsent(canonical, SocialAppCatalog.findByPackage(pkg)?.displayName ?: resolveAppLabel(pkg))
+            val isGame = isGame(info)
+            appGameCache[pkg] = isGame
+            if (isGame) games.add(canonical)
+            if (canonical !in icons && iconBudget > 0) {
+                val icon = encodeLauncherIcon(entry)
+                if (icon != null && icon.length <= iconBudget) {
+                    icons[canonical] = icon
+                    iconBudget -= icon.length
+                }
             }
         }
-        for ((pkg, label) in listInstalledUserPackages()) {
-            installed.putIfAbsent(pkg, label)
+        return InstalledAppInventory(apps, games, icons)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun encodeLauncherIcon(entry: android.content.pm.ResolveInfo): String? = runCatching {
+        val icon = entry.loadIcon(context.packageManager).toBitmap(48, 48)
+        val bytes = ByteArrayOutputStream()
+        if (icon.compress(Bitmap.CompressFormat.WEBP, 82, bytes)) {
+            Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP).takeIf { it.length <= 8_000 }
+        } else null
+    }.getOrNull()
+
+    fun isInstalledGame(packageName: String): Boolean = appGameCache.computeIfAbsent(packageName) {
+        runCatching { isGame(context.packageManager.getApplicationInfo(it, 0)) }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isGame(info: ApplicationInfo): Boolean =
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.category == ApplicationInfo.CATEGORY_GAME) ||
+            (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0 || SocialAppCatalog.isKnownGamePackage(info.packageName)
+
+    private fun launcherActivities(): List<android.content.pm.ResolveInfo> {
+        val pm = context.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcher, 0)
         }
-        return installed
     }
 
     private fun BrowserGuardDetector_isBrowser(pkg: String): Boolean {

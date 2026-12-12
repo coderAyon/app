@@ -167,6 +167,16 @@ enum class SocialApp(
 object SocialAppCatalog {
     val entriesList: List<SocialApp> = SocialApp.entries.toList()
 
+    private val KNOWN_GAMES = setOf(
+        "com.tencent.ig", "com.pubg.imobile", "com.pubg.krmobile", "com.garena.game.klu",
+        "com.dts.freefireth", "com.dts.freefiremax", "com.roblox.client", "com.mojang.minecraftpe",
+        "com.mobile.legends", "com.activision.callofduty.shooter", "com.king.candycrushsaga",
+        "com.supercell.clashofclans", "com.supercell.clashroyale", "com.supercell.brawlstars",
+        "com.ludo.king", "com.konami.pesam", "com.ea.gp.fifamobile"
+    )
+
+    fun isKnownGamePackage(packageName: String): Boolean = packageName in KNOWN_GAMES
+
     private val GENERIC_SHORT_VIDEO_TOKENS = listOf(
         "reels",
         "shorts",
@@ -355,7 +365,11 @@ object SocialAppCatalog {
         val known = findByPackage(packageName)
         if (known != null) return known.supportsShortFormReels
         val lower = packageName.lowercase(java.util.Locale.ROOT)
-        return GENERIC_SHORT_VIDEO_TOKENS.any { lower.contains(it) }
+        return GENERIC_SHORT_VIDEO_TOKENS.any { lower.contains(it) } &&
+            !isKnownGamePackage(lower) && when (guessCategoryLabel(lower)) {
+                "Browsers", "Messaging", "Games" -> false
+                else -> true
+            }
     }
 
     fun guessCategoryLabel(packageName: String, displayName: String = ""): String {

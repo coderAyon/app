@@ -224,8 +224,7 @@ internal fun WellbeingDetailsSheet(
                                         reelsLimit = 0,
                                         todayReelsFallback = 0,
                                         todayScreenTimeFallback = 0L,
-                                        todayDateKey = todayDateKey,
-                                        dateKeys = dates.asReversed().map { it.key }
+                                        todayDateKey = todayDateKey
                                     )
                                 }
                             }
@@ -303,7 +302,7 @@ private fun AppTimeRow(child: ChildDeviceDashboardState, pkg: String, duration: 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            ManagedAppIcon(pkg, size = 34.dp)
+            ManagedAppIcon(pkg, size = 34.dp, syncedIcon = child.installedAppIcons[pkg])
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     wellbeingAppLabel(child, pkg), style = MaterialTheme.typography.titleSmall,

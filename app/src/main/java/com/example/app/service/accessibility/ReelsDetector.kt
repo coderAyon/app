@@ -49,22 +49,15 @@ class ReelsDetector(
 
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
-    private fun isEligibleReelsPackage(packageName: String, allowCustomFeedMode: Boolean): Boolean {
-        return allowCustomFeedMode || SocialAppCatalog.isShortFormCapablePackage(packageName)
-    }
-
     fun updateConfirmedContext(
         packageName: String,
         uiContext: ScreenUiContext,
-        nowElapsedMs: Long,
-        allowCustomFeedMode: Boolean = false
+        nowElapsedMs: Long
     ): Boolean {
-        if (!isEligibleReelsPackage(packageName, allowCustomFeedMode)) return false
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val socialApp = SocialAppCatalog.findByPackage(packageName)
-        val confirmed = if (socialApp != null && SocialAppCatalog.isShortFormCapablePackage(packageName)) {
+        val confirmed = if (socialApp != null) {
             isShortFormFeed(socialApp, uiContext)
-        } else if (allowCustomFeedMode) {
-            detectCustomAppShortVideoFeed(uiContext)
         } else {
             detectGenericShortVideoFeed(uiContext)
         }
@@ -208,10 +201,9 @@ class ReelsDetector(
 
     fun isRecentlyInShortFormContext(
         packageName: String,
-        nowElapsedMs: Long,
-        allowCustomFeedMode: Boolean = false
+        nowElapsedMs: Long
     ): Boolean {
-        if (!isEligibleReelsPackage(packageName, allowCustomFeedMode)) return false
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         return synchronized(stateLock) {
             lastConfirmedPackage == canonical &&
@@ -243,15 +235,13 @@ class ReelsDetector(
     fun checkContentAdvanceAndShouldCount(
         packageName: String,
         uiContext: ScreenUiContext,
-        nowElapsedMs: Long,
-        allowCustomFeedMode: Boolean = false
+        nowElapsedMs: Long
     ): Boolean {
-        if (!isEligibleReelsPackage(packageName, allowCustomFeedMode)) return false
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val confirmedNow = updateConfirmedContext(
             packageName = packageName,
             uiContext = uiContext,
-            nowElapsedMs = nowElapsedMs,
-            allowCustomFeedMode = allowCustomFeedMode
+            nowElapsedMs = nowElapsedMs
         )
         if (isCommentDrawerOpen(uiContext)) return false
 
@@ -312,17 +302,15 @@ class ReelsDetector(
         scrollY: Int,
         nowElapsedMs: Long,
         scrollDeltaX: Int = 0,
-        scrollDeltaY: Int = 0,
-        allowCustomFeedMode: Boolean = false
+        scrollDeltaY: Int = 0
     ): Boolean {
-        if (!isEligibleReelsPackage(packageName, allowCustomFeedMode)) return false
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
 
         val confirmedNow = if (uiContext != null) {
             updateConfirmedContext(
                 packageName = packageName,
                 uiContext = uiContext,
-                nowElapsedMs = nowElapsedMs,
-                allowCustomFeedMode = allowCustomFeedMode
+                nowElapsedMs = nowElapsedMs
             )
         } else {
             false
@@ -386,10 +374,10 @@ class ReelsDetector(
         }
     }
 
-    fun checkAndTriggerDoomscrollBurst(nowElapsedMs: Long): Boolean {
+    fun checkAndTriggerDoomscrollBurst(nowElapsedMs: Long, threshold: Int = burstThreshold): Boolean {
         return synchronized(stateLock) {
             pruneScrollWindowLocked(nowElapsedMs)
-            if (recentScrollTimestamps.size < burstThreshold) return@synchronized false
+            if (recentScrollTimestamps.size < threshold) return@synchronized false
             if (lastBurstTriggeredElapsedMs > 0L &&
                 (nowElapsedMs - lastBurstTriggeredElapsedMs) < burstCooldownMs
             ) {
@@ -658,34 +646,6 @@ class ReelsDetector(
         }
         return (hasVerticalContainer && hasVideoSurface && hasEngagement) ||
             (hasVerticalContainer && ids.any { it.contains("reel") || it.contains("short_video") || it.contains("feed_pager") })
-    }
-
-    fun detectCustomAppShortVideoFeed(uiContext: ScreenUiContext): Boolean {
-        if (detectGenericShortVideoFeed(uiContext)) return true
-        val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
-        val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
-        val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
-        val hasVerticalContainer = classes.any {
-            it.contains("viewpager") ||
-                it.contains("recyclerview") ||
-                it.contains("verticalviewpager") ||
-                it.contains("pager") ||
-                it.contains("litho") ||
-                it.contains("scrollview")
-        }
-        val hasMediaView = classes.any {
-            it.contains("surfaceview") ||
-                it.contains("textureview") ||
-                it.contains("playerview") ||
-                it.contains("videoview") ||
-                it.contains("webview")
-        } || ids.any {
-            it.contains("player") ||
-                it.contains("video") ||
-                it.contains("reel") ||
-                it.contains("short")
-        }
-        return hasMediaView || (hasVerticalContainer && (texts.isNotEmpty() || ids.isNotEmpty()))
     }
 
     private fun extractContentSignatureTokens(uiContext: ScreenUiContext): Set<String> {

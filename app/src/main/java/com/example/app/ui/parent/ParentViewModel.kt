@@ -20,6 +20,7 @@ import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.PinLockoutPolicy
 import com.example.app.domain.model.PinPreCheck
 import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
@@ -1438,8 +1439,7 @@ class ParentViewModel(
             firebaseRepository.setAppReelsLimit(
                 childDeviceId = child.policy.childDeviceId,
                 packageName = canonical,
-                limit = target,
-                currentLimits = child.policy.perAppReelsLimits
+                limit = target
             ).onSuccess {
                 showBanner(
                     when {
@@ -1452,6 +1452,19 @@ class ParentViewModel(
                     }
                 )
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to update app Reels limit") }
+        }
+    }
+
+    fun setAppTimeLimit(packageName: String, minutes: Int?) {
+        val child = uiState.value.selectedChild ?: return
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        val appName = child.installedApps[canonical] ?: canonical
+        viewModelScope.launch {
+            firebaseRepository.setAppTimeLimit(child.policy.childDeviceId, canonical, minutes)
+                .onSuccess {
+                    showBanner(if (minutes != null) "$appName time limit set to $minutes min" else "$appName time limit removed")
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update app time limit") }
         }
     }
 
@@ -1663,10 +1676,10 @@ class ParentViewModel(
         _localState.update { it.copy(showAllDevicesSheet = false) }
     }
 
-    fun setDoomscrollGuard(enabled: Boolean) {
+    fun setDoomscrollGuard(enabled: Boolean, threshold: Int?) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
-            firebaseRepository.setDoomscrollGuard(child.policy.childDeviceId, enabled)
+            firebaseRepository.setDoomscrollGuard(child.policy.childDeviceId, enabled, threshold)
                 .onSuccess {
                     showBanner(
                         if (enabled) "Smart Doomscroll Guard enabled"
@@ -1677,10 +1690,10 @@ class ParentViewModel(
         }
     }
 
-    fun saveSchedules(schedules: List<ScheduleRule>) {
+    fun saveSchedules(schedules: List<ScheduleRule>, prayerReminders: PrayerReminderSettings) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
-            firebaseRepository.saveSchedules(child.policy.childDeviceId, schedules)
+            firebaseRepository.saveSchedules(child.policy.childDeviceId, schedules, prayerReminders)
                 .onSuccess { showBanner("Offline schedules updated") }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to save schedules") }
         }

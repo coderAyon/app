@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,10 +74,13 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.DoomscrollLimit
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.ManagedAppIcon
@@ -105,16 +110,18 @@ fun ControlsTab(
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleCutAllSocialInternet: (Boolean) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
-    onToggleDoomscrollGuard: (Boolean) -> Unit,
+    onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
     isParentTamperGuardReady: Boolean = false,
     onOpenParentTamperGuard: () -> Unit = {},
-    onOpenSchedules: () -> Unit
+    onOpenSchedules: () -> Unit,
+    bottomContentPadding: Dp = 0.dp
 ) {
     val policy = child.policy
     var showStudyModeSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var showDoomscrollDialog by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
     val enabledSchedules = policy.schedules.count { it.enabled }
 
@@ -122,7 +129,8 @@ fun ControlsTab(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -208,48 +216,19 @@ fun ControlsTab(
                 iconTintOverride = EmeraldText,
                 onCheckedChange = onToggleSafeBrowsing
             )
-        }
 
-        Text(
-            text = "Security & Schedules",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            modifier = Modifier.padding(top = 6.dp)
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ControlToggleTile(
                 title = "Doomscroll Guard",
-                subtitle = if (policy.doomscrollGuardEnabled) "Break at 20 Reels" else "Off",
+                subtitle = if (policy.doomscrollGuardEnabled) "Break after ${policy.doomscrollReelsThreshold} Reels" else "Off",
                 icon = Icons.Rounded.Speed,
                 checked = policy.doomscrollGuardEnabled,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
                 iconTintOverride = ElectricIndigo,
-                onCheckedChange = onToggleDoomscrollGuard
-            )
-
-            ControlToggleTile(
-                title = "Boot PIN Lock",
-                subtitle = if (policy.requirePinAfterBoot) "On restart" else "Off",
-                icon = Icons.Rounded.RestartAlt,
-                checked = policy.requirePinAfterBoot,
-                activeColor = ElectricIndigo,
-                iconContainerBg = IndigoTintBg,
-                iconTintOverride = ElectricIndigo,
-                onCheckedChange = onToggleRequirePinAfterBoot
-            )
-
-            ControlToggleTile(
-                title = "Power Menu Lock",
-                subtitle = if (policy.blockPowerMenu) "PIN required" else "Off",
-                icon = Icons.Rounded.PowerSettingsNew,
-                checked = policy.blockPowerMenu,
-                activeColor = AmberTrack,
-                iconContainerBg = AmberBg,
-                iconTintOverride = AmberWarn,
-                onCheckedChange = onToggleBlockPowerMenu
+                onRowClick = { showDoomscrollDialog = true },
+                onCheckedChange = { enabled ->
+                    if (enabled) showDoomscrollDialog = true else onToggleDoomscrollGuard(false, null)
+                }
             )
 
             Surface(
@@ -293,7 +272,11 @@ fun ControlsTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (enabledSchedules > 0) "$enabledSchedules active" else "Bedtime & focus",
+                            text = when {
+                                policy.prayerReminders.enabledMask != 0 -> "Prayer reminders on"
+                                enabledSchedules > 0 -> "$enabledSchedules active"
+                                else -> "Bedtime, focus & prayer"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -308,6 +291,38 @@ fun ControlsTab(
                     )
                 }
             }
+        }
+
+        Text(
+            text = "Security",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ControlToggleTile(
+                title = "Boot PIN Lock",
+                subtitle = if (policy.requirePinAfterBoot) "On restart" else "Off",
+                icon = Icons.Rounded.RestartAlt,
+                checked = policy.requirePinAfterBoot,
+                activeColor = ElectricIndigo,
+                iconContainerBg = IndigoTintBg,
+                iconTintOverride = ElectricIndigo,
+                onCheckedChange = onToggleRequirePinAfterBoot
+            )
+
+            ControlToggleTile(
+                title = "Power Menu Lock",
+                subtitle = if (policy.blockPowerMenu) "PIN required" else "Off",
+                icon = Icons.Rounded.PowerSettingsNew,
+                checked = policy.blockPowerMenu,
+                activeColor = AmberTrack,
+                iconContainerBg = AmberBg,
+                iconTintOverride = AmberWarn,
+                onCheckedChange = onToggleBlockPowerMenu
+            )
 
             val guardBadgeBg = if (isParentTamperGuardReady) EmeraldBg else AmberBg
             val guardTint = if (isParentTamperGuardReady) EmeraldText else AmberWarn
@@ -379,6 +394,22 @@ fun ControlsTab(
         Spacer(modifier = Modifier.height(14.dp))
     }
 
+    if (showDoomscrollDialog) {
+        DoomscrollLimitDialog(
+            initialLimit = policy.doomscrollReelsThreshold,
+            isEnabled = policy.doomscrollGuardEnabled,
+            onDismiss = { showDoomscrollDialog = false },
+            onSave = { limit ->
+                showDoomscrollDialog = false
+                onToggleDoomscrollGuard(true, limit)
+            },
+            onTurnOff = {
+                showDoomscrollDialog = false
+                onToggleDoomscrollGuard(false, null)
+            }
+        )
+    }
+
     if (showStudyModeSheet) {
         StudyModeOverviewSheet(
             isCurrentlyEnabled = policy.studyModeEnabled,
@@ -411,6 +442,70 @@ fun ControlsTab(
             }
         )
     }
+}
+
+@Composable
+private fun DoomscrollLimitDialog(
+    initialLimit: Int,
+    isEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit,
+    onTurnOff: () -> Unit
+) {
+    val presets = listOf(20, 30, 50)
+    var custom by rememberSaveable { mutableStateOf(initialLimit !in presets) }
+    var input by rememberSaveable { mutableStateOf(initialLimit.toString()) }
+    val limit = input.toIntOrNull()?.takeIf { it in DoomscrollLimit.range }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        icon = { Icon(Icons.Rounded.Speed, contentDescription = null, tint = ElectricIndigo) },
+        title = { Text("Doomscroll Guard") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Start a 5-minute break after this many Reels in 10 minutes.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = !custom && limit == preset,
+                            onClick = {
+                                input = preset.toString()
+                                custom = false
+                            },
+                            label = { Text(preset.toString()) }
+                        )
+                    }
+                    FilterChip(selected = custom, onClick = { custom = true }, label = { Text("Custom") })
+                }
+                if (custom) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.filter(Char::isDigit).take(3) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Reels") },
+                        supportingText = { Text("1–500 Reels") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = input.isNotEmpty() && limit == null
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { limit?.let(onSave) }, enabled = limit != null) {
+                Text(if (isEnabled) "Save" else "Turn on")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (isEnabled) {
+                    TextButton(onClick = onTurnOff) { Text("Turn off", color = CrimsonAlert) }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable
@@ -628,14 +723,8 @@ internal fun StudyModeAppPickerDialog(
     onTurnOff: () -> Unit,
     onConfirmSelection: (Set<String>) -> Unit
 ) {
-    val candidates = remember(
-        child.installedApps,
-        child.appNetworkStats,
-        child.socialAppUsageMs,
-        child.policy.studyModeBlockedPackages,
-        child.policy.blockedPackages
-    ) {
-        buildSmartMonitoredApps(child)
+    val candidates = remember(child.installedApps, child.installedGamePackages) {
+        installedAppControlRows(child)
     }
     var searchQuery by remember { mutableStateOf("") }
     var selectedPackages by remember(child.policy.childDeviceId, initialSelection, candidates) {
@@ -643,10 +732,8 @@ internal fun StudyModeAppPickerDialog(
             initialSelection.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
         } else {
             candidates.filter { app ->
-                app.isCatalogSocial ||
-                    app.categoryLabel == "Games" ||
-                    app.categoryLabel == "Dating & Adult" ||
-                    app.categoryLabel == "Reels & Video"
+                SocialAppCatalog.isSocialPackage(app.packageName) || app.isGame ||
+                    app.category == "Dating & Adult" || app.category == "Reels & Video"
             }.map { it.packageName }.toSet()
         }
         mutableStateOf(seed)
@@ -658,8 +745,8 @@ internal fun StudyModeAppPickerDialog(
             candidates
         } else {
             candidates.filter {
-                it.displayName.lowercase().contains(q) ||
-                    it.categoryLabel.lowercase().contains(q) ||
+                it.name.lowercase().contains(q) ||
+                    it.category.lowercase().contains(q) ||
                     it.packageName.lowercase().contains(q)
             }
         }
@@ -714,9 +801,8 @@ internal fun StudyModeAppPickerDialog(
                         selected = false,
                         onClick = {
                             selectedPackages = candidates.filter {
-                                it.isCatalogSocial ||
-                                    it.categoryLabel == "Games" ||
-                                    it.categoryLabel == "Reels & Video"
+                                SocialAppCatalog.isSocialPackage(it.packageName) ||
+                                    it.isGame || it.category == "Reels & Video"
                             }.map { it.packageName }.toSet()
                         },
                         label = { Text("Distracting", maxLines = 1) },
@@ -802,23 +888,24 @@ internal fun StudyModeAppPickerDialog(
                                             uncheckedColor = TextSecondary
                                         )
                                     )
-                                    ManagedAppIcon(packageName = app.packageName, size = 32.dp)
+                                    ManagedAppIcon(packageName = app.packageName, size = 32.dp, syncedIcon = child.installedAppIcons[app.packageName])
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = app.displayName,
+                                            text = app.name,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = TextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val usageLabel = if (app.usageMs > 0L) {
-                                            " • ${Formatters.formatDurationMs(app.usageMs)}"
+                                        val usage = child.socialAppUsageMs[app.packageName] ?: 0L
+                                        val usageLabel = if (usage > 0L) {
+                                            " • ${Formatters.formatDurationMs(usage)}"
                                         } else {
                                             ""
                                         }
                                         Text(
-                                            text = "${app.categoryLabel}$usageLabel",
+                                            text = "${app.category}$usageLabel",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary,
                                             maxLines = 1,

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -33,11 +34,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -66,7 +69,8 @@ import kotlin.math.sin
 
 private const val TURN_DEGREES = 360f
 private const val TURN_MILLIS = 4_800
-private const val FRONT_PAUSE_MILLIS = 3_000L
+private const val SCREEN_STARTUP_MILLIS = 2_000L
+private const val BETWEEN_TURNS_MILLIS = 3_000L
 private const val MAX_SETTLE_MILLIS = 3_600
 private val settleEasing = CubicBezierEasing(0.22f, 0.33f, 0.55f, 1f)
 private val phoneBezel = Color(0xFF181E2A)
@@ -86,11 +90,12 @@ fun HeroPhoneIllustration(
     val palette = profile.finishPalette
     val angle = remember(childDeviceId) { Animatable(0f) }
 
-    val screenLightAlpha by animateFloatAsState(
+    val screenFadeAlpha by animateFloatAsState(
         targetValue = if (protectionOn) 1f else 0f,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        animationSpec = if (protectionOn) snap() else tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "heroScreenLight"
     )
+    val screenLightAlpha = if (protectionOn) 1f else screenFadeAlpha
     val haloRingColor by animateColorAsState(
         targetValue = if (protectionOn) Color(0xFF7D8EFF) else Color(0xFF94A3B8),
         animationSpec = tween(durationMillis = 420),
@@ -107,9 +112,15 @@ fun HeroPhoneIllustration(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "screenGlowPulse"
-        ).value
+        )
     } else {
-        0.7f
+        null
+    }
+    val screenGlowBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.42f), EmeraldSafe.copy(alpha = 0.22f), Color.Transparent),
+            radius = 140f
+        )
     }
 
     LaunchedEffect(angle, protectionOn, isVisible) {
@@ -121,18 +132,18 @@ fun HeroPhoneIllustration(
                 }
 
                 protectionOn -> {
-                    // Finish any in-progress rotation back to the front, pause 3s on front, then repeat.
                     if (angle.value > 0f) {
                         val remainingMillis = ((TURN_DEGREES - angle.value) / TURN_DEGREES * TURN_MILLIS)
                             .roundToInt().coerceAtLeast(1)
                         angle.animateTo(TURN_DEGREES, tween(remainingMillis, easing = LinearEasing))
                         angle.snapTo(0f)
-                        delay(FRONT_PAUSE_MILLIS)
                     }
+                    withFrameNanos { }
+                    delay(SCREEN_STARTUP_MILLIS)
                     while (isActive) {
                         angle.animateTo(TURN_DEGREES, tween(TURN_MILLIS, easing = LinearEasing))
                         angle.snapTo(0f)
-                        delay(FRONT_PAUSE_MILLIS)
+                        delay(BETWEEN_TURNS_MILLIS)
                     }
                 }
 
@@ -180,14 +191,15 @@ fun HeroPhoneIllustration(
                 drawOval(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF6B7CFF).copy(alpha = 0.24f * screenLightAlpha * activeGlowPulse),
+                            Color(0xFF6B7CFF).copy(alpha = 0.24f),
                             Color.Transparent
                         ),
                         center = Offset(centerX, size.height * 0.52f),
                         radius = size.width * 0.24f
                     ),
                     topLeft = Offset(centerX - size.width * 0.24f, size.height * 0.16f),
-                    size = Size(size.width * 0.48f, size.height * 0.72f)
+                    size = Size(size.width * 0.48f, size.height * 0.72f),
+                    alpha = screenLightAlpha * (activeGlowPulse?.value ?: 0.7f)
                 )
             }
         }
@@ -257,28 +269,16 @@ fun HeroPhoneIllustration(
                                     )
                             )
                         }
-                        // Inner bright screen-light pulse showing screen is actively lit
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.42f * activeGlowPulse),
-                                            EmeraldSafe.copy(alpha = 0.22f * activeGlowPulse),
-                                            Color.Transparent
-                                        ),
-                                        radius = 140f
-                                    )
-                                )
-                        )
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(screenGlowBrush, alpha = activeGlowPulse?.value ?: 0.7f)
+                        }
                         // Subtle glowing mini shield icon inside active lit screen
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f * activeGlowPulse)),
+                                .drawBehind { drawCircle(Color.White.copy(alpha = 0.22f * (activeGlowPulse?.value ?: 0.7f))) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

@@ -78,17 +78,25 @@ interface DailyUsageDao {
         val nextIg = maxOf(current.instagramTimeMs, instagramTimeMs)
         val nextYt = maxOf(current.youtubeTimeMs, youtubeTimeMs)
         val nextTt = maxOf(current.tiktokTimeMs, tiktokTimeMs)
+        val recordedReels = current.perAppReelsMap()
+        val filteredReels = recordedReels.filterKeys(SocialAppCatalog::isShortFormCapablePackage)
+        val removedCount = recordedReels.entries.sumOf { (pkg, count) ->
+            if (pkg in filteredReels) 0L else count.toLong()
+        }
         val metricsChanged = nextTotal != current.totalScreenTimeMs ||
             nextFb != current.facebookTimeMs ||
             nextIg != current.instagramTimeMs ||
             nextYt != current.youtubeTimeMs ||
-            nextTt != current.tiktokTimeMs
+            nextTt != current.tiktokTimeMs ||
+            removedCount > 0L
         val updated = current.copy(
             totalScreenTimeMs = nextTotal,
             facebookTimeMs = nextFb,
             instagramTimeMs = nextIg,
             youtubeTimeMs = nextYt,
             tiktokTimeMs = nextTt,
+            dailyReelsCount = (current.dailyReelsCount - removedCount).coerceAtLeast(0L).toInt(),
+            appReelsCountsJson = if (removedCount > 0L) IntMapCodec.encode(filteredReels) else current.appReelsCountsJson,
             lastUpdatedAt = if (metricsChanged || current.lastUpdatedAt == 0L) nowMs else current.lastUpdatedAt,
             syncedToRemote = if (metricsChanged) false else current.syncedToRemote
         )

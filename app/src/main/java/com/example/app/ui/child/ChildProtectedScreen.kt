@@ -456,6 +456,9 @@ fun ChildProtectedScreen(
                     .padding(top = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (policy?.prayerReminders?.enabledMask?.let { it != 0 } == true) {
+                    PrayerReminderSetup()
+                }
                 OutlinedButton(
                     onClick = {
                         onClearPinError()

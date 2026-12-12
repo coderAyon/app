@@ -3,9 +3,11 @@ package com.example.app.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.DoomscrollLimit
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.IntMapCodec
 import com.example.app.domain.model.LongMapCodec
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.ScheduleType
 import org.json.JSONArray
@@ -39,6 +41,8 @@ data class PolicyEntity(
     val blockAdultDomains: Boolean = true,
     val blockedDomainsCsv: String = "",
     val doomscrollGuardEnabled: Boolean = true,
+    val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,
+    val prayerRemindersConfig: String = "",
     val mindfulBreakUntilMs: Long = 0L,
     val hideAppIcon: Boolean = false,
     val hideAppMode: String = HideAppMode.VISIBLE.name,
@@ -50,6 +54,7 @@ data class PolicyEntity(
     val lockSequence: Long = 0L,
     val schedulesJson: String = "",
     val perAppReelsLimitsJson: String = "{}",
+    val perAppTimeLimitsMinutesJson: String = "{}",
     val perAppTempUnlockUntilJson: String = "{}",
     val studyModeBlockedPackagesCsv: String = "",
     val updatedAt: Long
@@ -80,6 +85,8 @@ data class PolicyEntity(
             blockAdultDomains = blockAdultDomains,
             blockedDomains = decodeSet(blockedDomainsCsv),
             doomscrollGuardEnabled = doomscrollGuardEnabled,
+            doomscrollReelsThreshold = DoomscrollLimit.fromStored(doomscrollReelsThreshold.toLong()),
+            prayerReminders = PrayerReminderSettings.decode(prayerRemindersConfig),
             mindfulBreakUntilMs = mindfulBreakUntilMs,
             hideAppIcon = hideAppIcon,
             hideAppMode = HideAppMode.fromRaw(hideAppMode, fallbackHidden = hideAppIcon),
@@ -91,6 +98,7 @@ data class PolicyEntity(
             lockSequence = lockSequence,
             schedules = ScheduleCodec.decode(schedulesJson),
             perAppReelsLimits = IntMapCodec.decode(perAppReelsLimitsJson),
+            perAppTimeLimitsMinutes = IntMapCodec.decode(perAppTimeLimitsMinutesJson),
             perAppTempUnlockUntilMs = LongMapCodec.decode(perAppTempUnlockUntilJson),
             studyModeBlockedPackages = decodeSet(studyModeBlockedPackagesCsv),
             updatedAt = updatedAt
@@ -127,6 +135,8 @@ data class PolicyEntity(
                 blockAdultDomains = policy.blockAdultDomains,
                 blockedDomainsCsv = encodeSet(policy.blockedDomains),
                 doomscrollGuardEnabled = policy.doomscrollGuardEnabled,
+                doomscrollReelsThreshold = policy.doomscrollReelsThreshold,
+                prayerRemindersConfig = policy.prayerReminders.encode(),
                 mindfulBreakUntilMs = policy.mindfulBreakUntilMs,
                 hideAppIcon = policy.hideAppIcon,
                 hideAppMode = policy.effectiveHideAppMode().name,
@@ -138,6 +148,7 @@ data class PolicyEntity(
                 lockSequence = policy.lockSequence,
                 schedulesJson = ScheduleCodec.encode(policy.schedules),
                 perAppReelsLimitsJson = IntMapCodec.encode(policy.perAppReelsLimits),
+                perAppTimeLimitsMinutesJson = IntMapCodec.encode(policy.perAppTimeLimitsMinutes),
                 perAppTempUnlockUntilJson = LongMapCodec.encode(policy.perAppTempUnlockUntilMs),
                 studyModeBlockedPackagesCsv = encodeSet(policy.studyModeBlockedPackages),
                 updatedAt = policy.updatedAt

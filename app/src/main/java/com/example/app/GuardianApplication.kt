@@ -4,9 +4,16 @@ import android.app.Application
 import com.example.app.data.local.AppPreferences
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.reminders.PrayerReminderAlarm
 import com.google.firebase.FirebaseApp
 import com.google.firebase.database.FirebaseDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 class GuardianApplication : Application() {
     lateinit var container: AppContainer
@@ -24,6 +31,20 @@ class GuardianApplication : Application() {
         GuardianForegroundService.clearAllAppNotifications(this)
 
         val prefs: AppPreferences = container.preferences
+        CoroutineScope(Dispatchers.Main).launch {
+            combine(prefs.roleFlow, prefs.childPairedFlow, prefs.setupCompleteFlow, container.policyDao.observePolicy()) {
+                role, paired, setupComplete, policy ->
+                if (role == AppRole.CHILD && paired && setupComplete && policy != null &&
+                    policy.childDeviceId == prefs.getOrCreateChildDeviceId() && policy.parentId == prefs.getChildParentId()
+                ) {
+                    PrayerReminderSettings.decode(policy.prayerRemindersConfig)
+                } else {
+                    null
+                }
+            }.distinctUntilChanged().collect { settings ->
+                PrayerReminderAlarm.schedule(this@GuardianApplication, settings)
+            }
+        }
         if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(this) }
         }
