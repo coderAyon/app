@@ -27,6 +27,7 @@ import com.example.app.domain.model.ChildPermissionType
 import com.example.app.domain.model.ChildPolicySyncEvent
 import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PermissionCheckItem
+import com.example.app.domain.model.PermissionRetentionPolicy
 import com.example.app.domain.model.PinHasher
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.WellbeingScorer
@@ -376,48 +377,80 @@ class ChildViewModel(
             firebaseRepository.pairChildDevice(rawInput, childId, deviceName)
                 .onSuccess {
                     val pairedNowMs = System.currentTimeMillis()
-                    preferences.setProtectionEnabled(false)
                     preferences.setChildUsageSessionStartMs(pairedNowMs)
                     BootPinGuard.markBootUnlocked(appContext, preferences)
                     com.example.app.service.accessibility.GuardianAccessibilityService.resetSessionState()
                     refreshPermissions()
-                    viewModelScope.launch {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val baseline = com.example.app.data.remote.NetworkUsageCollector(
-                                    context = appContext,
-                                    usageStatsCollector = usageStatsCollector
-                                ).captureBaselineNow(pairedNowMs)
-                                if (baseline.isNotEmpty()) {
-                                    preferences.setChildNetworkBaseline(
-                                        AppPreferences.todayDateKey(pairedNowMs),
-                                        baseline
-                                    )
-                                }
-                            }
-                        }
-                        val installed = withContext(Dispatchers.IO) {
-                            runCatching { usageStatsCollector.readInstalledAppInventory() }.getOrNull()
-                        }
-                        if (installed != null) {
-                            firebaseRepository.syncChildSetupActivated(
+                    val allMandatoryAlreadyGranted = _permissionsFlow.value
+                        .filter { it.isMandatory }
+                        .all { it.isGranted }
+                    val skipSetupWizard = PermissionRetentionPolicy.shouldAutoCompleteChildSetup(
+                        allMandatoryPermissionsGranted = allMandatoryAlreadyGranted
+                    )
+                    if (skipSetupWizard) {
+                        preferences.clearTamperBypass()
+                        preferences.markChildSetupCompletedOnce()
+                        preferences.setChildSetupComplete(true)
+                        preferences.setProtectionEnabled(true)
+                        preferences.setPendingActivationSync(true)
+                        activationSyncScope.launch {
+                            captureNetworkBaselineSafely(pairedNowMs)
+                            val currentLocal = policyDao.getPolicy()?.toDomain()
+                            val updatedPolicy = (currentLocal ?: ChildDevicePolicy(
                                 childDeviceId = childId,
-                                setupComplete = false,
-                                protectionEnabled = false,
-                                installedApps = installed
+                                parentId = preferences.getChildParentId(),
+                                deviceName = deviceName
+                            )).copy(
+                                childSetupComplete = true,
+                                protectionEnabled = true,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            policyDao.upsertPolicy(PolicyEntity.fromDomain(updatedPolicy))
+                            triggerRemoteActivationSyncInternal(
+                                childId = childId,
+                                protectionEnabled = true,
+                                includeInstalledApps = true
                             )
                         }
-                    }
-                    _transientState.update {
-                        it.copy(
-                            isPairingLoading = false,
-                            pairingError = null,
-                            pairingAttemptSeq = it.pairingAttemptSeq + 1L,
-                            deviceName = deviceName,
-                            childDeviceId = childId,
-                            inSetupReview = true,
-                            justPairedRevealPending = true
-                        )
+                        runCatching { GuardianForegroundService.start(appContext) }
+                        _transientState.update {
+                            it.copy(
+                                isPairingLoading = false,
+                                pairingError = null,
+                                pairingAttemptSeq = it.pairingAttemptSeq + 1L,
+                                deviceName = deviceName,
+                                childDeviceId = childId,
+                                inSetupReview = false,
+                                justPairedRevealPending = false
+                            )
+                        }
+                    } else {
+                        preferences.setProtectionEnabled(false)
+                        viewModelScope.launch {
+                            captureNetworkBaselineSafely(pairedNowMs)
+                            val installed = withContext(Dispatchers.IO) {
+                                runCatching { usageStatsCollector.readInstalledAppInventory() }.getOrNull()
+                            }
+                            if (installed != null) {
+                                firebaseRepository.syncChildSetupActivated(
+                                    childDeviceId = childId,
+                                    setupComplete = false,
+                                    protectionEnabled = false,
+                                    installedApps = installed
+                                )
+                            }
+                        }
+                        _transientState.update {
+                            it.copy(
+                                isPairingLoading = false,
+                                pairingError = null,
+                                pairingAttemptSeq = it.pairingAttemptSeq + 1L,
+                                deviceName = deviceName,
+                                childDeviceId = childId,
+                                inSetupReview = true,
+                                justPairedRevealPending = true
+                            )
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -432,13 +465,38 @@ class ChildViewModel(
         }
     }
 
+    private suspend fun captureNetworkBaselineSafely(pairedNowMs: Long) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val baseline = com.example.app.data.remote.NetworkUsageCollector(
+                    context = appContext,
+                    usageStatsCollector = usageStatsCollector
+                ).captureBaselineNow(pairedNowMs)
+                if (baseline.isNotEmpty()) {
+                    preferences.setChildNetworkBaseline(
+                        AppPreferences.todayDateKey(pairedNowMs),
+                        baseline
+                    )
+                }
+            }
+        }
+    }
+
     fun markPairedRevealComplete() {
-        _transientState.update { it.copy(justPairedRevealPending = false) }
+        val allMandatoryGranted = _permissionsFlow.value.filter { it.isMandatory }.all { it.isGranted }
+        if (PermissionRetentionPolicy.shouldAutoCompleteChildSetup(allMandatoryGranted) &&
+            preferences.hasCompletedChildSetupOnce()
+        ) {
+            completeSetupWizard()
+        } else {
+            _transientState.update { it.copy(justPairedRevealPending = false) }
+        }
     }
 
     fun completeSetupWizard() {
         preferences.clearTamperBypass()
         BootPinGuard.markBootUnlocked(appContext, preferences)
+        preferences.markChildSetupCompletedOnce()
         preferences.setChildSetupComplete(true)
         preferences.setProtectionEnabled(true)
         preferences.setPendingActivationSync(true)

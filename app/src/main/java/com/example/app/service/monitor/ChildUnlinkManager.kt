@@ -8,7 +8,6 @@ import com.example.app.data.local.PendingSyncEventDao
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
-import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.vpn.SmartControlVpnService
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -68,7 +67,7 @@ class ChildUnlinkManager(
             }
 
             AppIconManager.ensureLauncherVisible(appContext)
-            DeviceAdminHelper.removeActiveAdminIfEnabled(appContext)
+            // Keep Device Admin & OS permissions intact across unlinks/switches so re-linking does not re-prompt.
             GuardianForegroundService.stop(appContext)
             presenceManager.stopChildPresence()
             policyDao.clearAll()

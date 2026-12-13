@@ -11,16 +11,23 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -39,7 +46,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -99,7 +105,6 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     val activated by prefs.setupCompleteFlow.collectAsStateWithLifecycle()
     var activating by remember { mutableStateOf(false) }
     var pinDialog by remember { mutableStateOf<String?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     var schedulesOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -187,7 +192,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     }
                     prefs.setProtectionEnabled(true)
                     settingsOpen = false
-                    tab = 0
+                    prefs.markChildSetupCompletedOnce()
                     prefs.setChildSetupComplete(true)
                 }
             } finally {
@@ -199,40 +204,31 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     LaunchedEffect(signedIn, activated) {
         if (signedIn && activated && prefs.isPersonalUse()) GuardianForegroundService.start(context)
     }
+    val canAutoActivatePersonal = PermissionRetentionPolicy.shouldAutoActivatePersonalSetup(
+        hasCompletedSetupOnce = prefs.hasCompletedChildSetupOnce(),
+        accessibilityGranted = accessibilityReady,
+        usageAccessGranted = usageAccessReady,
+        overlayGranted = overlayReady,
+        deviceAdminGranted = adminReady
+    )
+
+    LaunchedEffect(signedIn, activated, canAutoActivatePersonal, activating) {
+        if (signedIn && !activated && !activating && canAutoActivatePersonal) {
+            activatePersonalProtection()
+        }
+    }
     LaunchedEffect(signedIn, activated, adminReady) {
         if (signedIn && activated && !adminReady && !prefs.isTamperBypassActive()) settingsOpen = true
     }
-    if (!signedIn) {
-        val creating = prefs.getPersonalPinHash().isEmpty()
-        if (!creating && (launchedFromStealthAlias || prefs.getChildHideAppMode() != HideAppMode.VISIBLE)) {
-            StealthCalculatorScreen(onVerifyParentPin = { pin ->
-                PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
-            })
-            return
-        }
-        PersonalPinPanel(creating, onCancel = if (creating) ({ prefs.setRole(AppRole.UNASSIGNED) }) else null) { pin ->
-            if (creating) {
-                scope.launch {
-                    val id = prefs.getOrCreateChildDeviceId()
-                    val hardware = prefs.readDeviceHardwareSnapshot()
-                    dao.upsertPolicy(PolicyEntity.fromDomain(ChildDevicePolicy(
-                        childDeviceId = id, parentId = "personal", deviceName = "This phone",
-                        deviceManufacturer = hardware.manufacturer, deviceModel = hardware.model,
-                        androidVersion = hardware.androidVersion,
-                        childSetupComplete = false, protectionEnabled = false,
-                        requirePinAfterBoot = false, blockPowerMenu = false, dnsFilterEnabled = false
-                    )))
-                    prefs.setPersonalPinHash(PinHasher.hashPin(pin, prefs.getOrCreateChildDeviceId()))
-                    signedIn = true
-                }
-                true
-            } else {
-                PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
-            }
-        }
-        return
+
+    val autoActivatingPersonal = signedIn && !activated && canAutoActivatePersonal
+
+    val stage = when {
+        !signedIn -> 0
+        policy == null || autoActivatingPersonal -> 1
+        !activated -> 2
+        else -> 3
     }
-    if (policy == null) return
 
     val permissions: @Composable (Boolean) -> Unit = { firstSetup ->
         fun dismissPermissions() {
@@ -246,7 +242,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             overlayReady = overlayReady,
             vpnReady = vpnReady,
             adminReady = adminReady,
-            prayerReminders = policy.prayerReminders.enabledMask != 0,
+            prayerReminders = (policy?.prayerReminders?.enabledMask ?: 0) != 0,
             onAccessibility = { openProtectionAccessibilitySettings(context) { permissionLauncher.launch(it) } },
             onAppInfo = { openSettings(protectionAppInfoIntent(context)) },
             onUsageAccess = { openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
@@ -269,10 +265,68 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             activating = activating
         )
     }
-    if (!activated) {
-        permissions(true)
-        return
-    }
+
+    val personalEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    AnimatedContent(
+        targetState = stage,
+        transitionSpec = {
+            (fadeIn(tween(240, easing = personalEasing)) +
+                slideInHorizontally(tween(280, easing = personalEasing)) {
+                    if (targetState >= initialState) it / 12 else -it / 12
+                }) togetherWith
+                (fadeOut(tween(150)) +
+                    slideOutHorizontally(tween(150)) {
+                        if (targetState >= initialState) -it / 16 else it / 16
+                    })
+        },
+        label = "personalStageTransition"
+    ) { currentStage ->
+        when (currentStage) {
+            0 -> {
+                val creating = prefs.getPersonalPinHash().isEmpty()
+                if (!creating && (launchedFromStealthAlias || prefs.getChildHideAppMode() != HideAppMode.VISIBLE)) {
+                    StealthCalculatorScreen(onVerifyParentPin = { pin ->
+                        PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
+                    })
+                } else {
+                    PersonalPinPanel(creating, onCancel = if (creating) ({ prefs.setRole(AppRole.UNASSIGNED) }) else null) { pin ->
+                        if (creating) {
+                            scope.launch {
+                                val id = prefs.getOrCreateChildDeviceId()
+                                val hardware = prefs.readDeviceHardwareSnapshot()
+                                dao.upsertPolicy(PolicyEntity.fromDomain(ChildDevicePolicy(
+                                    childDeviceId = id, parentId = "personal", deviceName = "This phone",
+                                    deviceManufacturer = hardware.manufacturer, deviceModel = hardware.model,
+                                    androidVersion = hardware.androidVersion,
+                                    childSetupComplete = false, protectionEnabled = false,
+                                    requirePinAfterBoot = false, blockPowerMenu = false, dnsFilterEnabled = false
+                                )))
+                                prefs.setPersonalPinHash(PinHasher.hashPin(pin, prefs.getOrCreateChildDeviceId()))
+                                signedIn = true
+                            }
+                            true
+                        } else {
+                            PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                Box(
+                    Modifier.fillMaxSize().background(MidnightSlate),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = ElectricIndigo)
+                }
+            }
+
+            2 -> permissions(true)
+
+            else -> {
+                val activePolicy = policy ?: return@AnimatedContent
+                val nav = rememberDashboardPagerController()
+                val activeTab = nav.selectedTab
 
     var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -289,7 +343,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
     }
     fun warnIfProtectionPaused(featureName: String) {
-        if (policy.protectionEnabled) return
+        if (activePolicy.protectionEnabled) return
         protectionNotice = "Protection is OFF. Please turn on Protection for $featureName."
         Toast.makeText(context, "Please turn on Protection", Toast.LENGTH_SHORT).show()
     }
@@ -357,8 +411,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             delay(5_000)
         }
     }
-    LaunchedEffect(db, tab) {
-        if (tab != 3) return@LaunchedEffect
+    LaunchedEffect(db, activeTab) {
+        if (activeTab != 3) return@LaunchedEffect
         while (true) {
             withContext(Dispatchers.IO) {
                 runCatching { container.networkUsageCollector.collectTodayNetworkUsage() }
@@ -369,9 +423,9 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
     }
     val totalUsageMs = remember(usage) { usage.values.sum() }
-    val dashboard = remember(policy, activeApp, batteryStatus, daily, inventory, totalUsageMs, usage, network) {
+    val dashboard = remember(activePolicy, activeApp, batteryStatus, daily, inventory, totalUsageMs, usage, network) {
         ChildDeviceDashboardState(
-            policy = policy,
+            policy = activePolicy,
             presence = ChildPresence(
                 online = true,
                 batteryLevel = batteryStatus.first,
@@ -383,15 +437,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
             installedSocialPackages = inventory.socialPackages,
             totalScreenTimeMs = daily?.totalScreenTimeMs ?: totalUsageMs,
-            socialAppUsageMs = usage, appNetworkStats = network, lastTelemetryAt = policy.updatedAt,
-            wellbeingScore = WellbeingScorer.computeScore(daily?.dailyReelsCount ?: 0, policy.reelsLimit,
+            socialAppUsageMs = usage, appNetworkStats = network, lastTelemetryAt = activePolicy.updatedAt,
+            wellbeingScore = WellbeingScorer.computeScore(daily?.dailyReelsCount ?: 0, activePolicy.reelsLimit,
                 daily?.totalScreenTimeMs ?: totalUsageMs, daily?.doomscrollBursts ?: 0)
         )
     }
-    val history = remember(logs, policy.reelsLimit) {
+    val history = remember(logs, activePolicy.reelsLimit) {
         logs.map {
             DailyLogPoint(it.date, it.dailyReelsCount, it.totalScreenTimeMs,
-                WellbeingScorer.computeScore(it.dailyReelsCount, policy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
+                WellbeingScorer.computeScore(it.dailyReelsCount, activePolicy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -442,20 +496,24 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             }
         },
         bottomBar = {
-            ShieldGuardBottomNav(tab, { tab = it }, containerColor = SlateCard.copy(alpha = 0.88f), shadowElevation = 0.dp)
+            ShieldGuardBottomNav(nav.selectedTab, nav.selectTab, containerColor = SlateCard.copy(alpha = 0.88f), shadowElevation = 0.dp)
         }
     ) { padding ->
         val bottomPadding = padding.calculateBottomPadding()
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).imePadding(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                val tabHolder = rememberSaveableStateHolder()
-                tabHolder.SaveableStateProvider(tab) {
-                    when (tab) {
+                HorizontalPager(
+                    state = nav.pagerState,
+                    beyondViewportPageCount = 1,
+                    key = { it },
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    when (page) {
                     0 -> OverviewTab(dashboard, listOf(dashboard), history, {}, { editingName = true }, { editingName = true },
                         { active ->
                             if (active && (hasReelsLimit || floatingCounterEnabled)) enableReelsProtection()
                             else change { it.copy(protectionEnabled = active) }
-                        }, bottomContentPadding = bottomPadding)
+                        }, isOverviewVisible = nav.isOverviewActive, bottomContentPadding = bottomPadding)
                     1 -> ControlsTab(
                         child = dashboard,
                         onToggleDeviceLock = { lock ->
@@ -515,7 +573,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         bottomContentPadding = bottomPadding,
                         reelsNotice = when {
                             !hasReelsLimit && !floatingCounterEnabled -> null
-                            !policy.protectionEnabled -> if (floatingCounterEnabled) {
+                            !activePolicy.protectionEnabled -> if (floatingCounterEnabled) {
                                 "Turn on Protection to show the counter" to "Turn on"
                             } else {
                                 "Turn on Protection to count Reels" to "Turn on"
@@ -526,7 +584,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             else -> null
                         },
                         onReelsNoticeAction = {
-                            if (!policy.protectionEnabled) enableReelsProtection() else settingsOpen = true
+                            if (!activePolicy.protectionEnabled) enableReelsProtection() else settingsOpen = true
                         },
                         floatingCounter = {
                             FloatingCounterSetting(
@@ -535,7 +593,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 onOpacityChange = prefs::setPersonalUsageCounterOpacity,
                                 onChange = { enabled ->
                                     prefs.setPersonalUsageCounterEnabled(enabled)
-                                    if (enabled && policy.protectionEnabled && !accessibilityReady) settingsOpen = true
+                                    if (enabled && activePolicy.protectionEnabled && !accessibilityReady) settingsOpen = true
                                 }
                             )
                         }
@@ -564,7 +622,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         onRemoveBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains - domain) } },
                         bottomContentPadding = bottomPadding
                     )
-                }
+                    }
                 }
             }
         }
@@ -631,7 +689,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         )
     }
     if (schedulesOpen) {
-        SchedulesSheet(policy.schedules, policy.prayerReminders, { rules, prayers ->
+        SchedulesSheet(activePolicy.schedules, activePolicy.prayerReminders, { rules, prayers ->
             if (rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } && !Settings.canDrawOverlays(context)) {
                 settingsOpen = true
             } else {
@@ -702,6 +760,9 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     }
                     true
                 }
+            }
+        }
+    }
             }
         }
     }

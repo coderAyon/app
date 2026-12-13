@@ -100,7 +100,9 @@ fun SevenDayTrendCard(
             }
         }
     }
-    val values = days.map { day -> valuesByDate[day.key]?.let(metric::value) }
+    val values = remember(days, valuesByDate, metric) {
+        days.map { day -> valuesByDate[day.key]?.let(metric::value) }
+    }
     val selectedIndex = days.indexOfFirst { it.key == selectedDate }.takeIf { it >= 0 }
         ?: values.indexOfLast { it != null }.takeIf { it >= 0 }
         ?: days.lastIndex

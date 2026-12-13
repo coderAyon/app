@@ -532,6 +532,9 @@ private fun AnimatedFirewallWebShield(
         label = "firewallCoreColor"
     )
 
+    val ringPath = remember { Path() }
+    val glowBrushCache = remember(coreColor) { mutableMapOf<Float, Brush>() }
+
     Box(
         modifier = Modifier.size(220.dp),
         contentAlignment = Alignment.Center
@@ -541,34 +544,38 @@ private fun AnimatedFirewallWebShield(
             val maxR = (size.minDimension / 2f) * 0.92f
             val webSpokes = 10
             val rings = 4
-
-            drawCircle(
-                brush = Brush.radialGradient(
+            val glowRadius = maxR * 1.05f
+            val glowBrush = glowBrushCache.getOrPut(glowRadius) {
+                Brush.radialGradient(
                     colors = listOf(
                         coreColor.copy(alpha = 0.24f),
                         coreColor.copy(alpha = 0.08f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = maxR * 1.05f
-                ),
-                radius = maxR * 1.05f,
+                    radius = glowRadius
+                )
+            }
+
+            drawCircle(
+                brush = glowBrush,
+                radius = glowRadius,
                 center = center
             )
 
-            // Polygonal spider-web firewall mesh rings
+            // Polygonal spider-web firewall mesh rings (reuse single Path to avoid per-frame GC)
             for (ringIdx in 1..rings) {
                 val r = (maxR * ringIdx / rings.toFloat()) * (if (ringIdx == rings) 1f else 0.96f)
-                val path = Path()
+                ringPath.rewind()
                 for (i in 0 until webSpokes) {
                     val angleRad = ((i * (360f / webSpokes) + rotationDeg * 0.15f) * PI / 180.0)
                     val px = center.x + (r * cos(angleRad)).toFloat()
                     val py = center.y + (r * sin(angleRad)).toFloat()
-                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    if (i == 0) ringPath.moveTo(px, py) else ringPath.lineTo(px, py)
                 }
-                path.close()
+                ringPath.close()
                 drawPath(
-                    path = path,
+                    path = ringPath,
                     color = coreColor.copy(alpha = 0.20f + ringIdx * 0.07f),
                     style = Stroke(width = 1.8f)
                 )

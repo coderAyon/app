@@ -14,6 +14,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -52,7 +53,7 @@ import com.example.app.ui.parent.ParentDashboardScreen
 import com.example.app.ui.parent.ParentViewModel
 import com.example.app.ui.theme.ShieldGuardTheme
 
-private val ScreenEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private val ScreenEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 class MainActivity : ComponentActivity() {
 
@@ -225,17 +226,32 @@ private fun ShieldGuardAppRoot(
     ) { role ->
         when (role) {
             AppRole.UNASSIGNED -> {
-                if (remotePicker || initialInviteUrl.isNotBlank()) {
-                    androidx.activity.compose.BackHandler { remotePicker = false }
-                    RoleSelectionScreen(
-                        onSelectParent = { remotePicker = false; container.preferences.setRole(AppRole.PARENT) },
-                        onSelectChild = { remotePicker = false; container.preferences.setRole(AppRole.CHILD) }
-                    )
-                } else {
-                    UseModePicker(
-                        onPersonal = { container.preferences.setRole(AppRole.PERSONAL) },
-                        onRemote = { remotePicker = true }
-                    )
+                AnimatedContent(
+                    targetState = remotePicker || initialInviteUrl.isNotBlank(),
+                    transitionSpec = {
+                        (fadeIn(tween(240, easing = ScreenEasing)) +
+                            slideInHorizontally(tween(280, easing = ScreenEasing)) {
+                                if (targetState) it / 8 else -it / 8
+                            }) togetherWith
+                            (fadeOut(tween(160)) +
+                                slideOutHorizontally(tween(160)) {
+                                    if (targetState) -it / 10 else it / 10
+                                })
+                    },
+                    label = "useModeRolePickerTransition"
+                ) { showRemoteRoles ->
+                    if (showRemoteRoles) {
+                        androidx.activity.compose.BackHandler { remotePicker = false }
+                        RoleSelectionScreen(
+                            onSelectParent = { remotePicker = false; container.preferences.setRole(AppRole.PARENT) },
+                            onSelectChild = { remotePicker = false; container.preferences.setRole(AppRole.CHILD) }
+                        )
+                    } else {
+                        UseModePicker(
+                            onPersonal = { container.preferences.setRole(AppRole.PERSONAL) },
+                            onRemote = { remotePicker = true }
+                        )
+                    }
                 }
             }
 
@@ -462,21 +478,31 @@ private fun ShieldGuardAppRoot(
                             val showCalculatorDecoy = !stealthUnlocked &&
                                 (effectiveHideMode != HideAppMode.VISIBLE || launchedFromStealthAlias)
 
-                            if (showCalculatorDecoy) {
-                                StealthCalculatorScreen(
-                                    onVerifyParentPin = { pin ->
-                                        val ok = childVm.verifyParentPin(pin)
-                                        if (ok) stealthUnlocked = true
-                                        ok
-                                    }
-                                )
-                            } else {
-                                ChildProtectedScreen(
-                                    uiState = uiState,
-                                    onRequestBonusReels = childVm::requestBonusReelsFromParent,
-                                    onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
-                                    onClearPinError = childVm::clearPinError
-                                )
+                            AnimatedContent(
+                                targetState = showCalculatorDecoy,
+                                transitionSpec = {
+                                    (fadeIn(tween(240, easing = ScreenEasing)) +
+                                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = ScreenEasing))) togetherWith
+                                        fadeOut(tween(160))
+                                },
+                                label = "childStealthRevealTransition"
+                            ) { decoyActive ->
+                                if (decoyActive) {
+                                    StealthCalculatorScreen(
+                                        onVerifyParentPin = { pin ->
+                                            val ok = childVm.verifyParentPin(pin)
+                                            if (ok) stealthUnlocked = true
+                                            ok
+                                        }
+                                    )
+                                } else {
+                                    ChildProtectedScreen(
+                                        uiState = uiState,
+                                        onRequestBonusReels = childVm::requestBonusReelsFromParent,
+                                        onVerifyAndUnlink = childVm::unlinkDeviceWithPin,
+                                        onClearPinError = childVm::clearPinError
+                                    )
+                                }
                             }
                         }
                     }

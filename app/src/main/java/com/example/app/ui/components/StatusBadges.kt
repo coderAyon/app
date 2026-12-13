@@ -113,22 +113,23 @@ fun GuardianCard(
     borderColor: Color = SlateBorder,
     containerColor: Color = SlateCard,
     shadowElevation: Dp = 2.dp,
+    animateSize: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val animatedBorder by animateColorAsState(
         targetValue = borderColor,
-        animationSpec = tween(durationMillis = 260),
+        animationSpec = tween(durationMillis = 220),
         label = "cardBorder"
     )
     val animatedContainer by animateColorAsState(
         targetValue = containerColor,
-        animationSpec = tween(durationMillis = 260),
+        animationSpec = tween(durationMillis = 220),
         label = "cardContainer"
     )
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(durationMillis = 240)),
+            .then(if (animateSize) Modifier.animateContentSize(animationSpec = tween(durationMillis = 220)) else Modifier),
         shape = MaterialTheme.shapes.large,
         color = animatedContainer,
         shadowElevation = shadowElevation,

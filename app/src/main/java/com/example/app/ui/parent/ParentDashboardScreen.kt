@@ -9,7 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,15 +28,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -41,6 +47,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -121,6 +128,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -227,26 +235,7 @@ fun ParentDashboardScreen(
     onOpenPersonalUse: (() -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
-    val pagerState = rememberPagerState(pageCount = { 4 })
-    var pendingClickTab by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage) {
-        if (!pagerState.isScrollInProgress || pagerState.settledPage == pendingClickTab) {
-            pendingClickTab = null
-        }
-    }
-    val selectedTab by remember {
-        derivedStateOf {
-            pendingClickTab ?: if (pagerState.isScrollInProgress && pagerState.targetPage != pagerState.settledPage) {
-                pagerState.targetPage
-            } else {
-                pagerState.currentPage
-            }
-        }
-    }
-    val isOverviewActive by remember {
-        derivedStateOf { pagerState.settledPage == 0 || pagerState.currentPage == 0 }
-    }
-    val navigationScope = rememberCoroutineScope()
+    val nav = rememberDashboardPagerController()
     val toastContext = androidx.compose.ui.platform.LocalContext.current
     var pausedLockNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pausedLockNotice) {
@@ -259,18 +248,6 @@ fun ParentDashboardScreen(
         if (active && uiState.selectedChild?.policy?.protectionEnabled == false) {
             pausedLockNotice = "Protection is OFF — Please turn on Protection"
             android.widget.Toast.makeText(toastContext, "Please turn on Protection", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-    fun selectTab(page: Int) {
-        if (page == pagerState.currentPage && !pagerState.isScrollInProgress) return
-        pendingClickTab = page
-        navigationScope.launch {
-            val distance = kotlin.math.abs(page - pagerState.currentPage)
-            val stiffness = if (distance > 1) 760f else 620f
-            pagerState.animateScrollToPage(
-                page = page,
-                animationSpec = spring(dampingRatio = 1f, stiffness = stiffness)
-            )
         }
     }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -614,7 +591,7 @@ fun ParentDashboardScreen(
             }
         },
         bottomBar = {
-            if (uiState.selectedChild != null) ShieldGuardBottomNav(selectedTab, ::selectTab)
+            if (uiState.selectedChild != null) ShieldGuardBottomNav(nav.selectedTab, nav.selectTab)
         }
     ) { innerPadding ->
         Box(
@@ -648,8 +625,8 @@ fun ParentDashboardScreen(
                     )
                 } else {
                     HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 3,
+                        state = nav.pagerState,
+                        beyondViewportPageCount = 1,
                         key = { it },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
@@ -664,7 +641,7 @@ fun ParentDashboardScreen(
                                     onOpenAllDevices = onOpenAllDevicesSheet,
                                     onToggleProtection = onToggleProtection,
                                     onRequestUnlinkDevice = { showUnlinkConfirmDialog = true },
-                                    isOverviewVisible = isOverviewActive,
+                                    isOverviewVisible = nav.isOverviewActive,
                                     bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 1 -> ControlsTab(
@@ -1383,6 +1360,62 @@ private fun ParentTamperGuardDialog(
     }
 }
 
+internal class DashboardPagerController(
+    val pagerState: PagerState,
+    val selectedTab: Int,
+    val isOverviewActive: Boolean,
+    val selectTab: (Int) -> Unit
+)
+
+@Composable
+internal fun rememberDashboardPagerController(): DashboardPagerController {
+    val pagerState = rememberPagerState(pageCount = { 4 })
+    var pendingClickTab by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage) {
+        if (!pagerState.isScrollInProgress || pagerState.settledPage == pendingClickTab) {
+            pendingClickTab = null
+        }
+    }
+    val selectedTab by remember {
+        derivedStateOf {
+            pendingClickTab ?: if (pagerState.isScrollInProgress && pagerState.targetPage != pagerState.settledPage) {
+                pagerState.targetPage
+            } else {
+                pagerState.currentPage
+            }
+        }
+    }
+    val isOverviewActive by remember {
+        derivedStateOf { pagerState.settledPage == 0 || pagerState.currentPage == 0 }
+    }
+    val navigationScope = rememberCoroutineScope()
+    val selectTab: (Int) -> Unit = remember(pagerState, navigationScope) {
+        { page ->
+            if (page != pagerState.currentPage || pagerState.isScrollInProgress) {
+                pendingClickTab = page
+                navigationScope.launch {
+                    pagerState.animateToDashboardTab(page)
+                }
+            }
+        }
+    }
+    return DashboardPagerController(
+        pagerState = pagerState,
+        selectedTab = selectedTab,
+        isOverviewActive = isOverviewActive,
+        selectTab = selectTab
+    )
+}
+
+internal suspend fun PagerState.animateToDashboardTab(page: Int) {
+    val distance = kotlin.math.abs(page - currentPage)
+    val stiffness = if (distance > 1) 460f else 390f
+    animateScrollToPage(
+        page = page,
+        animationSpec = spring(dampingRatio = 0.94f, stiffness = stiffness)
+    )
+}
+
 @Composable
 internal fun ShieldGuardBottomNav(
     selectedTab: Int,
@@ -1405,41 +1438,59 @@ internal fun ShieldGuardBottomNav(
                 .widthIn(max = 496.dp)
                 .fillMaxWidth()
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(4.dp)
+                    .height(50.dp)
             ) {
-                FloatingNavTabItem(
-                    label = "Overview",
-                    icon = Icons.Rounded.Home,
-                    selected = selectedTab == 0,
-                    onClick = { selectTab(0) },
-                    modifier = Modifier.weight(1f)
+                val tabWidth = maxWidth / 4f
+                val indicatorOffset by animateDpAsState(
+                    targetValue = tabWidth * selectedTab.coerceIn(0, 3),
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                    label = "floatingNavPillOffset"
                 )
-                FloatingNavTabItem(
-                    label = "Controls",
-                    icon = Icons.Rounded.GridView,
-                    selected = selectedTab == 1,
-                    onClick = { selectTab(1) },
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(23.dp))
+                        .background(IndigoTintBg)
                 )
-                FloatingNavTabItem(
-                    label = "Social & Reels",
-                    icon = Icons.Rounded.PlayCircle,
-                    selected = selectedTab == 2,
-                    onClick = { selectTab(2) },
-                    modifier = Modifier.weight(1f)
-                )
-                FloatingNavTabItem(
-                    label = "Network & Data",
-                    icon = Icons.Rounded.BarChart,
-                    selected = selectedTab == 3,
-                    onClick = { selectTab(3) },
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FloatingNavTabItem(
+                        label = "Overview",
+                        icon = Icons.Rounded.Home,
+                        selected = selectedTab == 0,
+                        onClick = { selectTab(0) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FloatingNavTabItem(
+                        label = "Controls",
+                        icon = Icons.Rounded.GridView,
+                        selected = selectedTab == 1,
+                        onClick = { selectTab(1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FloatingNavTabItem(
+                        label = "Social & Reels",
+                        icon = Icons.Rounded.PlayCircle,
+                        selected = selectedTab == 2,
+                        onClick = { selectTab(2) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FloatingNavTabItem(
+                        label = "Network & Data",
+                        icon = Icons.Rounded.BarChart,
+                        selected = selectedTab == 3,
+                        onClick = { selectTab(3) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -1453,22 +1504,22 @@ private fun FloatingNavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) IndigoTintBg else Color.Transparent,
-        animationSpec = tween(220),
-        label = "floatingNavBg"
-    )
     val contentTint by animateColorAsState(
         targetValue = if (selected) ElectricIndigo else TextSecondary,
-        animationSpec = tween(220),
+        animationSpec = tween(200, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "floatingNavTint"
     )
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Transparent,
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "floatingNavScale"
+    )
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(23.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
@@ -1477,14 +1528,17 @@ private fun FloatingNavTabItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box(
-                modifier = Modifier.size(width = 42.dp, height = 26.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(bgColor),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(22.dp))
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentTint,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+            )
             Text(
                 text = label,
                 fontSize = 10.5.sp,

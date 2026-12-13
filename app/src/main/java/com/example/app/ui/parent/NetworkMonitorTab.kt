@@ -115,9 +115,12 @@ fun NetworkMonitorTab(
     val policy = child.policy
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     var inspectedPackage by remember(policy.childDeviceId) { mutableStateOf<String?>(null) }
-    val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
-
-    val appLocks = SocialAppCatalog.expandWithAliases(policy.blockedPackages)
+    val expandedInternetBlocked = remember(policy.internetBlockedPackages) {
+        SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
+    }
+    val appLocks = remember(policy.blockedPackages) {
+        SocialAppCatalog.expandWithAliases(policy.blockedPackages)
+    }
     val installedCanonical = remember(child.installedApps) {
         child.installedApps.keys.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
     }
@@ -135,9 +138,9 @@ fun NetworkMonitorTab(
         AppListSortOrder.sortNetworkStatsStably(rawStats)
     }
 
-    val totalWifi = statsList.sumOf { it.wifiBytes }
-    val totalMobile = statsList.sumOf { it.mobileBytes }
-    val maxBytes = statsList.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+    val totalWifi = remember(statsList) { statsList.sumOf { it.wifiBytes } }
+    val totalMobile = remember(statsList) { statsList.sumOf { it.mobileBytes } }
+    val maxBytes = remember(statsList) { statsList.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L }
     val listState = rememberLazyListState()
 
     LazyColumn(

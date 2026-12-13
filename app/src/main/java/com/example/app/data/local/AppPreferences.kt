@@ -377,8 +377,27 @@ class AppPreferences(context: Context) {
         (!isPersonalUse() || getPersonalPinHash().isNotEmpty())
 
     fun setChildSetupComplete(complete: Boolean) {
-        prefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETE, complete).apply()
+        if (complete) {
+            prefs.edit()
+                .putBoolean(KEY_CHILD_SETUP_COMPLETE, true)
+                .putBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, true)
+                .apply()
+        } else {
+            prefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETE, false).apply()
+        }
         _setupCompleteFlow.value = complete
+    }
+
+    /**
+     * Persists across unlinks and mode switches so a device whose OS permissions were already
+     * configured does not get pushed back into a full onboarding flow on re-link or role switch.
+     */
+    fun hasCompletedChildSetupOnce(): Boolean =
+        prefs.getBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, false) ||
+            prefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false)
+
+    fun markChildSetupCompletedOnce() {
+        prefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, true).apply()
     }
 
     fun getChildUsageSessionStartMs(): Long = prefs.getLong(KEY_CHILD_USAGE_SESSION_START_MS, 0L)
@@ -1161,6 +1180,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_DEVICE_NAME = "child_device_name"
         private const val KEY_CHILD_PAIRED = "child_paired"
         private const val KEY_CHILD_SETUP_COMPLETE = "child_setup_complete"
+        private const val KEY_CHILD_SETUP_COMPLETED_ONCE = "child_setup_completed_once"
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
         private const val KEY_TAMPER_BYPASS_BOOT_COUNT = "tamper_bypass_boot_count"

@@ -40,7 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,6 +75,7 @@ private const val MAX_SETTLE_MILLIS = 3_600
 private val settleEasing = CubicBezierEasing(0.22f, 0.33f, 0.55f, 1f)
 private val phoneBezel = Color(0xFF181E2A)
 private val screenOffBlack = Color(0xFF06080D)
+private val haloWidthRatios = floatArrayOf(0.64f, 0.46f, 0.30f)
 
 @Composable
 fun HeroPhoneIllustration(
@@ -121,6 +122,18 @@ fun HeroPhoneIllustration(
             colors = listOf(Color.White.copy(alpha = 0.42f), EmeraldSafe.copy(alpha = 0.22f), Color.Transparent),
             radius = 140f
         )
+    }
+    val screenFaceBrush = remember(palette.screenTopHex, palette.screenMidHex, palette.screenBottomHex) {
+        Brush.linearGradient(
+            listOf(
+                Color(palette.screenTopHex),
+                Color(palette.screenMidHex),
+                Color(palette.screenBottomHex)
+            )
+        )
+    }
+    val backFaceBrush = remember(palette.backTopHex, palette.backBottomHex) {
+        Brush.linearGradient(listOf(Color(palette.backTopHex), Color(palette.backBottomHex)))
     }
 
     LaunchedEffect(angle, protectionOn, isVisible) {
@@ -172,36 +185,46 @@ fun HeroPhoneIllustration(
         modifier = modifier.fillMaxWidth().height(112.dp),
         contentAlignment = Alignment.Center
     ) {
+        // Static halo rings never redraw on glow pulses; the radial glow fades smoothly on its own GPU layer.
         Canvas(Modifier.fillMaxSize()) {
             val centerX = size.width / 2f
             val baseY = size.height * 0.8f
-            val widthRatios = listOf(0.64f, 0.46f, 0.30f)
-            widthRatios.forEachIndexed { index, ratio ->
-                val width = size.width * ratio
+            val strokePx = 1.4.dp.toPx()
+            for (index in haloWidthRatios.indices) {
+                val width = size.width * haloWidthRatios[index]
                 val height = (36 - index * 10).dp.toPx()
                 val ringAlpha = if (protectionOn) (0.38f + index * 0.12f) else 0.22f
                 drawOval(
                     color = haloRingColor.copy(alpha = ringAlpha),
                     topLeft = Offset(centerX - width / 2f, baseY - height / 2f),
                     size = Size(width, height),
-                    style = Stroke(width = 1.4.dp.toPx())
+                    style = Stroke(width = strokePx)
                 )
             }
-            if (screenLightAlpha > 0.02f) {
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF6B7CFF).copy(alpha = 0.24f),
-                            Color.Transparent
-                        ),
-                        center = Offset(centerX, size.height * 0.52f),
-                        radius = size.width * 0.24f
-                    ),
-                    topLeft = Offset(centerX - size.width * 0.24f, size.height * 0.16f),
-                    size = Size(size.width * 0.48f, size.height * 0.72f),
-                    alpha = screenLightAlpha * (activeGlowPulse?.value ?: 0.7f)
-                )
-            }
+        }
+        if (screenLightAlpha > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = screenLightAlpha * (activeGlowPulse?.value ?: 0.7f) }
+                    .drawWithCache {
+                        val glow = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF6B7CFF).copy(alpha = 0.24f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width / 2f, size.height * 0.52f),
+                            radius = size.width * 0.24f
+                        )
+                        onDrawBehind {
+                            drawOval(
+                                brush = glow,
+                                topLeft = Offset(size.width / 2f - size.width * 0.24f, size.height * 0.16f),
+                                size = Size(size.width * 0.48f, size.height * 0.72f)
+                            )
+                        }
+                    }
+            )
         }
 
         Box(Modifier.size(frameWidth, frameHeight)) {
@@ -237,7 +260,7 @@ fun HeroPhoneIllustration(
                     width = 1.5.dp,
                     color = if (protectionOn) Color(0xFF8C9AFF) else rimColor
                 ),
-                shadowElevation = if (protectionOn) 6.dp else 3.dp
+                shadowElevation = 0.dp
             ) {
                 val classic = profile.frontStyle == PhoneFrontStyle.BEZEL
                 Box(
@@ -250,7 +273,7 @@ fun HeroPhoneIllustration(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .alpha(screenLightAlpha)
+                            .graphicsLayer { alpha = screenLightAlpha }
                     ) {
                         if (customBitmap != null) {
                             Image(customBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -258,29 +281,29 @@ fun HeroPhoneIllustration(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                Color(palette.screenTopHex),
-                                                Color(palette.screenMidHex),
-                                                Color(palette.screenBottomHex)
-                                            )
-                                        )
-                                    )
+                                    .background(screenFaceBrush)
                             )
                         }
-                        Canvas(Modifier.fillMaxSize()) {
-                            drawRect(screenGlowBrush, alpha = activeGlowPulse?.value ?: 0.7f)
-                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = activeGlowPulse?.value ?: 0.7f }
+                                .background(screenGlowBrush)
+                        )
                         // Subtle glowing mini shield icon inside active lit screen
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .drawBehind { drawCircle(Color.White.copy(alpha = 0.22f * (activeGlowPulse?.value ?: 0.7f))) },
+                                .size(22.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = 0.22f * (activeGlowPulse?.value ?: 0.7f) }
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
@@ -315,10 +338,10 @@ fun HeroPhoneIllustration(
                 shape = shape,
                 color = Color(palette.backBottomHex),
                 border = BorderStroke(1.5.dp, rimColor),
-                shadowElevation = if (protectionOn) 6.dp else 3.dp
+                shadowElevation = 0.dp
             ) {
                 Canvas(Modifier.fillMaxSize()) {
-                    drawRect(Brush.linearGradient(listOf(Color(palette.backTopHex), Color(palette.backBottomHex))))
+                    drawRect(backFaceBrush)
                     drawCameraModule(profile.cameraStyle, 0f, 0f, size.width, size.height)
                 }
             }
