@@ -419,6 +419,7 @@ class FirebaseRepository(
                                 payload["relinkInternetBlockedPackages"] = relinkTarget.internetBlockedPackages.toList()
                                 payload["relinkBlockedDomains"] = relinkTarget.blockedDomains.toList()
                                 payload["relinkStudyModeBlockedPackages"] = relinkTarget.studyModeBlockedPackages.toList()
+                                payload["relinkCutSocialInternetPackages"] = relinkTarget.cutSocialInternetPackages.toList()
                                 payload["relinkDnsFilterEnabled"] = relinkTarget.dnsFilterEnabled
                                 payload["relinkBlockSocialWeb"] = relinkTarget.blockSocialWeb
                                 payload["relinkBlockAdultDomains"] = relinkTarget.blockAdultDomains
@@ -544,12 +545,16 @@ class FirebaseRepository(
                         isDeviceLocked = false,
                         studyModeEnabled = false,
                         studyModeBlockedPackages = if (hasRelinkTemplate) {
-                            (snapshot.get("relinkStudyModeBlockedPackages") as? List<*>)
-                                ?.mapNotNull { it as? String }?.toSet().orEmpty()
+                            parseCanonicalPackageSet(snapshot, "relinkStudyModeBlockedPackages")
                         } else {
                             emptySet()
                         },
                         cutAllSocialInternet = false,
+                        cutSocialInternetPackages = if (hasRelinkTemplate) {
+                            parseCanonicalPackageSet(snapshot, "relinkCutSocialInternetPackages")
+                        } else {
+                            emptySet()
+                        },
                         blockedPackages = if (hasRelinkTemplate) {
                             (snapshot.get("relinkBlockedPackages") as? List<*>)
                                 ?.mapNotNull { it as? String }?.toSet().orEmpty()
@@ -694,6 +699,7 @@ class FirebaseRepository(
             "studyModeEnabled" to false,
             "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
             "cutAllSocialInternet" to false,
+            "cutSocialInternetPackages" to policy.cutSocialInternetPackages.toList(),
             "blockedPackages" to policy.blockedPackages.toList(),
             "internetBlockedPackages" to policy.internetBlockedPackages.toList(),
             "emergencyUnlockedUntilMs" to 0L,
@@ -910,13 +916,44 @@ class FirebaseRepository(
         childDeviceId: String,
         enabled: Boolean,
         selectedPackages: Set<String>? = null
+    ): Result<Unit> = updatePackageToggleMode(
+        childDeviceId = childDeviceId,
+        enabledField = "studyModeEnabled",
+        packagesField = "studyModeBlockedPackages",
+        enabled = enabled,
+        selectedPackages = selectedPackages
+    )
+
+    suspend fun setCutAllSocialInternet(
+        childDeviceId: String,
+        enabled: Boolean,
+        selectedPackages: Set<String>? = null
+    ): Result<Unit> = updatePackageToggleMode(
+        childDeviceId = childDeviceId,
+        enabledField = "cutAllSocialInternet",
+        packagesField = "cutSocialInternetPackages",
+        enabled = enabled,
+        selectedPackages = selectedPackages,
+        ensureDnsOnEnable = true
+    )
+
+    private suspend fun updatePackageToggleMode(
+        childDeviceId: String,
+        enabledField: String,
+        packagesField: String,
+        enabled: Boolean,
+        selectedPackages: Set<String>?,
+        ensureDnsOnEnable: Boolean = false
     ): Result<Unit> {
         val fields = mutableMapOf<String, Any>(
-            "studyModeEnabled" to enabled,
+            enabledField to enabled,
             "updatedAt" to System.currentTimeMillis()
         )
+        if (ensureDnsOnEnable && enabled) {
+            fields["dnsFilterEnabled"] = true
+        }
         if (selectedPackages != null) {
-            fields["studyModeBlockedPackages"] = selectedPackages
+            fields[packagesField] = selectedPackages
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
                 .map { SocialAppCatalog.canonicalPackageFor(it) }
@@ -924,16 +961,6 @@ class FirebaseRepository(
                 .sorted()
         }
         return updateDeviceFields(childDeviceId, fields)
-    }
-
-    suspend fun setCutAllSocialInternet(childDeviceId: String, enabled: Boolean): Result<Unit> {
-        return updateDeviceFields(
-            childDeviceId,
-            mapOf(
-                "cutAllSocialInternet" to enabled,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        )
     }
 
     suspend fun setReelsLimit(childDeviceId: String, limit: Int): Result<Unit> {
@@ -2430,12 +2457,8 @@ class FirebaseRepository(
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
-        val studyBlockedList = (doc.get("studyModeBlockedPackages") as? List<*>)
-            ?.mapNotNull { it as? String }
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.map { SocialAppCatalog.canonicalPackageFor(it) }
-            ?.toSet() ?: emptySet()
+        val studyBlockedList = parseCanonicalPackageSet(doc, "studyModeBlockedPackages")
+        val cutSocialList = parseCanonicalPackageSet(doc, "cutSocialInternetPackages")
         val explicitSocialWeb = doc.getBoolean("blockSocialWebExplicit") ?: false
         val schedulesJson = doc.getString("schedulesJson").orEmpty()
 
@@ -2462,6 +2485,7 @@ class FirebaseRepository(
             blockSocialWeb = explicitSocialWeb && (doc.getBoolean("blockSocialWeb") ?: false),
             blockAdultDomains = doc.getBoolean("blockAdultDomains") ?: true,
             studyModeBlockedPackages = studyBlockedList,
+            cutSocialInternetPackages = cutSocialList,
             hideAppMode = HideAppMode.fromRaw(
                 raw = doc.getString("hideAppMode"),
                 fallbackHidden = doc.getBoolean("hideAppIcon") ?: false
@@ -2484,12 +2508,8 @@ class FirebaseRepository(
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
         val blockedDomainsList = (doc.get("blockedDomains") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
-        val studyBlockedList = (doc.get("studyModeBlockedPackages") as? List<*>)
-            ?.mapNotNull { it as? String }
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.map { SocialAppCatalog.canonicalPackageFor(it) }
-            ?.toSet() ?: emptySet()
+        val studyBlockedList = parseCanonicalPackageSet(doc, "studyModeBlockedPackages")
+        val cutSocialList = parseCanonicalPackageSet(doc, "cutSocialInternetPackages")
         val perAppReelsLimits = parseIntMapField(doc, "perAppReelsLimits")
         val rawTempUnlockUntilMs = parseLongMapField(doc, "perAppTempUnlockUntilMs")
         val tempUnlockGrants = parseStringMapField(doc, "perAppTempUnlockGrants")
@@ -2538,6 +2558,7 @@ class FirebaseRepository(
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
             studyModeBlockedPackages = studyBlockedList,
             cutAllSocialInternet = doc.getBoolean("cutAllSocialInternet") ?: false,
+            cutSocialInternetPackages = cutSocialList,
             blockedPackages = blockedList,
             internetBlockedPackages = internetBlockedList,
             emergencyUnlockedUntilMs = doc.getLong("emergencyUnlockedUntilMs") ?: 0L,
@@ -2661,6 +2682,15 @@ class FirebaseRepository(
             lastTelemetryAt = doc.getLong("lastTelemetryAt") ?: 0L,
             latestBonusRequest = latestBonusRequest
         )
+    }
+
+    private fun parseCanonicalPackageSet(doc: DocumentSnapshot, field: String): Set<String> {
+        return (doc.get(field) as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.map { SocialAppCatalog.canonicalPackageFor(it) }
+            ?.toSet() ?: emptySet()
     }
 
     private fun parseIntMapField(doc: DocumentSnapshot, field: String, maximum: Int = Int.MAX_VALUE): Map<String, Int> {

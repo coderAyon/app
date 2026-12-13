@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppNetworkUsageEntity::class,
         PendingSyncEventEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -133,6 +133,12 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE policies ADD COLUMN cutSocialInternetPackagesCsv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var personalInstance: GuardianDatabase? = null
 
@@ -162,7 +168,8 @@ abstract class GuardianDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()

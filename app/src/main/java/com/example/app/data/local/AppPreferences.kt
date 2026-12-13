@@ -723,6 +723,7 @@ class AppPreferences(context: Context) {
                 put("studyModeEnabled", p.studyModeEnabled)
                 put("studyModeBlockedPackagesCsv", p.studyModeBlockedPackages.sorted().joinToString(","))
                 put("cutAllSocialInternet", p.cutAllSocialInternet)
+                put("cutSocialInternetPackagesCsv", p.cutSocialInternetPackages.sorted().joinToString(","))
                 put("dnsFilterEnabled", p.dnsFilterEnabled)
                 put("blockSocialWeb", p.blockSocialWeb)
                 put("blockAdultDomains", p.blockAdultDomains)
@@ -817,6 +818,7 @@ class AppPreferences(context: Context) {
                     studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
                     studyModeBlockedPackages = decodeCsvSet(obj.optString("studyModeBlockedPackagesCsv")),
                     cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
+                    cutSocialInternetPackages = decodeCsvSet(obj.optString("cutSocialInternetPackagesCsv")),
                     blockedPackages = decodeCsvSet(obj.optString("blockedPackagesCsv")),
                     internetBlockedPackages = decodeCsvSet(obj.optString("internetBlockedPackagesCsv")),
                     dnsFilterEnabled = obj.optBoolean("dnsFilterEnabled", true),

@@ -57,6 +57,7 @@ data class PolicyEntity(
     val perAppTimeLimitsMinutesJson: String = "{}",
     val perAppTempUnlockUntilJson: String = "{}",
     val studyModeBlockedPackagesCsv: String = "",
+    val cutSocialInternetPackagesCsv: String = "",
     val updatedAt: Long
 ) {
     fun toDomain(): ChildDevicePolicy {
@@ -101,6 +102,7 @@ data class PolicyEntity(
             perAppTimeLimitsMinutes = IntMapCodec.decode(perAppTimeLimitsMinutesJson),
             perAppTempUnlockUntilMs = LongMapCodec.decode(perAppTempUnlockUntilJson),
             studyModeBlockedPackages = decodeSet(studyModeBlockedPackagesCsv),
+            cutSocialInternetPackages = decodeSet(cutSocialInternetPackagesCsv),
             updatedAt = updatedAt
         )
     }
@@ -151,6 +153,7 @@ data class PolicyEntity(
                 perAppTimeLimitsMinutesJson = IntMapCodec.encode(policy.perAppTimeLimitsMinutes),
                 perAppTempUnlockUntilJson = LongMapCodec.encode(policy.perAppTempUnlockUntilMs),
                 studyModeBlockedPackagesCsv = encodeSet(policy.studyModeBlockedPackages),
+                cutSocialInternetPackagesCsv = encodeSet(policy.cutSocialInternetPackages),
                 updatedAt = policy.updatedAt
             )
         }

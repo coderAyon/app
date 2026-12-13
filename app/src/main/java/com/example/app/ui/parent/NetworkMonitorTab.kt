@@ -121,6 +121,9 @@ fun NetworkMonitorTab(
     val appLocks = remember(policy.blockedPackages) {
         SocialAppCatalog.expandWithAliases(policy.blockedPackages)
     }
+    val cutSocialBlocked = remember(policy.cutAllSocialInternet, policy.cutSocialInternetPackages) {
+        policy.effectiveCutSocialInternetPackages()
+    }
     val installedCanonical = remember(child.installedApps) {
         child.installedApps.keys.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
     }
@@ -445,8 +448,8 @@ fun NetworkMonitorTab(
             val socialApp = SocialAppCatalog.findByPackage(app.packageName)
             val isExplicitlyBlocked = canonicalPkg in expandedInternetBlocked ||
                 app.packageName in expandedInternetBlocked
-            val isMonitoredSocial = socialApp != null || SocialAppCatalog.isSocialPackage(app.packageName)
-            val forcedByCutAll = isMonitoredSocial && policy.cutAllSocialInternet
+            val forcedByCutAll = policy.cutAllSocialInternet &&
+                (canonicalPkg in cutSocialBlocked || app.packageName in cutSocialBlocked)
             val isConfiguredBlocked = isExplicitlyBlocked || forcedByCutAll
             val isEffectiveBlocked = policy.dnsFilterEnabled && isConfiguredBlocked
             val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.5f) else SlateBorder
@@ -546,11 +549,10 @@ fun NetworkMonitorTab(
     val appForDetails = statsList.firstOrNull { it.packageName == inspectedPackage }
     if (appForDetails != null) {
         val canonicalPkg = SocialAppCatalog.canonicalPackageFor(appForDetails.packageName)
-        val socialApp = SocialAppCatalog.findByPackage(appForDetails.packageName)
         val isExplicitlyBlocked = canonicalPkg in expandedInternetBlocked ||
             appForDetails.packageName in expandedInternetBlocked
-        val isMonitoredSocial = socialApp != null || SocialAppCatalog.isSocialPackage(appForDetails.packageName)
-        val forcedByCutAll = isMonitoredSocial && policy.cutAllSocialInternet
+        val forcedByCutAll = policy.cutAllSocialInternet &&
+            (canonicalPkg in cutSocialBlocked || appForDetails.packageName in cutSocialBlocked)
         val isConfiguredBlocked = isExplicitlyBlocked || forcedByCutAll
 
         AppDataUsageSheet(

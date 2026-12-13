@@ -531,9 +531,18 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             if (enabled) warnIfProtectionPaused("Study Mode")
                             change { it.copy(studyModeEnabled = enabled, studyModeBlockedPackages = apps ?: it.studyModeBlockedPackages) }
                         },
-                        onToggleCutAllSocialInternet = { enabled ->
-                            if (enabled) warnIfProtectionPaused("Cut Social Internet")
-                            change { it.copy(cutAllSocialInternet = enabled) }
+                        onToggleCutAllSocialInternet = { enabled, apps ->
+                            if (enabled) {
+                                warnIfProtectionPaused("Cut Social Internet")
+                                VpnService.prepare(context)?.let(::openSettings)
+                            }
+                            change {
+                                it.copy(
+                                    cutAllSocialInternet = enabled,
+                                    cutSocialInternetPackages = apps ?: it.cutSocialInternetPackages,
+                                    dnsFilterEnabled = if (enabled) true else it.dnsFilterEnabled
+                                )
+                            }
                         },
                         onToggleSafeBrowsing = { enabled ->
                             if (enabled) {
@@ -556,6 +565,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         onToggleBlockPowerMenu = { enabled -> change { it.copy(blockPowerMenu = enabled) } },
                         isVpnReady = vpnReady,
                         onRequestVpnPermission = { VpnService.prepare(context)?.let(::openSettings) },
+                        isParentTamperGuardReady = accessibilityReady && usageAccessReady && overlayReady && adminReady,
                         onOpenParentTamperGuard = { settingsOpen = true },
                         onOpenSchedules = { schedulesOpen = true },
                         bottomContentPadding = bottomPadding

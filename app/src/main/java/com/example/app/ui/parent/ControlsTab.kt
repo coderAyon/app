@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -120,7 +121,7 @@ fun ControlsTab(
     child: ChildDeviceDashboardState,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
-    onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onToggleCutAllSocialInternet: (Boolean, Set<String>?) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
@@ -135,6 +136,8 @@ fun ControlsTab(
     val policy = child.policy
     var showStudyModeSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     var showStudyModePicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var showCutSocialSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var showCutSocialPicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     var showDoomscrollDialog by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
     val enabledSchedules = policy.schedules.count { it.enabled }
@@ -203,16 +206,30 @@ fun ControlsTab(
             ControlToggleTile(
                 title = "Cut Social Internet",
                 subtitle = when {
-                    !policy.cutAllSocialInternet -> "Off"
-                    policy.dnsFilterEnabled -> "Blocked"
-                    else -> "Paused"
+                    !policy.cutAllSocialInternet && policy.cutSocialInternetPackages.isNotEmpty() ->
+                        "${policy.cutSocialInternetPackages.size} apps selected"
+                    !policy.cutAllSocialInternet ->
+                        "Off"
+                    policy.dnsFilterEnabled && policy.cutSocialInternetPackages.isNotEmpty() ->
+                        "${policy.cutSocialInternetPackages.size} apps blocked"
+                    policy.dnsFilterEnabled ->
+                        "All social blocked"
+                    else ->
+                        "Paused"
                 },
                 icon = Icons.Rounded.PublicOff,
                 checked = policy.cutAllSocialInternet,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
                 iconTintOverride = if (policy.cutAllSocialInternet) AmberWarn else ElectricIndigo,
-                onCheckedChange = onToggleCutAllSocialInternet
+                onRowClick = { showCutSocialSheet = true },
+                onCheckedChange = { enable ->
+                    if (enable) {
+                        showCutSocialSheet = true
+                    } else {
+                        onToggleCutAllSocialInternet(false, null)
+                    }
+                }
             )
 
             ControlToggleTile(
@@ -427,9 +444,19 @@ fun ControlsTab(
     }
 
     if (showStudyModeSheet) {
-        StudyModeOverviewSheet(
+        ModeOverviewSheet(
+            title = "Study Mode",
+            headline = "Select apps to pause",
+            description = if (policy.studyModeEnabled) {
+                "Study Mode is active (${policy.studyModeBlockedPackages.size} apps paused)"
+            } else {
+                "Choose distracting apps to pause during Study Mode"
+            },
+            icon = Icons.AutoMirrored.Rounded.MenuBook,
             isCurrentlyEnabled = policy.studyModeEnabled,
             selectedCount = policy.studyModeBlockedPackages.size,
+            startLabel = "Start Study Mode",
+            turnOffLabel = "Turn Off Study Mode",
             onDismiss = { showStudyModeSheet = false },
             onTurnOff = {
                 showStudyModeSheet = false
@@ -449,10 +476,15 @@ fun ControlsTab(
     }
 
     if (showStudyModePicker) {
-        StudyModeAppPickerDialog(
+        AppSelectionGridDialog(
+            title = "Study Mode App Lock",
+            subtitlePrefix = "Tap apps to block during Study Mode",
+            quickSelectLabel = "Distracting",
+            quickSelectPredicate = ::isStudyDistractingApp,
             child = child,
             isCurrentlyEnabled = policy.studyModeEnabled,
             initialSelection = policy.studyModeBlockedPackages,
+            fallbackEnabledSelection = child.policy.effectiveStudyModeBlockedPackages(),
             onDismiss = { showStudyModePicker = false },
             onTurnOff = {
                 showStudyModePicker = false
@@ -461,6 +493,63 @@ fun ControlsTab(
             onConfirmSelection = { selected ->
                 showStudyModePicker = false
                 onToggleStudyMode(true, selected)
+            }
+        )
+    }
+
+    if (showCutSocialSheet) {
+        ModeOverviewSheet(
+            title = "Cut Social Internet",
+            headline = "Select apps to cut internet",
+            description = when {
+                policy.cutAllSocialInternet && policy.cutSocialInternetPackages.isNotEmpty() ->
+                    "Internet cut for ${policy.cutSocialInternetPackages.size} selected apps"
+                policy.cutAllSocialInternet ->
+                    "Internet cut for all social apps"
+                else ->
+                    "Choose specific social or browser apps to block internet access"
+            },
+            icon = Icons.Rounded.PublicOff,
+            isCurrentlyEnabled = policy.cutAllSocialInternet,
+            selectedCount = policy.cutSocialInternetPackages.size,
+            startLabel = "Cut Internet",
+            turnOffLabel = "Restore Social Internet",
+            onDismiss = { showCutSocialSheet = false },
+            onTurnOff = {
+                showCutSocialSheet = false
+                onToggleCutAllSocialInternet(false, null)
+            },
+            onStartSaved = if (policy.cutSocialInternetPackages.isNotEmpty() && !policy.cutAllSocialInternet) {
+                {
+                    showCutSocialSheet = false
+                    onToggleCutAllSocialInternet(true, policy.cutSocialInternetPackages)
+                }
+            } else null,
+            onOpenPicker = {
+                showCutSocialSheet = false
+                showCutSocialPicker = true
+            }
+        )
+    }
+
+    if (showCutSocialPicker) {
+        AppSelectionGridDialog(
+            title = "Cut Social Internet",
+            subtitlePrefix = "Tap apps to cut internet",
+            quickSelectLabel = "All Social",
+            quickSelectPredicate = { row -> SocialAppCatalog.isSocialPackage(row.packageName) || !row.isGame && row.countsReels },
+            child = child,
+            isCurrentlyEnabled = policy.cutAllSocialInternet,
+            initialSelection = policy.cutSocialInternetPackages,
+            fallbackEnabledSelection = child.policy.effectiveCutSocialInternetPackages(),
+            onDismiss = { showCutSocialPicker = false },
+            onTurnOff = {
+                showCutSocialPicker = false
+                onToggleCutAllSocialInternet(false, null)
+            },
+            onConfirmSelection = { selected ->
+                showCutSocialPicker = false
+                onToggleCutAllSocialInternet(true, selected)
             }
         )
     }
@@ -620,9 +709,15 @@ private fun ControlToggleTile(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StudyModeOverviewSheet(
+private fun ModeOverviewSheet(
+    title: String,
+    headline: String,
+    description: String,
+    icon: ImageVector,
     isCurrentlyEnabled: Boolean,
     selectedCount: Int,
+    startLabel: String,
+    turnOffLabel: String,
     onDismiss: () -> Unit,
     onTurnOff: () -> Unit,
     onStartSaved: (() -> Unit)? = null,
@@ -649,7 +744,7 @@ private fun StudyModeOverviewSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Study Mode",
+                    text = title,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
@@ -677,7 +772,7 @@ private fun StudyModeOverviewSheet(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = ElectricIndigo,
                     modifier = Modifier.size(44.dp)
@@ -689,18 +784,14 @@ private fun StudyModeOverviewSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Select apps to pause",
+                    text = headline,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = if (isCurrentlyEnabled) {
-                        "Study Mode is active ($selectedCount distracting apps paused)"
-                    } else {
-                        "Choose distracting apps to pause during Study Mode"
-                    },
+                    text = description,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -716,7 +807,7 @@ private fun StudyModeOverviewSheet(
                         .fillMaxWidth()
                         .height(50.dp)
                 ) {
-                    Text("Start Study Mode ($selectedCount apps)", fontWeight = FontWeight.Bold)
+                    Text("$startLabel ($selectedCount apps)", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onOpenPicker,
@@ -762,7 +853,7 @@ private fun StudyModeOverviewSheet(
                     border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Turn Off Study Mode", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                    Text(turnOffLabel, color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -787,10 +878,15 @@ private fun isStudyDistractingApp(row: AppControlRow): Boolean {
 }
 
 @Composable
-internal fun StudyModeAppPickerDialog(
+internal fun AppSelectionGridDialog(
+    title: String,
+    subtitlePrefix: String,
+    quickSelectLabel: String,
+    quickSelectPredicate: (AppControlRow) -> Boolean,
     child: ChildDeviceDashboardState,
     isCurrentlyEnabled: Boolean,
     initialSelection: Set<String>,
+    fallbackEnabledSelection: Set<String>,
     onDismiss: () -> Unit,
     onTurnOff: () -> Unit,
     onConfirmSelection: (Set<String>) -> Unit
@@ -800,10 +896,9 @@ internal fun StudyModeAppPickerDialog(
     val rawCandidates = remember(child.installedApps, child.installedGamePackages) {
         installedAppControlRows(child)
     }
-    var selectedPackages by remember(child.policy.childDeviceId) {
+    var selectedPackages by remember(child.policy.childDeviceId, title) {
         val initialPackages = if (isCurrentlyEnabled && initialSelection.isEmpty()) {
-            val locked = child.policy.effectiveStudyModeBlockedPackages()
-            rawCandidates.map { it.packageName }.filter { it in locked }.toSet()
+            rawCandidates.map { it.packageName }.filter { it in fallbackEnabledSelection }.toSet()
         } else {
             initialSelection.map(SocialAppCatalog::canonicalPackageFor).toSet()
         }
@@ -855,28 +950,28 @@ internal fun StudyModeAppPickerDialog(
             border = BorderStroke(1.dp, SlateBorder),
             shadowElevation = 8.dp,
             modifier = Modifier
-                .fillMaxWidth(0.93f)
-                .widthIn(max = 440.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 420.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "Study Mode App Lock",
-                            style = MaterialTheme.typography.titleLarge,
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tap apps to block during Study Mode (${selectedPackages.size} selected)",
+                            text = "$subtitlePrefix (${selectedPackages.size} selected)",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
                     }
                 }
@@ -884,9 +979,9 @@ internal fun StudyModeAppPickerDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search apps...") },
+                    placeholder = { Text("Search apps...", fontSize = 13.sp) },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -918,24 +1013,27 @@ internal fun StudyModeAppPickerDialog(
                         FilterChip(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
-                            label = { Text(filter.label, maxLines = 1, fontSize = 12.sp) },
+                            label = { Text(filter.label, maxLines = 1, fontSize = 11.5.sp) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ElectricIndigo,
                                 selectedLabelColor = Color.White
-                            )
+                            ),
+                            modifier = Modifier.height(32.dp)
                         )
                     }
                     FilterChip(
                         selected = false,
                         onClick = {
-                            selectedPackages = candidates.filter(::isStudyDistractingApp).map { it.packageName }.toSet()
+                            selectedPackages = candidates.filter(quickSelectPredicate).map { it.packageName }.toSet()
                         },
-                        label = { Text("Distracting", maxLines = 1, fontSize = 12.sp) }
+                        label = { Text(quickSelectLabel, maxLines = 1, fontSize = 11.5.sp) },
+                        modifier = Modifier.height(32.dp)
                     )
                     FilterChip(
                         selected = false,
                         onClick = { selectedPackages = emptySet() },
-                        label = { Text("Clear", maxLines = 1, fontSize = 12.sp) }
+                        label = { Text("Clear", maxLines = 1, fontSize = 11.5.sp) },
+                        modifier = Modifier.height(32.dp)
                     )
                 }
 
@@ -951,27 +1049,22 @@ internal fun StudyModeAppPickerDialog(
                         modifier = Modifier.padding(vertical = 18.dp, horizontal = 4.dp)
                     )
                 } else {
+                    // Compact 3-row viewport (fourth row requires scrolling) without gray tile boxes.
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 310.dp)
+                            .heightIn(max = 216.dp)
                     ) {
                         gridItems(items = filtered, key = { it.packageName }) { app ->
                             val isChecked = app.packageName in selectedPackages
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isChecked) IndigoTintBg else MidnightSlate,
-                                border = BorderStroke(
-                                    width = if (isChecked) 1.5.dp else 1.dp,
-                                    color = if (isChecked) ElectricIndigo else SlateBorder
-                                ),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .toggleable(value = isChecked, role = Role.Checkbox) { checked ->
                                         selectedPackages = if (checked) {
                                             selectedPackages + app.packageName
@@ -979,27 +1072,28 @@ internal fun StudyModeAppPickerDialog(
                                             selectedPackages - app.packageName
                                         }
                                     }
+                                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                Box(contentAlignment = Alignment.TopEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .then(
+                                                if (isChecked) {
+                                                    Modifier.border(2.dp, ElectricIndigo, RoundedCornerShape(13.dp))
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         ManagedAppIcon(
                                             packageName = app.packageName,
                                             size = 42.dp,
                                             syncedIcon = child.installedAppIcons[app.packageName]
-                                        )
-                                        Text(
-                                            text = app.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isChecked) ElectricIndigo else TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
                                         )
                                     }
                                     if (isChecked) {
@@ -1008,12 +1102,22 @@ internal fun StudyModeAppPickerDialog(
                                             contentDescription = "Selected",
                                             tint = ElectricIndigo,
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
                                                 .size(16.dp)
                                                 .background(SlateCard, CircleShape)
                                         )
                                     }
                                 }
+                                Text(
+                                    text = app.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isChecked) ElectricIndigo else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }

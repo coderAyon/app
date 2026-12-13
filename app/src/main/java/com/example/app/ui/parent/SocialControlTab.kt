@@ -190,10 +190,6 @@ fun SocialControlTab(
         if (query.isEmpty()) regular - popular.toSet()
         else regular.filter { it.name.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
     }
-    val networkBytes = remember(child.appNetworkStats) {
-        child.appNetworkStats.groupingBy { SocialAppCatalog.canonicalPackageFor(it.packageName) }
-            .fold(0L) { total, usage -> total + usage.totalBytes }
-    }
     val blockedPackages = remember(policy.blockedPackages) {
         policy.blockedPackages.mapTo(mutableSetOf(), SocialAppCatalog::canonicalPackageFor)
     }
@@ -205,7 +201,6 @@ fun SocialControlTab(
         AppControlCard(
             app = app,
             syncedIcon = child.installedAppIcons[pkg],
-            dataBytes = networkBytes[pkg] ?: 0L,
             usage = child.socialAppUsageMs[pkg] ?: 0L,
             count = child.perAppReelsCount[pkg] ?: 0,
             limit = limits[pkg],
@@ -424,7 +419,6 @@ private fun AppShortcut(
 private fun AppControlCard(
     app: AppControlRow,
     syncedIcon: String?,
-    dataBytes: Long,
     usage: Long,
     count: Int,
     limit: Int?,
@@ -457,9 +451,6 @@ private fun AppControlCard(
         else -> null
     }
     val hasActiveRule = rightBadgeText != null
-    val data = remember(dataBytes, app.isGame) {
-        if (dataBytes > 0L && !app.isGame) " · ${Formatters.formatBytes(dataBytes)}" else ""
-    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = SlateCard,
@@ -483,7 +474,7 @@ private fun AppControlCard(
                 ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
                 Column(Modifier.weight(1f)) {
                     Text(app.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${app.category} · ${Formatters.formatDurationMs(usage)}$data", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("${app.category} · ${Formatters.formatDurationMs(usage)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     if (limitText != null) {
                         Text(limitText, style = MaterialTheme.typography.labelSmall,
                             color = if (explicitlyLocked || studyLocked || reached) CrimsonAlert else ElectricIndigo)

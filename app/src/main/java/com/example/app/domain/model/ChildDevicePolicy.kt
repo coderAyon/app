@@ -129,6 +129,7 @@ data class ChildDevicePolicy(
     val studyModeEnabled: Boolean = false,
     val studyModeBlockedPackages: Set<String> = emptySet(),
     val cutAllSocialInternet: Boolean = false,
+    val cutSocialInternetPackages: Set<String> = emptySet(),
     val blockedPackages: Set<String> = emptySet(),
     val internetBlockedPackages: Set<String> = emptySet(),
     val emergencyUnlockedUntilMs: Long = 0L,
@@ -280,15 +281,20 @@ data class ChildDevicePolicy(
         return if (tempUnlocked.isEmpty()) combined else combined - tempUnlocked
     }
 
+    fun effectiveCutSocialInternetPackages(): Set<String> {
+        if (!cutAllSocialInternet) return emptySet()
+        return if (cutSocialInternetPackages.isEmpty()) {
+            SocialAppCatalog.allTrackedPackagesIncludingAliases()
+        } else {
+            SocialAppCatalog.expandWithAliases(cutSocialInternetPackages)
+        }
+    }
+
     fun effectiveInternetBlockedPackages(): Set<String> {
         if (!dnsFilterEnabled) return emptySet()
 
         val base = SocialAppCatalog.expandWithAliases(internetBlockedPackages)
-        return if (cutAllSocialInternet) {
-            base + SocialAppCatalog.allTrackedPackagesIncludingAliases()
-        } else {
-            base
-        }
+        return base + effectiveCutSocialInternetPackages()
     }
 
     fun reelsBlockedWebDomains(dailyReelsCount: Int, perAppReelsCount: Map<String, Int>): Set<String> {
@@ -327,10 +333,11 @@ data class ChildDevicePolicy(
 
         val studyActive = studyModeEnabled || scheduleStudyActive
         val forceAllSocialByStudy = studyActive && studyModeBlockedPackages.isEmpty()
+        val cutSocialAllMode = cutAllSocialInternet && cutSocialInternetPackages.isEmpty()
 
-        if (cutAllSocialInternet || forceAllSocialByStudy) {
+        if (cutSocialAllMode || forceAllSocialByStudy) {
             val internetBlocked = effectiveInternetBlockedPackages()
-            val tempUnlockedDomains = if (forceAllSocialByStudy && !cutAllSocialInternet && !isGlobalReelsLimitExceeded(dailyReelsCount)) {
+            val tempUnlockedDomains = if (forceAllSocialByStudy && !cutSocialAllMode && !isGlobalReelsLimitExceeded(dailyReelsCount)) {
                 activeTempUnlockedPackages(nowMs)
                     .filter { pkg ->
                         pkg !in internetBlocked &&
@@ -486,6 +493,7 @@ data class ChildDeviceCatalogEntry(
     val blockSocialWeb: Boolean = false,
     val blockAdultDomains: Boolean = true,
     val studyModeBlockedPackages: Set<String> = emptySet(),
+    val cutSocialInternetPackages: Set<String> = emptySet(),
     val hideAppMode: HideAppMode = HideAppMode.VISIBLE,
     val doomscrollGuardEnabled: Boolean = true,
     val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,

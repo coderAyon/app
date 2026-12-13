@@ -207,7 +207,7 @@ fun ParentDashboardScreen(
     onClearAllAlerts: () -> Unit = {},
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
-    onToggleCutAllSocialInternet: (Boolean) -> Unit,
+    onToggleCutAllSocialInternet: (Boolean, Set<String>?) -> Unit,
     onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onApplyReelsLimit: (Int) -> Unit,
     onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
@@ -654,9 +654,9 @@ fun ParentDashboardScreen(
                                         notifyIfChildProtectionOff(enabled)
                                         onToggleStudyMode(enabled, apps)
                                     },
-                                    onToggleCutAllSocialInternet = { cut ->
+                                    onToggleCutAllSocialInternet = { cut, apps ->
                                         notifyIfChildProtectionOff(cut)
-                                        onToggleCutAllSocialInternet(cut)
+                                        onToggleCutAllSocialInternet(cut, apps)
                                     },
                                     onToggleSafeBrowsing = { enabled ->
                                         notifyIfChildProtectionOff(enabled)

@@ -1322,12 +1322,19 @@ class ParentViewModel(
         }
     }
 
-    fun setCutAllSocialInternet(enabled: Boolean) {
+    fun setCutAllSocialInternet(enabled: Boolean, selectedPackages: Set<String>? = null) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
-            firebaseRepository.setCutAllSocialInternet(child.policy.childDeviceId, enabled)
+            firebaseRepository.setCutAllSocialInternet(child.policy.childDeviceId, enabled, selectedPackages)
                 .onSuccess {
-                    showBanner(if (enabled) "All social media internet cut" else "Social internet restored")
+                    val count = selectedPackages?.size ?: child.policy.cutSocialInternetPackages.size
+                    showBanner(
+                        when {
+                            !enabled -> "Social internet restored"
+                            count > 0 -> "Social internet cut ($count app rule(s))"
+                            else -> "All social media internet cut"
+                        }
+                    )
                 }
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to update social internet") }
         }

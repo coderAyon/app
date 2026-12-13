@@ -128,4 +128,27 @@ class AppControlPolicyTest {
         assertFalse(limit.appliesAt(9_999L))
         assertTrue(limit.appliesAt(10_000L))
     }
+
+    @Test
+    fun customCutSocialInternetOnlyCutsSelectedAppsWhenSpecified() {
+        val fb = "com.facebook.katana"
+        val ig = "com.instagram.android"
+        val customPolicy = ChildDevicePolicy(
+            dnsFilterEnabled = true,
+            cutAllSocialInternet = true,
+            cutSocialInternetPackages = setOf(fb)
+        )
+        val blockedPackages = customPolicy.effectiveInternetBlockedPackages()
+        assertTrue(fb in blockedPackages)
+        assertTrue("com.facebook.lite" in blockedPackages)
+        assertFalse(ig in blockedPackages)
+
+        val domains = customPolicy.effectiveBlockedDomains()
+        assertTrue("facebook.com" in domains)
+        assertFalse("instagram.com" in domains)
+
+        val allSocialPolicy = customPolicy.copy(cutSocialInternetPackages = emptySet())
+        assertTrue(ig in allSocialPolicy.effectiveInternetBlockedPackages())
+        assertTrue("instagram.com" in allSocialPolicy.effectiveBlockedDomains())
+    }
 }
