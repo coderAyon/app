@@ -82,6 +82,7 @@ import com.example.app.ui.components.ManagedAppIcon
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
+import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
@@ -328,6 +329,11 @@ fun SocialControlTab(
             currentUsage = currentUsage,
             initialValue = initialValue,
             globalLimit = policy.reelsLimit.takeIf { editing.countsReels && policy.hasGlobalReelsLimit() },
+            isAppLocked = pkg in blockedPackages,
+            onToggleAppLock = { locked ->
+                editingPackage = null
+                onToggleAppLock(pkg, locked)
+            },
             onDismiss = { editingPackage = null },
             onSave = { value ->
                 editingPackage = null
@@ -436,11 +442,37 @@ private fun AppControlCard(
         limit != null -> "Daily limit · $limit min"
         else -> null
     }
+    val rightBadgeText = when {
+        explicitlyLocked -> "Locked"
+        studyLocked -> "Study Lock"
+        app.countsReels && limit != null -> {
+            val remaining = (limit - count).coerceAtLeast(0)
+            if (reached) "0 left · Hit" else "$remaining left"
+        }
+        !app.countsReels && limit != null -> {
+            val usedMin = (usage / 60_000L).toInt()
+            val leftMin = (limit - usedMin).coerceAtLeast(0)
+            if (reached) "0m left" else "${leftMin}m left"
+        }
+        else -> null
+    }
+    val hasActiveRule = rightBadgeText != null
     val data = remember(dataBytes, app.isGame) {
         if (dataBytes > 0L && !app.isGame) " · ${Formatters.formatBytes(dataBytes)}" else ""
     }
-    Surface(shape = RoundedCornerShape(16.dp), color = SlateCard, border = BorderStroke(1.dp, SlateBorder)) {
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SlateCard,
+        border = BorderStroke(
+            width = if (hasActiveRule) 1.25.dp else 1.dp,
+            color = if (hasActiveRule) {
+                CrimsonAlert.copy(alpha = if (explicitlyLocked || studyLocked || reached) 0.58f else 0.38f)
+            } else {
+                SlateBorder
+            }
+        )
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                     .clickable(onClickLabel = if (app.countsReels) "Edit Reels limit" else "Edit time limit", onClick = onEdit)
@@ -455,6 +487,21 @@ private fun AppControlCard(
                     if (limitText != null) {
                         Text(limitText, style = MaterialTheme.typography.labelSmall,
                             color = if (explicitlyLocked || studyLocked || reached) CrimsonAlert else ElectricIndigo)
+                    }
+                }
+                if (rightBadgeText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = CrimsonBg,
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = rightBadgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CrimsonAlert,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
@@ -479,6 +526,8 @@ private fun AppLimitSheet(
     currentUsage: String,
     initialValue: Int?,
     globalLimit: Int?,
+    isAppLocked: Boolean = false,
+    onToggleAppLock: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (Int?) -> Unit
 ) {
@@ -533,6 +582,25 @@ private fun AppLimitSheet(
             if (initialValue != null) {
                 TextButton(modifier = Modifier.align(Alignment.CenterHorizontally), onClick = { onSave(null) }) {
                     Text("Remove limit")
+                }
+            }
+            if (onToggleAppLock != null) {
+                HorizontalDivider(color = SlateBorder)
+                TextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onToggleAppLock(!isAppLocked) }
+                ) {
+                    Icon(
+                        imageVector = if (isAppLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = if (isAppLocked) ElectricIndigo else CrimsonAlert,
+                        modifier = Modifier.padding(end = 6.dp).size(18.dp)
+                    )
+                    Text(
+                        text = if (isAppLocked) "Unlock ${app.name}" else "Lock ${app.name} right now",
+                        color = if (isAppLocked) ElectricIndigo else CrimsonAlert,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

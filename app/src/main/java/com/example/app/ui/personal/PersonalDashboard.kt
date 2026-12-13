@@ -11,6 +11,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -272,7 +277,22 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var activeApp by remember { mutableStateOf("Idle") }
+    var batteryStatus by remember(context) {
+        mutableStateOf(GuardianForegroundService.readDeviceBatteryStatus(context))
+    }
+    var protectionNotice by remember { mutableStateOf<String?>(null) }
     var network by remember { mutableStateOf<List<AppNetworkStats>>(emptyList()) }
+    LaunchedEffect(protectionNotice) {
+        if (protectionNotice != null) {
+            delay(4_500L)
+            protectionNotice = null
+        }
+    }
+    fun warnIfProtectionPaused(featureName: String) {
+        if (policy.protectionEnabled) return
+        protectionNotice = "Protection is OFF. Please turn on Protection for $featureName."
+        Toast.makeText(context, "Please turn on Protection", Toast.LENGTH_SHORT).show()
+    }
     var todayKey by remember { mutableStateOf(AppPreferences.todayDateKey()) }
     val dailyFlow = remember(db, todayKey) { db.dailyUsageDao().observeByDate(todayKey) }
     val daily by dailyFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -302,7 +322,21 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { context.unregisterReceiver(receiver) }
+        val batteryReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                batteryStatus = GuardianForegroundService.readDeviceBatteryStatus(context, intent)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            batteryReceiver,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose {
+            context.unregisterReceiver(receiver)
+            runCatching { context.unregisterReceiver(batteryReceiver) }
+        }
     }
     LaunchedEffect(db, inventoryRevision) {
         if (inventoryRevision > 0) delay(350)
@@ -313,6 +347,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     LaunchedEffect(db) {
         while (true) {
             todayKey = AppPreferences.todayDateKey()
+            batteryStatus = GuardianForegroundService.readDeviceBatteryStatus(context)
             withContext(Dispatchers.IO) {
                 runCatching { container.usageStatsCollector.collectTodayScreenTime() }
             }.getOrNull()?.let { screen ->
@@ -334,10 +369,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
     }
     val totalUsageMs = remember(usage) { usage.values.sum() }
-    val dashboard = remember(policy, activeApp, daily, inventory, totalUsageMs, usage, network) {
+    val dashboard = remember(policy, activeApp, batteryStatus, daily, inventory, totalUsageMs, usage, network) {
         ChildDeviceDashboardState(
             policy = policy,
-            presence = ChildPresence(online = true, activeAppName = activeApp),
+            presence = ChildPresence(
+                online = true,
+                batteryLevel = batteryStatus.first,
+                isCharging = batteryStatus.second,
+                activeAppName = activeApp
+            ),
             dailyReelsCount = daily?.dailyReelsCount ?: 0,
             perAppReelsCount = daily?.perAppReelsMap().orEmpty(),
             installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
@@ -354,6 +394,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 WellbeingScorer.computeScore(it.dailyReelsCount, policy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
         }
     }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize().background(SlateCard).safeDrawingPadding(),
         containerColor = SlateCard,
@@ -418,16 +459,35 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     1 -> ControlsTab(
                         child = dashboard,
                         onToggleDeviceLock = { lock ->
-                            if (lock && !Settings.canDrawOverlays(context)) settingsOpen = true
-                            else change { it.copy(isDeviceLocked = lock, emergencyUnlockedUntilMs = 0L, lockUpdatedAt = System.currentTimeMillis()) }
+                            if (lock && !Settings.canDrawOverlays(context)) {
+                                settingsOpen = true
+                            } else {
+                                if (lock) warnIfProtectionPaused("Phone Lock")
+                                change { it.copy(isDeviceLocked = lock, emergencyUnlockedUntilMs = 0L, lockUpdatedAt = System.currentTimeMillis()) }
+                            }
                         },
-                        onToggleStudyMode = { enabled, apps -> change { it.copy(studyModeEnabled = enabled, studyModeBlockedPackages = apps ?: it.studyModeBlockedPackages) } },
-                        onToggleCutAllSocialInternet = { enabled -> change { it.copy(cutAllSocialInternet = enabled) } },
-                        onToggleSafeBrowsing = { enabled -> change { it.copy(dnsFilterEnabled = enabled, blockAdultDomains = enabled) } },
-                        onToggleDoomscrollGuard = { enabled, limit -> change {
-                            it.copy(doomscrollGuardEnabled = enabled, doomscrollReelsThreshold = limit ?: it.doomscrollReelsThreshold,
-                                mindfulBreakUntilMs = if (enabled) it.mindfulBreakUntilMs else 0L)
-                        } },
+                        onToggleStudyMode = { enabled, apps ->
+                            if (enabled) warnIfProtectionPaused("Study Mode")
+                            change { it.copy(studyModeEnabled = enabled, studyModeBlockedPackages = apps ?: it.studyModeBlockedPackages) }
+                        },
+                        onToggleCutAllSocialInternet = { enabled ->
+                            if (enabled) warnIfProtectionPaused("Cut Social Internet")
+                            change { it.copy(cutAllSocialInternet = enabled) }
+                        },
+                        onToggleSafeBrowsing = { enabled ->
+                            if (enabled) {
+                                warnIfProtectionPaused("Safe Browsing")
+                                VpnService.prepare(context)?.let(::openSettings)
+                            }
+                            change { it.copy(dnsFilterEnabled = enabled, blockAdultDomains = enabled) }
+                        },
+                        onToggleDoomscrollGuard = { enabled, limit ->
+                            if (enabled) warnIfProtectionPaused("Doomscroll Guard")
+                            change {
+                                it.copy(doomscrollGuardEnabled = enabled, doomscrollReelsThreshold = limit ?: it.doomscrollReelsThreshold,
+                                    mindfulBreakUntilMs = if (enabled) it.mindfulBreakUntilMs else 0L)
+                            }
+                        },
                         onToggleRequirePinAfterBoot = { enabled ->
                             if (enabled && !Settings.canDrawOverlays(context)) settingsOpen = true
                             else change { it.copy(requirePinAfterBoot = enabled) }
@@ -442,8 +502,14 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         { pkg, limit ->
                             saveReelsLimit(limit != null) { it.copy(perAppReelsLimits = it.perAppReelsLimits.withLimit(pkg, limit)) }
                         },
-                        { pkg, limit -> change { it.copy(perAppTimeLimitsMinutes = it.perAppTimeLimitsMinutes.withLimit(pkg, limit)) } },
-                        { pkg, blocked -> change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) } },
+                        { pkg, limit ->
+                            if (limit != null) warnIfProtectionPaused("App Limit")
+                            change { it.copy(perAppTimeLimitsMinutes = it.perAppTimeLimitsMinutes.withLimit(pkg, limit)) }
+                        },
+                        { pkg, blocked ->
+                            if (blocked) warnIfProtectionPaused("App Lock")
+                            change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) }
+                        },
                         bottomContentPadding = bottomPadding,
                         reelsNotice = when {
                             !hasReelsLimit && !floatingCounterEnabled -> null
@@ -474,12 +540,24 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     )
                     3 -> NetworkMonitorTab(
                         child = dashboard,
-                        onToggleAppLock = { pkg, blocked -> change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) } },
-                        onToggleInternetKillSwitch = { pkg, cut -> change { it.copy(internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut)) } },
-                        onUpdateDnsShield = { enabled, social, adult -> change {
-                            it.copy(dnsFilterEnabled = enabled ?: it.dnsFilterEnabled,
-                                blockSocialWeb = social ?: it.blockSocialWeb, blockAdultDomains = adult ?: it.blockAdultDomains)
-                        } },
+                        onToggleAppLock = { pkg, blocked ->
+                            if (blocked) warnIfProtectionPaused("App Lock")
+                            change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) }
+                        },
+                        onToggleInternetKillSwitch = { pkg, cut ->
+                            if (cut) warnIfProtectionPaused("Internet Block")
+                            change { it.copy(internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut)) }
+                        },
+                        onUpdateDnsShield = { enabled, social, adult ->
+                            if (enabled == true || social == true || adult == true) {
+                                warnIfProtectionPaused("DNS Shield")
+                                VpnService.prepare(context)?.let(::openSettings)
+                            }
+                            change {
+                                it.copy(dnsFilterEnabled = enabled ?: it.dnsFilterEnabled,
+                                    blockSocialWeb = social ?: it.blockSocialWeb, blockAdultDomains = adult ?: it.blockAdultDomains)
+                            }
+                        },
                         onAddBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains + domain.trim().lowercase()) } },
                         onRemoveBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains - domain) } },
                         bottomContentPadding = bottomPadding
@@ -488,6 +566,53 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 }
             }
         }
+    }
+    AnimatedVisibility(
+        visible = protectionNotice != null,
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .safeDrawingPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        val msg = protectionNotice.orEmpty()
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SlateCard,
+            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
+            shadowElevation = 6.dp,
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(shape = CircleShape, color = IndigoTintBg) {
+                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        protectionNotice = null
+                        change { it.copy(protectionEnabled = true) }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Turn on", fontWeight = FontWeight.Bold, color = ElectricIndigo)
+                }
+            }
+        }
+    }
     }
     if (showReelsActivation) {
         AlertDialog(
@@ -690,7 +815,68 @@ private fun PersonalPinPanel(
             else Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Column(
+            Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (fullScreen) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SlateCard,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = IndigoTintBg,
+                            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.28f))
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = "ShieldGuard Logo",
+                                    tint = ElectricIndigo,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "ShieldGuard",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Surface(shape = RoundedCornerShape(50), color = IndigoTintBg) {
+                                    Text(
+                                        text = "Personal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElectricIndigo,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Screen Wellbeing & Safe Protection",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
             key(creating, firstPin != null) {
                 val confirming = creating && firstPin != null
                 PinEntryPanel(

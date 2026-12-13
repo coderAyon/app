@@ -213,4 +213,40 @@ class BrowserGuardDetectorTest {
         )
         assertFalse(BrowserGuardDetector.evaluate("com.android.chrome", safeUrlQuery, defaultPolicy, 0).blocked)
     }
+
+    @Test
+    fun `blocks explicit anatomical, obfuscated, and Google SERP adult searches automatically`() {
+        val terms = listOf("porn", "penis", "breast", "vagina", "clits", "p0rn", "v.a.g.i.n.a")
+        for (term in terms) {
+            // Simulate Chrome after results load: url_bar collapses to google.com while Wikipedia may appear in SERP snippets.
+            val serpCtx = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf(
+                    "google.com",
+                    term,
+                    "en.wikipedia.org › wiki › Anatomy",
+                    "Search results for $term"
+                ),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("google.com")
+            )
+            val chromeDecision = BrowserGuardDetector.evaluate("com.android.chrome", serpCtx, defaultPolicy, 0)
+            assertTrue("Expected Chrome search for '$term' to be blocked", chromeDecision.blocked)
+            assertTrue("Expected '$term' to be marked adult", chromeDecision.isAdultContent)
+
+            // Simulate Google App with many filter chips before the query
+            val googleAppCtx = ScreenUiContext(
+                viewIds = emptyList(),
+                textsAndDescriptions = listOf("All", "Images", "Videos", "News", "Shopping", "More", "Filters", "SafeSearch", term),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = emptyList()
+            )
+            val appDecision = BrowserGuardDetector.evaluate("com.google.android.googlequicksearchbox", googleAppCtx, defaultPolicy, 0)
+            assertTrue("Expected Google App search for '$term' to be blocked", appDecision.blocked)
+        }
+
+        // Unfamiliar multi-signal adult domain / page classification without hardcoding the brand
+        assertTrue(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("free-desi-sex-videos.com"))
+        assertFalse(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("sussex.ac.uk"))
+    }
 }

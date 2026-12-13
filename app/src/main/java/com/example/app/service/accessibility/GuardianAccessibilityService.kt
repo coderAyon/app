@@ -445,7 +445,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                         lastShieldGuardContextElapsedMs = 0L
                     }
                 }
-                val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = isTamperSurface)
+                val uiContext = extractCombinedUiContext(
+                    event = event,
+                    includeAllWindows = true,
+                    isBrowserContext = BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg),
+                    isTamperSurface = isTamperSurface
+                )
                 val reelsUiContext = if (isReelsTrackingPackage(eventPkg)) {
                     extractReelsUiContext(
                         targetPkg = eventPkg,
@@ -579,7 +584,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(activePkg) ||
                     BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
                 ) {
-                    if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
+                    if (nowElapsed - lastBrowserScanElapsedMs >= 60L) {
                         lastBrowserScanElapsedMs = nowElapsed
                         val targetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)

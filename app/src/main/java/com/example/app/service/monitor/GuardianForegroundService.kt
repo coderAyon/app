@@ -552,16 +552,7 @@ class GuardianForegroundService : Service() {
         }
     }
 
-    private fun readBatteryStatus(): Pair<Int, Boolean> {
-        val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else -1
-        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-        return pct to charging
-    }
+    private fun readBatteryStatus(): Pair<Int, Boolean> = readDeviceBatteryStatus(this)
 
     private fun registerConnectivityMonitor() {
         synchronized(receiverLock) {
@@ -650,6 +641,19 @@ class GuardianForegroundService : Service() {
     }
 
     companion object {
+        fun readDeviceBatteryStatus(context: Context, intent: Intent? = null): Pair<Int, Boolean> {
+            val batteryIntent = intent ?: runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+            val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else -1
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            return pct to charging
+        }
+
         const val ACTION_STOP = "com.example.app.monitor.STOP"
         private const val ACTION_LOCAL_BIND = "com.example.app.monitor.LOCAL_BIND"
         private val LEGACY_CHANNEL_IDS = listOf(

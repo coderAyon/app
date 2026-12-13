@@ -247,6 +247,20 @@ fun ParentDashboardScreen(
         derivedStateOf { pagerState.settledPage == 0 || pagerState.currentPage == 0 }
     }
     val navigationScope = rememberCoroutineScope()
+    val toastContext = androidx.compose.ui.platform.LocalContext.current
+    var pausedLockNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pausedLockNotice) {
+        if (pausedLockNotice != null) {
+            delay(4_500L)
+            pausedLockNotice = null
+        }
+    }
+    fun notifyIfChildProtectionOff(active: Boolean) {
+        if (active && uiState.selectedChild?.policy?.protectionEnabled == false) {
+            pausedLockNotice = "Protection is OFF — Please turn on Protection"
+            android.widget.Toast.makeText(toastContext, "Please turn on Protection", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     fun selectTab(page: Int) {
         if (page == pagerState.currentPage && !pagerState.isScrollInProgress) return
         pendingClickTab = page
@@ -655,10 +669,20 @@ fun ParentDashboardScreen(
                                 )
                                 1 -> ControlsTab(
                                     child = activeChild,
-                                    onToggleDeviceLock = onToggleDeviceLock,
-                                    onToggleStudyMode = onToggleStudyMode,
-                                    onToggleCutAllSocialInternet = onToggleCutAllSocialInternet,
+                                    onToggleDeviceLock = { lock ->
+                                        notifyIfChildProtectionOff(lock)
+                                        onToggleDeviceLock(lock)
+                                    },
+                                    onToggleStudyMode = { enabled, apps ->
+                                        notifyIfChildProtectionOff(enabled)
+                                        onToggleStudyMode(enabled, apps)
+                                    },
+                                    onToggleCutAllSocialInternet = { cut ->
+                                        notifyIfChildProtectionOff(cut)
+                                        onToggleCutAllSocialInternet(cut)
+                                    },
                                     onToggleSafeBrowsing = { enabled ->
+                                        notifyIfChildProtectionOff(enabled)
                                         onUpdateDnsShield(enabled, null, true.takeIf { enabled })
                                     },
                                     onToggleDoomscrollGuard = onToggleDoomscrollGuard,
@@ -676,13 +700,22 @@ fun ParentDashboardScreen(
                                     child = activeChild,
                                     onApplyReelsLimit = onApplyReelsLimit,
                                     onSetAppReelsLimit = onSetAppReelsLimit,
-                                    onSetAppTimeLimit = onSetAppTimeLimit,
-                                    onToggleAppLock = onToggleAppLock,
+                                    onSetAppTimeLimit = { pkg, limit ->
+                                        notifyIfChildProtectionOff(limit != null)
+                                        onSetAppTimeLimit(pkg, limit)
+                                    },
+                                    onToggleAppLock = { pkg, blocked ->
+                                        notifyIfChildProtectionOff(blocked)
+                                        onToggleAppLock(pkg, blocked)
+                                    },
                                     bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 3 -> NetworkMonitorTab(
                                     child = activeChild,
-                                    onToggleAppLock = onToggleAppLock,
+                                    onToggleAppLock = { pkg, blocked ->
+                                        notifyIfChildProtectionOff(blocked)
+                                        onToggleAppLock(pkg, blocked)
+                                    },
                                     onToggleInternetKillSwitch = onToggleInternetKillSwitch,
                                     onUpdateDnsShield = onUpdateDnsShield,
                                     onAddBlockedDomain = onAddBlockedDomain,
@@ -727,6 +760,42 @@ fun ParentDashboardScreen(
                             onOpenAlerts = onOpenAlertsSheet,
                             onDismiss = onDismissLiveNotification
                         )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = pausedLockNotice != null && liveNotice == null,
+                    enter = slideInVertically { -it } + fadeIn(),
+                    exit = slideOutVertically { -it } + fadeOut(),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SlateCard,
+                        border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = pausedLockNotice.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    pausedLockNotice = null
+                                    onToggleProtection(true)
+                                }
+                            ) {
+                                Text("Turn on", fontWeight = FontWeight.Bold, color = ElectricIndigo)
+                            }
+                        }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.example.app.service.accessibility
 
+import com.example.app.domain.model.AdultContentClassifier
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
@@ -87,52 +88,18 @@ object BrowserGuardDetector {
         "private tab"
     )
 
-    private val EXPLICIT_HARDCORE_REGEX = Regex(
-        pattern = "\\b(" +
-            "porn\\w*|xxx\\w*|xnxx\\w*|xvideo\\w*|xhamster\\w*|redtube|youporn|" +
-            "spankbang|eporner|youjizz|chaturbate|stripchat|bongacams|livejasmin|" +
-            "myfreecams|camsoda|brazzers|bangbros|onlyfans|fansly|hentai\\w*|" +
-            "rule34|nhentai|nsfw|erotica|ecchi|ahegao|blowjob|handjob|" +
-            "footjob|rimjob|deepthroat|creampie|squirting|orgasm|masturbat\\w*|" +
-            "cumshot|dildo|vibrator|bdsm|bondage|fetish|" +
-            "boobs?|tits|titties|titty|penis|vagina|clitoris|" +
-            "doggystyle|doggy\\s+style|gangbang|orgy|milf|incest|voyeur|upskirt|" +
-            "fapello|javhd|missav|hanime|motherless|erome|" +
-            "hardcore\\s+sex|anal\\s+sex|oral\\s+sex|free\\s+sex|watch\\s+sex" +
-            ")\\b",
-        option = RegexOption.IGNORE_CASE
-    )
-
-    private val ADULT_SEARCH_REGEX = Regex(
-        pattern = "(?:\\b(" +
-            "porn\\w*|xxx\\w*|xnxx\\w*|xvideo\\w*|xhamster\\w*|redtube|youporn|" +
-            "spankbang|eporner|youjizz|chaturbate|stripchat|bongacams|livejasmin|" +
-            "myfreecams|camsoda|brazzers|bangbros|onlyfans|fansly|hentai\\w*|" +
-            "rule34|nhentai|nsfw|erotica|erotic|ecchi|ahegao|blowjob|handjob|" +
-            "footjob|rimjob|deepthroat|creampie|squirting|squirt|orgasm|masturbat\\w*|" +
-            "cumshot|cum|dildo|vibrator|bdsm|bondage|fetish|" +
-            "boobs?|tits|titties|titty|nipples?|cleavage|topless|braless|" +
-            "breasts?|penis|dick|cock|pussy|vagina|clit|clitoris|asshole|booty|" +
-            "cowgirl|doggystyle|doggy\\s+style|missionary\\s+position|threesome|foursome|gangbang|orgy|" +
-            "nude|nudes|naked|uncensored|milf|cougar|stepmom|stepsis|stepbro|" +
-            "casting\\s+couch|incest|voyeur|upskirt|cameltoe|camgirl\\w*|stripper|striptease|" +
-            "escort|call\\s+girl|hookup|playboy|penthouse|fapello|javhd|missav|hanime|motherless|erome|" +
-            "x-rated|xrated|hot\\s+girls?|sexy\\s+girls?|sexy\\s+videos?|" +
-            "sex\\s+videos?|hot\\s+sex|hardcore\\s+sex|anal\\s+sex|oral\\s+sex|" +
-            "free\\s+sex|watch\\s+sex|naked\\s+girls?|naked\\s+wom[ae]n|adult\\s+videos?|adult\\s+sites?" +
-            ")\\b|(?<![\\$\\d.#])69(?![\\d.%])|\\b18\\+(?!\\d))",
-        option = RegexOption.IGNORE_CASE
-    )
-
     private val QUERY_PARAM_REGEX = Regex(
         pattern = "(?:[?&](?:q|p|query|wd|text|search|search_query|k|keyword|u|url)=)([^&#\\s]+)",
         option = RegexOption.IGNORE_CASE
     )
-    private val BARE_QUERY_PLUS_REGEX = Regex("""(?<=[A-Za-z0-9])\+(?=[A-Za-z0-9])""")
     private val URL_HOST_PREFIX_REGEX =
         Regex("""(?:^|\s)(?:www|m|web|mobile)\.[a-z0-9-]{2,}\.[a-z]{2,}(?:[/?#\s]|$)""")
     private val SEARCH_TAB_TITLE_REGEX =
         Regex("""(?i)\s[-–—|]\s*(?:google search|bing|duckduckgo|yahoo search|brave search|yandex)\b|at duckduckgo$""")
+    private val SEARCH_APP_UI_NOISE = setOf(
+        "all", "images", "videos", "news", "shopping", "books", "flights",
+        "finance", "maps", "more", "filters", "safesearch", "sign in", "tools"
+    )
 
     fun isBrowserOrSearchPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
@@ -237,16 +204,26 @@ object BrowserGuardDetector {
             return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 
-        val pageSafeAcademicContext = candidateTexts.any {
-            looksLikeSafeAcademicContext(it.lowercase(java.util.Locale.ROOT))
-        }
         val inputSet = uiContext.inputOrUrlTexts.toSet()
+        val activeInputHosts = uiContext.inputOrUrlTexts.flatMap(::extractNormalizedHosts)
+        val activeUrlHasQuery = uiContext.inputOrUrlTexts.any {
+            QUERY_PARAM_REGEX.containsMatchIn(it) || it.contains("search?", ignoreCase = true)
+        }
+        val activeUrlIsTrustedReference = !activeUrlHasQuery &&
+            activeInputHosts.any { AdultContentClassifier.isTrustedReferenceHost(it) } &&
+            activeInputHosts.none { AdultContentClassifier.isSearchEngineHost(it) }
+        val isSearchSurface = isSearchAppOnly || candidateTexts.any { text ->
+            val lower = text.lowercase(java.util.Locale.ROOT)
+            SEARCH_TAB_TITLE_REGEX.containsMatchIn(lower) ||
+                QUERY_PARAM_REGEX.containsMatchIn(lower) ||
+                extractNormalizedHosts(lower).any { AdultContentClassifier.isSearchEngineHost(it) }
+        }
 
         for (rawText in candidateTexts) {
             if (rawText.isBlank()) continue
             val isBreadcrumb = rawText.contains(" › ")
             val isInputOrUrl = rawText in inputSet || (!isBreadcrumb && looksLikeUrlString(rawText))
-            val isCompactHeader = rawText.length <= 140
+            val isCompactHeader = rawText.length <= 160
             val isQueryOrTitle = rawText in inputSet ||
                 SEARCH_TAB_TITLE_REGEX.containsMatchIn(rawText) ||
                 QUERY_PARAM_REGEX.containsMatchIn(rawText)
@@ -319,10 +296,10 @@ object BrowserGuardDetector {
                     }
                 }
                 if (adultFilteringActive) {
-                    val matchedTerm = findBlockedAdultQueryTerm(
+                    val matchedTerm = AdultContentClassifier.findBlockedTerm(
                         text = q,
                         allowContextualNsfw = true,
-                        pageSafeAcademicContext = pageSafeAcademicContext
+                        hostIsTrustedReference = activeUrlIsTrustedReference
                     )
                     if (matchedTerm != null) {
                         return BrowserBlockDecision(
@@ -341,10 +318,14 @@ object BrowserGuardDetector {
                 val isDirectArticleUrl = isInputOrUrl && !hasSearchQuery && !rawText.trim().contains(' ')
                 val isSearchTitleOrQuery = SEARCH_TAB_TITLE_REGEX.containsMatchIn(rawText) ||
                     QUERY_PARAM_REGEX.containsMatchIn(rawText)
-                val directTerm = findBlockedAdultQueryTerm(
+                val lineHosts = if (isInputOrUrl || isBreadcrumb) extractNormalizedHosts(rawText) else emptyList()
+                val lineTrustedHost = lineHosts.any { AdultContentClassifier.isTrustedReferenceHost(it) }
+                val directTerm = AdultContentClassifier.findBlockedTerm(
                     text = rawText,
-                    allowContextualNsfw = (rawText in inputSet && !isDirectArticleUrl) || isSearchTitleOrQuery,
-                    pageSafeAcademicContext = pageSafeAcademicContext
+                    allowContextualNsfw = (rawText in inputSet && !isDirectArticleUrl) ||
+                        isSearchTitleOrQuery ||
+                        (isSearchSurface && !isDirectArticleUrl && !isBreadcrumb && !lineTrustedHost),
+                    hostIsTrustedReference = activeUrlIsTrustedReference || (isDirectArticleUrl && lineTrustedHost)
                 )
                 if (directTerm != null) {
                     return BrowserBlockDecision(
@@ -357,34 +338,22 @@ object BrowserGuardDetector {
             }
         }
 
-        return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
-    }
+        if (adultFilteringActive) {
+            val aggregateHit = AdultContentClassifier.findAggregateAdultContent(
+                candidateTexts = candidateTexts,
+                activeUrlIsTrustedReference = activeUrlIsTrustedReference
+            )
+            if (aggregateHit != null) {
+                return BrowserBlockDecision(
+                    blocked = true,
+                    matchedTarget = "search: $aggregateHit",
+                    isAdultContent = true,
+                    isIncognitoDetected = incognito
+                )
+            }
+        }
 
-    private fun findBlockedAdultQueryTerm(
-        text: String,
-        allowContextualNsfw: Boolean = true,
-        pageSafeAcademicContext: Boolean = false
-    ): String? {
-        val spacedPlus = BARE_QUERY_PLUS_REGEX.replace(text, " ")
-        val normalized = if (spacedPlus.contains("%") || spacedPlus.contains("_")) {
-            runCatching {
-                URLDecoder.decode(spacedPlus.replace("+", "%2B"), StandardCharsets.UTF_8.name())
-            }.getOrDefault(spacedPlus).replace('_', ' ')
-        } else {
-            spacedPlus
-        }
-        val lower = normalized.lowercase(java.util.Locale.ROOT)
-        val isAntiPornography = lower.contains("anti-pornography")
-        if (!isAntiPornography) {
-            EXPLICIT_HARDCORE_REGEX.find(normalized)?.let { return it.value.trim() }
-        }
-        if (!allowContextualNsfw) return null
-        val contextualMatch = ADULT_SEARCH_REGEX.find(normalized) ?: return null
-        return if (!pageSafeAcademicContext && !looksLikeSafeAcademicContext(lower)) {
-            contextualMatch.value.trim()
-        } else {
-            null
-        }
+        return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
     }
 
     private fun looksLikeUrlString(text: String): Boolean {
@@ -396,38 +365,15 @@ object BrowserGuardDetector {
             URL_HOST_PREFIX_REGEX.containsMatchIn(lower)
     }
 
-    private fun looksLikeSafeAcademicContext(lowerText: String): Boolean {
-        return lowerText.contains("anti-pornography") ||
-            lowerText.contains("en.wikipedia.org/wiki/") ||
-            lowerText.contains("en.m.wikipedia.org/wiki/") ||
-            lowerText.contains("wikipedia.org/wiki/") ||
-            lowerText.contains("breast cancer") ||
-            lowerText.contains("breast pain") ||
-            lowerText.contains("breast exam") ||
-            lowerText.contains("breastfeeding") ||
-            lowerText.contains("healthline.com") ||
-            lowerText.contains("mayoclinic.org") ||
-            lowerText.contains("webmd.com") ||
-            lowerText.contains("magna cum laude") ||
-            lowerText.contains("route #69") ||
-            lowerText.contains("route 69") ||
-            lowerText.contains("highway 69") ||
-            lowerText.contains("interstate 69") ||
-            lowerText.contains("chicken breast") ||
-            lowerText.contains("turkey breast") ||
-            lowerText.contains("duck breast") ||
-            lowerText.contains("cowgirl boot") ||
-            lowerText.contains("cowgirl hat") ||
-            lowerText.contains("cowgirl costume")
-    }
-
     private fun extractSearchHeaderTexts(texts: List<String>): List<String> {
         return texts.filter { t ->
             val trimmed = t.trim()
-            trimmed.length in 2..90 &&
+            val lower = trimmed.lowercase(java.util.Locale.ROOT)
+            trimmed.length in 2..140 &&
+                lower !in SEARCH_APP_UI_NOISE &&
                 (trimmed.contains("Google Search", ignoreCase = true) ||
                     trimmed.none { it == '.' && trimmed.length > 35 })
-        }.take(8)
+        }.take(40)
     }
 
     private fun extractUrlsFromTexts(texts: List<String>): List<String> {

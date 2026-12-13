@@ -512,6 +512,21 @@ class SmartControlVpnService : VpnService() {
             .filterNot { isVirtualOrLoopbackAddress(it) }
         val ipv6LinkDns = linkDns.filterNot { it is Inet4Address || isVirtualOrLoopbackAddress(it) }
 
+        if (currentBlockAdultHeuristics) {
+            // Route through family/SafeSearch upstream resolvers first when Safe Browsing is active
+            // so adult websites and explicit Google/Bing/DuckDuckGo results are blocked at the DNS layer.
+            if (ipv4LinkDns.isNotEmpty() || ipv6LinkDns.isEmpty()) {
+                runCatching { resolvers.add(InetAddress.getByName("1.1.1.3")) }
+                runCatching { resolvers.add(InetAddress.getByName("1.0.0.3")) }
+                runCatching { resolvers.add(InetAddress.getByName("94.140.14.15")) }
+                runCatching { resolvers.add(InetAddress.getByName("185.228.168.168")) }
+            }
+            if (ipv6LinkDns.isNotEmpty()) {
+                runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1113")) }
+                runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1003")) }
+            }
+        }
+
         if (ipv4LinkDns.isNotEmpty()) {
             // Dual-stack / IPv4 network: carrier IPv4 DNS first, then public anycast, then IPv6
             ipv4LinkDns.forEach { resolvers.add(it) }

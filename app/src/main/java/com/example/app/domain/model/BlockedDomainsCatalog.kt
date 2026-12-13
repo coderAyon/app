@@ -149,7 +149,8 @@ object BlockedDomainsCatalog {
         val clean = domain.trim().lowercase(Locale.ROOT).trimEnd('.')
         if (clean.isBlank() || !clean.contains('.')) return false
         if (ADULT_TLDS.any { clean.endsWith(it) }) return true
-        return ADULT_HOST_KEYWORDS.any { token -> clean.contains(token) }
+        if (ADULT_HOST_KEYWORDS.any { token -> clean.contains(token) }) return true
+        return AdultContentClassifier.isAdultDomainHost(clean)
     }
 
     fun domainsForPackage(pkg: String): Set<String> {
