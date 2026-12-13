@@ -91,4 +91,107 @@ class ReelsDetectorRegressionTest {
             zeroDisplacement
         )
     }
+
+    @Test
+    fun rejectsScrolledNewsFeedNormalAndInlineVideoPostsForBothModes() {
+        // 1. Facebook News Feed normal photo/page post scrolled down past the top composer/header
+        val fbScrolledNormalPost = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Tech Page", "Follow", "May be an image of smartphone", "See more", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            "Scrolled Facebook News Feed normal post must not count in Child/Remote mode",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = fbScrolledNormalPost,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 2,
+                toIndex = 3,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 3_000L,
+                scrollDeltaY = 900,
+                requireVerticalMovement = false
+            )
+        )
+        assertFalse(
+            "Scrolled Facebook News Feed normal post must not count in Personal mode",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = fbScrolledNormalPost,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 3,
+                toIndex = 4,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 6_000L,
+                scrollDeltaY = 920,
+                requireVerticalMovement = true
+            )
+        )
+        assertFalse(
+            "Scrolled Facebook News Feed content change must not count as Reels in Child/Remote mode",
+            detector.checkContentAdvanceAndShouldCount(SocialApp.FACEBOOK.primaryPackage, fbScrolledNormalPost, 9_000L)
+        )
+
+        // 2. Facebook News Feed post containing an inline autoplay video + Reels shelf card / Mute button
+        val fbInlineVideoFeedPost = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Home", "Friends", "Notifications", "Menu", "Reels and short videos", "Mute", "Follow", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView", "android.view.SurfaceView")
+        )
+        assertFalse(detector.isShortFormFeed(SocialApp.FACEBOOK, fbInlineVideoFeedPost))
+
+        // 3. Instagram Home Feed post scrolled past Stories bar (with bottom nav "Reels" tab visible)
+        val igScrolledHomePost = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/media_group"),
+            textsAndDescriptions = listOf("Photo by dailynews", "Liked by alex and others", "View all 12 comments", "Home", "Search", "Reels", "Profile", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(detector.isShortFormFeed(SocialApp.INSTAGRAM, igScrolledHomePost))
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.INSTAGRAM.primaryPackage,
+                uiContext = igScrolledHomePost,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 4,
+                toIndex = 5,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 12_000L,
+                scrollDeltaY = 880,
+                requireVerticalMovement = true
+            )
+        )
+
+        // 4. Exiting Facebook Reels directly back into mid-scroll News Feed must immediately clear sticky Reels context
+        val fbReelsPlayer = ScreenUiContext(
+            viewIds = listOf("com.facebook.katana:id/fb_reels_container"),
+            textsAndDescriptions = listOf("Reels", "Original audio", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        assertTrue(detector.updateConfirmedContext(SocialApp.FACEBOOK.primaryPackage, fbReelsPlayer, 20_000L))
+        assertTrue(detector.isRecentlyInShortFormContext(SocialApp.FACEBOOK.primaryPackage, 20_500L))
+        val returnedToFeedPost = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("John Doe", "Morning walk", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = returnedToFeedPost,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 23_000L,
+                scrollDeltaY = 950,
+                requireVerticalMovement = false
+            )
+        )
+        assertFalse(detector.isRecentlyInShortFormContext(SocialApp.FACEBOOK.primaryPackage, 23_100L))
+    }
 }

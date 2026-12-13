@@ -128,6 +128,126 @@ class ReelsDetector(
         }
     }
 
+    private fun isYouTubeHomeOrWatchChrome(ids: List<String>, texts: List<String>, hasExplicitShortsIds: Boolean): Boolean {
+        if (hasExplicitShortsIds) return false
+        return ids.any {
+            it.contains("watch_player") ||
+                it.contains("watch_panel") ||
+                it.contains("watch_list") ||
+                it.contains("search_edit_text") ||
+                it.contains("filter_bar") ||
+                it.contains("filter_chip") ||
+                it.contains("chip_cloud") ||
+                it.contains("home_tab") ||
+                it.contains("results")
+        } || texts.any {
+            it == "up next" ||
+                it.contains("watch later") ||
+                it.contains("save to playlist") ||
+                it.contains("search youtube") ||
+                it == "play video" ||
+                it == "action menu" ||
+                it.startsWith("go to channel")
+        }
+    }
+
+    private fun isFacebookNewsFeedChrome(ids: List<String>, texts: List<String>, hasExplicitReelsIds: Boolean): Boolean {
+        if (hasExplicitReelsIds) return false
+        val hasFeedIds = ids.any {
+            it.contains("feed_story") ||
+                it.contains("news_feed") ||
+                it.contains("story_tray") ||
+                it.contains("feed_unit") ||
+                it.contains("composer")
+        }
+        val hasFeedTexts = texts.any {
+            it == "news feed" ||
+                it.contains("what's on your mind") ||
+                it.contains("write something here") ||
+                it.contains("create post") ||
+                it.contains("create story") ||
+                it.contains("add to story") ||
+                it == "your story" ||
+                it == "marketplace" ||
+                it == "friend requests" ||
+                it.contains("write a comment") ||
+                it.contains("comment as ") ||
+                it.contains("people you may know") ||
+                it == "suggested for you" ||
+                it == "sponsored" ||
+                it == "see more" ||
+                it.contains("reels and short videos") ||
+                it.contains("shared a post") ||
+                it.contains("shared a photo") ||
+                it.contains("shared a video") ||
+                it.contains("updated his profile") ||
+                it.contains("updated her profile") ||
+                it.contains("may be an image") ||
+                it.contains("no photo description available")
+        }
+        val hasMultipleFeedCards = texts.count { it == "like" } > 1 ||
+            texts.count { it == "comment" || it == "comments" } > 1
+        val hasFriendsOrMarketplaceNav = texts.any { it == "friends" || it == "marketplace" } &&
+            texts.any { it == "home" || it == "notifications" || it == "menu" || it == "marketplace" }
+        val hasStrongReelsPlayerPhrases = texts.any {
+            it.contains("create reel") ||
+                it.contains("original audio") ||
+                it.contains("tap to pause") ||
+                it.contains("save reel") ||
+                it.contains("remix")
+        }
+        val hasEngagementWithoutReelsMarkers = texts.any { it.contains("like") || it.contains("react") } &&
+            texts.any { it.contains("comment") || it.contains("share") || it.contains("send") } &&
+            !hasStrongReelsPlayerPhrases &&
+            texts.none { it == "reels" }
+        return hasFeedIds ||
+            hasFeedTexts ||
+            hasMultipleFeedCards ||
+            hasEngagementWithoutReelsMarkers ||
+            (hasFriendsOrMarketplaceNav && !hasStrongReelsPlayerPhrases)
+    }
+
+    private fun isInstagramFeedChrome(ids: List<String>, texts: List<String>, clipsIdsPresent: Boolean): Boolean {
+        if (clipsIdsPresent) return false
+        val hasFeedIds = ids.any {
+            it.contains("reel_tray") ||
+                it.contains("stories_tray") ||
+                it.contains("story_viewer") ||
+                it.contains("direct_inbox") ||
+                it.contains("row_feed_") ||
+                it.contains("feed_tab") ||
+                it.contains("carousel_media")
+        }
+        val hasFeedTexts = texts.any {
+            it == "your story" ||
+                it.contains("send message") ||
+                it.contains("suggested for you") ||
+                it.contains("because you watched") ||
+                it == "sponsored" ||
+                it.startsWith("liked by") ||
+                it.startsWith("view all ") ||
+                it.contains("add a comment") ||
+                it.startsWith("photo by ") ||
+                it.contains("may be an image") ||
+                (it == "search and explore" && ids.none { id -> id.contains("clips_") || id.contains("reel_viewer") })
+        }
+        val hasHomeFeedNav = texts.any { it == "home" } &&
+            texts.any { it == "profile" || it == "your profile" || it == "search" || it == "search and explore" || it == "create" }
+        val hasStrongReelsAudioOverlay = texts.any {
+            it.contains("original audio") || it.contains("remix")
+        }
+        val hasMultiplePosts = texts.count { it == "like" } > 1 || texts.count { it == "comment" } > 1
+        val hasFeedPostActionsOnly = texts.any { it.contains("like") } &&
+            texts.any { it.contains("comment") || it.contains("share") } &&
+            !hasStrongReelsAudioOverlay &&
+            texts.none { it == "reels" }
+        return hasFeedIds ||
+            hasFeedTexts ||
+            hasMultiplePosts ||
+            hasFeedPostActionsOnly ||
+            (hasHomeFeedNav && !hasStrongReelsAudioOverlay)
+    }
+
     private fun isExplicitNonReelsScreen(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
         val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
@@ -141,61 +261,21 @@ class ReelsDetector(
                 val hasShortsRail = !hasExplicitShortsIds &&
                     texts.any { it.contains("like") } &&
                     texts.any { it.contains("dislike") || it.contains("comment") }
-                ids.any {
-                    it.contains("watch_player") ||
-                        it.contains("watch_panel") ||
-                        it.contains("watch_list") ||
-                        it.contains("search_edit_text") ||
-                        it.contains("filter_bar") ||
-                        it.contains("home_tab") ||
-                        it.contains("results")
-                } || texts.any {
-                    it == "up next" ||
-                        it.contains("watch later") ||
-                        it.contains("save to playlist") ||
-                        it.contains("search youtube")
-                } || (!hasExplicitShortsIds && !hasShortsRail &&
-                    texts.any { it == "home" } && texts.any { it == "subscriptions" })
+                isYouTubeHomeOrWatchChrome(ids, texts, hasExplicitShortsIds) ||
+                    (!hasExplicitShortsIds && !hasShortsRail &&
+                        texts.any { it == "home" } && texts.any { it == "subscriptions" })
             }
             SocialApp.FACEBOOK -> {
-                val hasExplicitReelsIds = ids.any { it.contains("fb_reels") || it.contains("reels_viewer") }
-                val hasReelsPlayerWords = texts.any {
-                    it.contains("create reel") ||
-                        it.contains("original audio") ||
-                        it.contains("tap to pause") ||
-                        it.contains("save reel")
+                val hasExplicitReelsIds = ids.any {
+                    it.contains("fb_reels") || it.contains("reels_viewer") || it.contains("short_form_video")
                 }
-                ids.any {
-                    it.contains("feed_story_container") ||
-                        it.contains("news_feed") ||
-                        it.contains("story_tray")
-                } || texts.any {
-                    it == "news feed" ||
-                        it.contains("what's on your mind") ||
-                        it.contains("write something here") ||
-                        it.contains("create post") ||
-                        it.contains("create story") ||
-                        it.contains("add to story") ||
-                        it == "your story" ||
-                        it == "marketplace" ||
-                        it == "friend requests" ||
-                        it.contains("write a comment") ||
-                        it.contains("people you may know")
-                } || (!hasExplicitReelsIds && !hasReelsPlayerWords &&
-                    texts.any { it == "friends" } &&
-                    texts.any { it == "notifications" || it == "marketplace" || it == "menu" })
+                isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds)
             }
-            SocialApp.INSTAGRAM -> ids.any {
-                it.contains("reel_tray") ||
-                    it.contains("stories_tray") ||
-                    it.contains("direct_inbox") ||
-                    it.contains("row_feed_profile") ||
-                    it.contains("feed_tab")
-            } || texts.any {
-                it == "your story" ||
-                    it.contains("send message") ||
-                    it.contains("suggested for you") ||
-                    (it == "search and explore" && ids.none { id -> id.contains("clips_") || id.contains("reel_viewer") })
+            SocialApp.INSTAGRAM -> {
+                val clipsIdsPresent = ids.any {
+                    it.contains("clips_") || it.contains("reel_viewer")
+                }
+                isInstagramFeedChrome(ids, texts, clipsIdsPresent)
             }
             SocialApp.TIKTOK -> texts.any {
                 it == "edit profile" ||
@@ -530,26 +610,17 @@ class ReelsDetector(
                         it.contains("clips_") ||
                         it.contains("reel_viewer")
                 }
-                val isNonReelsChrome = !clipsIdsPresent && (
-                    ids.any {
-                        it.contains("reel_tray") ||
-                            it.contains("stories_tray") ||
-                            it.contains("story_viewer") ||
-                            it.contains("row_feed_profile")
-                    } ||
-                        texts.any {
-                            it == "your story" ||
-                                it.contains("suggested for you") ||
-                                it == "search and explore"
-                        }
-                    )
-                if (isNonReelsChrome) return false
-                val hasReelsOverlaySignal = texts.any {
-                    it.contains("original audio") || it.contains("remix") || it == "reels"
-                } || (hasVideoSurface && texts.any { it.contains("audio") || it.contains("mute") || it.contains("unmute") || it.contains("follow") })
+                if (isInstagramFeedChrome(ids, texts, clipsIdsPresent)) return false
+                // Only match Instagram Reels when Clips IDs exist OR video player + real audio/Reels overlay exist
+                // without Home Feed navigation chrome. Plain bottom-bar "Reels" text alone must NOT match a post.
+                val hasStrongAudioOrReelsPlayer = texts.any {
+                    it.contains("original audio") || it.contains("remix")
+                } || (hasVideoSurface && texts.any {
+                    it == "reels" || it.contains("original audio") || it.contains("use audio") || it.contains("unmute")
+                })
                 val hasActionCounts = texts.any { it.contains("like") } &&
                     texts.any { it.contains("comment") || it.contains("share") }
-                clipsIdsPresent || (hasVerticalContainer && hasReelsOverlaySignal && hasActionCounts)
+                clipsIdsPresent || (hasVerticalContainer && hasStrongAudioOrReelsPlayer && hasActionCounts)
             }
 
             SocialApp.YOUTUBE -> {
@@ -566,24 +637,7 @@ class ReelsDetector(
                         it.contains("reel_watch_fragment") ||
                         it.contains("shorts_pivot")
                 }
-                val hasHomeOrWatchChrome = !idMatch && (
-                    ids.any {
-                        it.contains("watch_player") ||
-                            it.contains("watch_panel") ||
-                            it.contains("watch_list") ||
-                            it.contains("filter_bar") ||
-                            it.contains("home_tab") ||
-                            it.contains("results") ||
-                            it.contains("search_edit_text")
-                    } ||
-                        texts.any {
-                            it == "up next" ||
-                                it.contains("watch later") ||
-                                it.contains("save to playlist") ||
-                                it.contains("search youtube")
-                        }
-                    )
-                if (hasHomeOrWatchChrome) return false
+                if (isYouTubeHomeOrWatchChrome(ids, texts, idMatch)) return false
                 val hasShortsEngagementRail = texts.any { it.contains("like") } &&
                     texts.any { it.contains("dislike") || it.contains("comment") }
                 val hasRegularBottomBarWithoutPlayer = !idMatch && !hasShortsEngagementRail &&
@@ -612,37 +666,22 @@ class ReelsDetector(
                         it.contains("short_form_video") ||
                         it.contains("reels_viewer")
                 }
-                val hasNewsFeedMarkers = ids.any {
-                    it.contains("feed_story_container") ||
-                        it.contains("news_feed") ||
-                        it.contains("story_tray")
-                } || texts.any {
-                    it == "news feed" ||
-                        it.contains("what's on your mind") ||
-                        it.contains("write something here") ||
-                        it.contains("create post") ||
-                        it.contains("create story") ||
-                        it.contains("add to story") ||
-                        it == "your story" ||
-                        it == "marketplace" ||
-                        it == "friend requests" ||
-                        it.contains("write a comment") ||
-                        it.contains("people you may know")
-                }
-                if (!idMatch && hasNewsFeedMarkers) return false
+                if (!idMatch && isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds = false)) return false
                 val hasNavBarChrome = (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" }) ||
                     (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })
-                val hasStrongReelsPlayerSignal = texts.any {
+                val hasStrongReelsPlayerPhrases = texts.any {
                     it.contains("create reel") ||
                         it.contains("original audio") ||
                         it.contains("tap to pause") ||
                         it.contains("save reel") ||
                         it.contains("remix")
-                } || (hasVideoSurface && texts.any { it == "reels" || it.contains("mute") || it.contains("audio") })
-                if (!idMatch && hasNavBarChrome && !hasStrongReelsPlayerSignal) return false
-                val hasExplicitReelsSignal = hasStrongReelsPlayerSignal ||
-                    (!hasNavBarChrome && (texts.any { it == "reels" || it.contains("reel") } ||
-                        texts.any { it.contains("follow") || it.contains("audio") || it.contains("mute") }))
+                }
+                val hasReelsTabSurface = hasVideoSurface && texts.any { it == "reels" }
+                if (!idMatch && hasNavBarChrome && !hasStrongReelsPlayerPhrases && !hasReelsTabSurface) return false
+                // Do not treat generic "Follow" / "Mute" / "Audio" on News Feed posts as Reels without an explicit Reels signal.
+                val hasExplicitReelsSignal = hasStrongReelsPlayerPhrases ||
+                    hasReelsTabSurface ||
+                    (!hasNavBarChrome && texts.any { it == "reels" })
                 val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
                     texts.any { it.contains("comment") || it.contains("share") || it.contains("send") }
                 idMatch || ((hasVerticalContainer || hasVideoSurface) && hasExplicitReelsSignal && hasEngagement)
@@ -677,7 +716,7 @@ class ReelsDetector(
                 }
                 val hasActionRail = texts.any { it.contains("like") || it.contains("upvote") } &&
                     texts.any { it.contains("comment") || it.contains("share") || it.contains("repost") }
-                idMatch || (hasVerticalContainer && hasVideoLabel && hasActionRail)
+                idMatch || (hasVerticalContainer && hasVideoSurface && hasVideoLabel && hasActionRail)
             }
 
             SocialApp.THREADS,
