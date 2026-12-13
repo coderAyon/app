@@ -17,8 +17,7 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val prefs = (context.applicationContext as? GuardianApplication)?.container?.preferences
             ?: AppPreferences(context)
-        val activeChild = prefs.getRole() == AppRole.CHILD &&
-            prefs.isChildPaired() &&
+        val activeChild = prefs.isLocalProtectionDevice() &&
             prefs.isChildSetupComplete()
         if (!activeChild) return
 

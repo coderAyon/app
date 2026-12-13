@@ -15,12 +15,12 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val preferences: AppPreferences by lazy { AppPreferences(appContext) }
-    val database: GuardianDatabase by lazy { GuardianDatabase.getInstance(appContext) }
+    val database: GuardianDatabase get() = GuardianDatabase.getInstance(appContext, preferences.isPersonalUse())
 
-    val policyDao by lazy { database.policyDao() }
-    val dailyUsageDao by lazy { database.dailyUsageDao() }
-    val appNetworkUsageDao by lazy { database.appNetworkUsageDao() }
-    val pendingSyncEventDao by lazy { database.pendingSyncEventDao() }
+    val policyDao get() = database.policyDao()
+    val dailyUsageDao get() = database.dailyUsageDao()
+    val appNetworkUsageDao get() = database.appNetworkUsageDao()
+    val pendingSyncEventDao by lazy { GuardianDatabase.getInstance(appContext).pendingSyncEventDao() }
 
     val usageStatsCollector: UsageStatsCollector by lazy { UsageStatsCollector(appContext) }
     val networkUsageCollector: NetworkUsageCollector by lazy {
@@ -32,9 +32,9 @@ class AppContainer(context: Context) {
     val firebaseRepository: FirebaseRepository by lazy {
         FirebaseRepository(
             preferences = preferences,
-            policyDao = policyDao,
-            dailyUsageDao = dailyUsageDao,
-            networkUsageDao = appNetworkUsageDao,
+            policyDao = GuardianDatabase.getInstance(appContext).policyDao(),
+            dailyUsageDao = GuardianDatabase.getInstance(appContext).dailyUsageDao(),
+            networkUsageDao = GuardianDatabase.getInstance(appContext).appNetworkUsageDao(),
             pendingSyncEventDao = pendingSyncEventDao,
             context = appContext
         )
@@ -44,12 +44,16 @@ class AppContainer(context: Context) {
         OverlayLockManager(appContext, preferences)
     }
 
-    val policyEnforcementCoordinator: PolicyEnforcementCoordinator by lazy {
-        PolicyEnforcementCoordinator(
+    private val remoteCoordinator by lazy { createCoordinator(GuardianDatabase.getInstance(appContext)) }
+    private val personalCoordinator by lazy { createCoordinator(GuardianDatabase.getInstance(appContext, personal = true)) }
+    val policyEnforcementCoordinator get() = if (preferences.isPersonalUse()) personalCoordinator else remoteCoordinator
+
+    private fun createCoordinator(db: GuardianDatabase): PolicyEnforcementCoordinator {
+        return PolicyEnforcementCoordinator(
             context = appContext,
             preferences = preferences,
-            policyDao = policyDao,
-            dailyUsageDao = dailyUsageDao,
+            policyDao = db.policyDao(),
+            dailyUsageDao = db.dailyUsageDao(),
             usageStatsCollector = usageStatsCollector,
             firebaseRepository = firebaseRepository,
             overlayLockManager = overlayLockManager

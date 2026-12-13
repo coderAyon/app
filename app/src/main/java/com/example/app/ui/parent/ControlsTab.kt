@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -74,6 +75,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -727,16 +729,14 @@ internal fun StudyModeAppPickerDialog(
         installedAppControlRows(child)
     }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedPackages by remember(child.policy.childDeviceId, initialSelection, candidates) {
-        val seed = if (initialSelection.isNotEmpty()) {
-            initialSelection.map { SocialAppCatalog.canonicalPackageFor(it) }.toSet()
+    var selectedPackages by remember(child.policy.childDeviceId) {
+        val initialPackages = if (isCurrentlyEnabled && initialSelection.isEmpty()) {
+            val locked = child.policy.effectiveStudyModeBlockedPackages()
+            candidates.map { it.packageName }.filter { it in locked }.toSet()
         } else {
-            candidates.filter { app ->
-                SocialAppCatalog.isSocialPackage(app.packageName) || app.isGame ||
-                    app.category == "Dating & Adult" || app.category == "Reels & Video"
-            }.map { it.packageName }.toSet()
+            initialSelection.map(SocialAppCatalog::canonicalPackageFor).toSet()
         }
-        mutableStateOf(seed)
+        mutableStateOf(initialPackages)
     }
 
     val filtered = remember(candidates, searchQuery) {
@@ -859,11 +859,11 @@ internal fun StudyModeAppPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        selectedPackages = if (isChecked) {
-                                            selectedPackages - app.packageName
-                                        } else {
+                                    .toggleable(value = isChecked, role = Role.Checkbox) { checked ->
+                                        selectedPackages = if (checked) {
                                             selectedPackages + app.packageName
+                                        } else {
+                                            selectedPackages - app.packageName
                                         }
                                     }
                             ) {
@@ -876,13 +876,7 @@ internal fun StudyModeAppPickerDialog(
                                 ) {
                                     Checkbox(
                                         checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            selectedPackages = if (checked) {
-                                                selectedPackages + app.packageName
-                                            } else {
-                                                selectedPackages - app.packageName
-                                            }
-                                        },
+                                        onCheckedChange = null,
                                         colors = CheckboxDefaults.colors(
                                             checkedColor = ElectricIndigo,
                                             uncheckedColor = TextSecondary

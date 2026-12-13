@@ -174,7 +174,7 @@ private fun PrayerReminderOptions(
                 )
             }
         }
-        Text("Uses the child's phone ringtone. Allow notifications and exact alarms on that phone.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text("Uses the ringtone on the scheduled phone. Allow notifications and exact alarms on that phone.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Text("Calculated times · Karachi / Hanafi", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     }
 }

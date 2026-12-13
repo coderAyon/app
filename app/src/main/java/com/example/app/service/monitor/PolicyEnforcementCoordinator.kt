@@ -67,7 +67,9 @@ class PolicyEnforcementCoordinator(
         dailyReelsCount: Int,
         perAppReelsCount: Map<String, Int> = emptyMap()
     ) = synchronized(policyApplyLock) {
-        if (preferences.getRole() != AppRole.CHILD || !preferences.isChildPaired()) {
+        if (!preferences.isLocalProtectionDevice() ||
+            (preferences.isPersonalUse() && !preferences.isChildSetupComplete())
+        ) {
             SmartControlVpnService.stop(appContext)
             overlayLockManager.hideOverlay()
             return
@@ -258,7 +260,7 @@ class PolicyEnforcementCoordinator(
         val currentBootCount = BootPinGuard.readSystemBootCount(appContext)
         return BootPinGuard.shouldRequireBootPin(
             role = preferences.getRole(),
-            isChildPaired = preferences.isChildPaired(),
+            isChildPaired = preferences.isLocalProtectionDevice(),
             isSetupComplete = preferences.isChildSetupComplete(),
             requirePinAfterBoot = requirePinAfterBoot,
             pendingBootPin = preferences.isPendingBootPinVerification(),
@@ -284,7 +286,7 @@ class PolicyEnforcementCoordinator(
         }
         val active = BootPinGuard.shouldRequireBootPin(
             role = preferences.getRole(),
-            isChildPaired = preferences.isChildPaired(),
+            isChildPaired = preferences.isLocalProtectionDevice(),
             isSetupComplete = preferences.isChildSetupComplete(),
             requirePinAfterBoot = true,
             pendingBootPin = preferences.isPendingBootPinVerification(),
@@ -339,7 +341,7 @@ class PolicyEnforcementCoordinator(
                 updatedAt = now
             )
             policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = now)
-            if (childDeviceId.isNotBlank()) {
+            if (childDeviceId.isNotBlank() && !preferences.isPersonalUse()) {
                 firebaseRepository.pushEmergencyUnlock(childDeviceId, unlockedUntil)
             }
         }

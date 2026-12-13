@@ -35,7 +35,7 @@ object BootPinGuard {
         protectionEnabled: Boolean = true
     ): Boolean {
         if (!protectionEnabled) return false
-        if (role != AppRole.CHILD || !isChildPaired || !isSetupComplete) return false
+        if ((role != AppRole.PERSONAL && (role != AppRole.CHILD || !isChildPaired)) || !isSetupComplete) return false
         if (!requirePinAfterBoot) return false
         if (pendingBootPin) return true
         if (currentBootCount > 0 && lastVerifiedBootCount > 0) {
@@ -59,7 +59,7 @@ object BootPinGuard {
         lastVerifiedElapsedMs: Long = -1L
     ): Boolean {
         if (!protectionEnabled) return false
-        if (role != AppRole.CHILD || !isChildPaired || !isSetupComplete) return false
+        if ((role != AppRole.PERSONAL && (role != AppRole.CHILD || !isChildPaired)) || !isSetupComplete) return false
         if (!requirePinAfterBoot) return false
         if (currentBootCount > 0) {
             if (currentBootCount == lastVerifiedBootCount) return false

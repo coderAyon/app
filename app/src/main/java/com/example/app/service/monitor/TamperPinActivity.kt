@@ -54,6 +54,8 @@ class TamperPinActivity : ComponentActivity() {
         val container = (application as GuardianApplication).container
         val prefs = container.preferences
 
+        val pinLabel = if (prefs.isPersonalUse()) "Personal PIN" else "Parent PIN"
+
         setContent {
             ShieldGuardTheme {
                 var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -103,8 +105,8 @@ class TamperPinActivity : ComponentActivity() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         PinEntryPanel(
-                            title = "Parent PIN Required",
-                            subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel for 3 minutes.",
+                            title = "$pinLabel Required",
+                            subtitle = "Enter the 4-digit $pinLabel to unlock $actionLabel for 3 minutes.",
                             errorMessage = errorMessage,
                             enabled = !isUnlocked && lockedUntilElapsedMs <= SystemClock.elapsedRealtime(),
                             requireManualSubmit = true,
@@ -137,7 +139,7 @@ class TamperPinActivity : ComponentActivity() {
                                     errorMessage = null
                                     Toast.makeText(
                                         this@TamperPinActivity,
-                                        "Parent PIN verified — unlocked for 3 minutes",
+                                        "$pinLabel verified — unlocked for 3 minutes",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 } else {
@@ -146,7 +148,7 @@ class TamperPinActivity : ComponentActivity() {
                                         lockedUntilElapsedMs = nowElapsed + 30_000L
                                         errorMessage = "Too many wrong attempts. Wait 30s"
                                     } else {
-                                        errorMessage = "Incorrect Parent PIN"
+                                        errorMessage = "Incorrect $pinLabel"
                                     }
                                 }
                             }

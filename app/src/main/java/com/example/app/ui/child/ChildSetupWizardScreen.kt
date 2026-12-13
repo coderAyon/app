@@ -119,6 +119,8 @@ import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PermissionStatusBadge
 import com.example.app.ui.components.SlideActionBar
+import com.example.app.ui.components.openProtectionAccessibilitySettings
+import com.example.app.ui.components.protectionAppInfoIntent
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.ElectricIndigo
@@ -177,9 +179,7 @@ fun ChildSetupWizardScreen(
                 }.onFailure { openAppInfoSettings(context) }
             }
             ChildPermissionType.ACCESSIBILITY -> {
-                runCatching {
-                    activityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }.onFailure { openAppInfoSettings(context) }
+                openProtectionAccessibilitySettings(context) { activityLauncher.launch(it) }
             }
             ChildPermissionType.USAGE_ACCESS -> {
                 runCatching {
@@ -1081,10 +1081,7 @@ private fun permissionIcon(type: ChildPermissionType) = when (type) {
 }
 
 private fun openAppInfoSettings(context: Context) {
-    val intent = Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", context.packageName, null)
-    ).apply {
+    val intent = protectionAppInfoIntent(context).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }

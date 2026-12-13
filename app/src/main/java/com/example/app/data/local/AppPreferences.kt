@@ -33,11 +33,45 @@ import java.util.UUID
 
 class AppPreferences(context: Context) {
     private val appContext: Context = context.applicationContext
-    private val prefs: SharedPreferences =
+    private val rolePrefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val personalPrefs = appContext.getSharedPreferences("shieldguard_personal", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences
+        get() = if (readRole() == AppRole.PERSONAL) personalPrefs else rolePrefs
 
     private val _roleFlow = MutableStateFlow(readRole())
     val roleFlow: StateFlow<AppRole> = _roleFlow.asStateFlow()
+
+    private val _personalUsageCounterEnabled = MutableStateFlow(personalPrefs.getBoolean("floating_usage_counter", false))
+    val personalUsageCounterEnabled: StateFlow<Boolean> = _personalUsageCounterEnabled.asStateFlow()
+
+    fun setPersonalUsageCounterEnabled(enabled: Boolean) {
+        personalPrefs.edit().putBoolean("floating_usage_counter", enabled).apply()
+        _personalUsageCounterEnabled.value = enabled
+    }
+
+    private val _personalUsageCounterOpacity = MutableStateFlow(
+        personalPrefs.getInt("floating_usage_counter_opacity", 100).coerceIn(35, 100)
+    )
+    val personalUsageCounterOpacity = _personalUsageCounterOpacity.asStateFlow()
+
+    fun setPersonalUsageCounterOpacity(percent: Int) {
+        val opacity = percent.coerceIn(35, 100)
+        personalPrefs.edit().putInt("floating_usage_counter_opacity", opacity).apply()
+        _personalUsageCounterOpacity.value = opacity
+    }
+
+    fun getPersonalUsageCounterPosition(): Pair<Int, Int> =
+        personalPrefs.getInt("floating_usage_counter_right", 12) to
+            personalPrefs.getInt("floating_usage_counter_top", 54)
+
+    fun setPersonalUsageCounterPosition(rightDp: Int, topDp: Int) {
+        personalPrefs.edit()
+            .putInt("floating_usage_counter_right", rightDp)
+            .putInt("floating_usage_counter_top", topDp)
+            .apply()
+    }
 
     private val _setupCompleteFlow = MutableStateFlow(isChildSetupComplete())
     val setupCompleteFlow: StateFlow<Boolean> = _setupCompleteFlow.asStateFlow()
@@ -51,15 +85,35 @@ class AppPreferences(context: Context) {
     private val _parentActivityVersionFlow = MutableStateFlow(0L)
     private val _dismissedAlertsVersionFlow = MutableStateFlow(0L)
 
-    fun getRole(): AppRole = _roleFlow.value
+    fun getRole(): AppRole = readRole()
+
+    fun isPersonalUse(): Boolean = getRole() == AppRole.PERSONAL
+
+    fun hasSeenPersonalUseIntro(): Boolean = rolePrefs.getBoolean("personal_use_intro_seen", false)
+
+    fun markPersonalUseIntroSeen() {
+        rolePrefs.edit().putBoolean("personal_use_intro_seen", true).apply()
+    }
+
+    fun isLocalProtectionDevice(): Boolean =
+        isPersonalUse() || (getRole() == AppRole.CHILD && isChildPaired())
+
+    fun getPersonalPinHash(): String = personalPrefs.getString("pin_hash", "").orEmpty()
+
+    fun setPersonalPinHash(hash: String) {
+        personalPrefs.edit().putString("pin_hash", hash).apply()
+    }
 
     fun setRole(role: AppRole) {
-        prefs.edit().putString(KEY_ROLE, role.name).apply()
+        rolePrefs.edit().putString(KEY_ROLE, role.name).apply()
+        _setupCompleteFlow.value = isChildSetupComplete()
+        _childPairedFlow.value = readChildPaired()
+        _childHideAppModeFlow.value = getChildHideAppMode()
         _roleFlow.value = role
     }
 
     private fun readRole(): AppRole {
-        val raw = prefs.getString(KEY_ROLE, AppRole.UNASSIGNED.name)
+        val raw = rolePrefs.getString(KEY_ROLE, AppRole.UNASSIGNED.name)
         return runCatching { AppRole.valueOf(raw ?: AppRole.UNASSIGNED.name) }
             .getOrDefault(AppRole.UNASSIGNED)
     }
@@ -103,6 +157,7 @@ class AppPreferences(context: Context) {
     }
 
     fun resolveEffectiveParentAuthPair(): Pair<String, String> {
+        if (isPersonalUse()) return getOrCreateChildDeviceId() to getPersonalPinHash()
         if (getRole() == AppRole.CHILD) {
             val childParentId = getChildParentId()
             val childPinHash = getChildParentPinHash()
@@ -119,8 +174,10 @@ class AppPreferences(context: Context) {
     }
 
     fun isTamperGuardSetupActive(): Boolean {
-        if (getRole() == AppRole.CHILD) {
-            return isChildPaired() && isChildSetupComplete()
+        when (getRole()) {
+            AppRole.PERSONAL -> return isChildSetupComplete()
+            AppRole.CHILD -> return isChildPaired() && isChildSetupComplete()
+            else -> Unit
         }
         val (pid, phash) = resolveEffectiveParentAuthPair()
         return pid.isNotBlank() && phash.isNotBlank()
@@ -316,7 +373,8 @@ class AppPreferences(context: Context) {
         _childPairedFlow.value = readChildPaired()
     }
 
-    fun isChildSetupComplete(): Boolean = prefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false)
+    fun isChildSetupComplete(): Boolean = prefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false) &&
+        (!isPersonalUse() || getPersonalPinHash().isNotEmpty())
 
     fun setChildSetupComplete(complete: Boolean) {
         prefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETE, complete).apply()

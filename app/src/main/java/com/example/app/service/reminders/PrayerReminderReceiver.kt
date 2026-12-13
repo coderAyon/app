@@ -33,8 +33,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 val prefs = app.container.preferences
                 val policy = app.container.policyDao.getPolicy()
                 val settings = policy?.takeIf {
-                    prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
-                        it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId()
+                    prefs.isPersonalUse() || (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
+                        it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId())
                 }?.let { PrayerReminderSettings.decode(it.prayerRemindersConfig) }
                 val now = System.currentTimeMillis()
                 PrayerReminderAlarm.schedule(app, settings, now)

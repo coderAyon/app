@@ -104,7 +104,7 @@ class GuardianForegroundService : Service() {
                 }
                 Intent.ACTION_SCREEN_OFF -> {
                     GuardianAccessibilityService.clearLiveForeground()
-                    if (isActiveTelemetryAllowed()) {
+                    if (!container.preferences.isPersonalUse() && isActiveTelemetryAllowed()) {
                         container.presenceManager.updateChildLiveTelemetry(
                             childDeviceId = container.preferences.getOrCreateChildDeviceId(),
                             batteryLevel = -1,
@@ -120,7 +120,7 @@ class GuardianForegroundService : Service() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (!container.preferences.isChildPaired()) return
+            if (!container.preferences.isLocalProtectionDevice()) return
             startPresenceAndRemoteListener()
             serviceScope.launch {
                 val childId = container.preferences.getOrCreateChildDeviceId()
@@ -158,14 +158,14 @@ class GuardianForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
+        if (!container.preferences.isLocalProtectionDevice()) {
             stopSelfWithCleanup()
             return START_NOT_STICKY
         }
 
         ensureMonitoringActive()
         serviceScope.launch {
-            if (!container.preferences.isChildPaired()) return@launch
+            if (!container.preferences.isLocalProtectionDevice()) return@launch
             val policy = container.policyDao.getPolicy()?.toDomain()
             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
             if (policy != null) {
@@ -184,6 +184,9 @@ class GuardianForegroundService : Service() {
     }
 
     private fun isActiveTelemetryAllowed(policy: ChildDevicePolicy? = null): Boolean {
+        if (container.preferences.isPersonalUse()) {
+            return container.preferences.isChildSetupComplete() && (policy?.protectionEnabled ?: container.preferences.isProtectionEnabled())
+        }
         return ChildTelemetryGate.shouldStreamTelemetry(
             role = container.preferences.getRole(),
             isChildPaired = container.preferences.isChildPaired(),
@@ -194,14 +197,18 @@ class GuardianForegroundService : Service() {
     }
 
     internal fun ensureMonitoringActive() {
-        if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
+        if (!container.preferences.isLocalProtectionDevice()) {
             return
         }
-        registerConnectivityMonitor()
+        if (!container.preferences.isPersonalUse()) registerConnectivityMonitor()
         synchronized(listenerLock) {
             if (localEnforcementJob?.isActive != true) {
                 startLocalEnforcementObserver()
             }
+        }
+        if (container.preferences.isPersonalUse()) {
+            syncMonitoringMode()
+            return
         }
         startPresenceAndRemoteListener()
         if (container.preferences.isChildSetupComplete() && container.preferences.isPendingActivationSync()) {
@@ -223,7 +230,7 @@ class GuardianForegroundService : Service() {
     }
 
     internal fun syncMonitoringMode(policy: ChildDevicePolicy? = null) {
-        if (container.preferences.getRole() != AppRole.CHILD || !container.preferences.isChildPaired()) {
+        if (!container.preferences.isLocalProtectionDevice()) {
             stopSelfWithCleanup()
             return
         }
@@ -233,7 +240,7 @@ class GuardianForegroundService : Service() {
             registerPackageChangeReceiver()
             val (batteryLevel, isCharging) = readBatteryStatus()
             val liveForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent()
-            container.presenceManager.startChildPresence(
+            if (!container.preferences.isPersonalUse()) container.presenceManager.startChildPresence(
                 childDeviceId = childId,
                 batteryLevel = batteryLevel,
                 isCharging = isCharging,
@@ -259,7 +266,7 @@ class GuardianForegroundService : Service() {
         unregisterScreenReceiver()
         unregisterPackageChangeReceiver()
         GuardianAccessibilityService.clearLiveForeground()
-        if (childId.isNotBlank()) {
+        if (childId.isNotBlank() && !container.preferences.isPersonalUse()) {
             container.presenceManager.setProtectionPausedOffline(childId)
         }
     }
@@ -280,7 +287,7 @@ class GuardianForegroundService : Service() {
                     usageEntity?.perAppReelsMap().orEmpty()
                 )
             }.collectLatest { (policy, reelsCount, perAppReels) ->
-                if (policy != null && container.preferences.isChildPaired()) {
+                if (policy != null && container.preferences.isLocalProtectionDevice()) {
                     container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount, perAppReels)
                     syncMonitoringMode(policy)
                 }
@@ -414,7 +421,7 @@ class GuardianForegroundService : Service() {
     }
 
     private suspend fun enforceLocalPolicySnapshot() {
-        if (!container.preferences.isChildPaired()) return
+        if (!container.preferences.isLocalProtectionDevice()) return
         val todayKey = AppPreferences.todayDateKey()
         currentDateKeyFlow.value = todayKey
         val policy = container.policyDao.getPolicy()?.toDomain() ?: return
@@ -427,7 +434,7 @@ class GuardianForegroundService : Service() {
     }
 
     private suspend fun collectAndSyncTelemetryOnce() = telemetryMutex.withLock {
-        if (!container.preferences.isChildPaired()) return@withLock
+        if (!container.preferences.isLocalProtectionDevice()) return@withLock
         val childId = container.preferences.getOrCreateChildDeviceId()
         val prePolicy = container.policyDao.getPolicy()?.toDomain()
         if (!isActiveTelemetryAllowed(prePolicy)) {
@@ -485,6 +492,7 @@ class GuardianForegroundService : Service() {
             pauseTelemetryAndPresence(childId)
             return@withLock
         }
+        if (container.preferences.isPersonalUse()) return@withLock
         val (batteryLevel, isCharging) = readBatteryStatus()
         val latestDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: dailyEntity
         val liveA11yForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent(maxAgeMs = 120_000L)

@@ -63,6 +63,39 @@ class ReelsDetectorTest {
     }
 
     @Test
+    fun `one pager target is counted once even if scroll and caption events arrive late`() {
+        val first = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@alice", "Morning coffee"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val second = first.copy(textsAndDescriptions = listOf("Reels", "@bob", "Street food"))
+        val pkg = "com.instagram.android"
+
+        assertTrue(detector.shouldCountReelScroll(pkg, first, "ViewPager2", 0, 1, 0, 980, 1_000L))
+        assertFalse(detector.shouldCountReelScroll(pkg, first, "ViewPager2", 1, 1, 0, 980, 2_700L))
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, second, 3_500L))
+        assertFalse(detector.shouldCountReelScroll(pkg, second, "ViewPager2", 0, 1, 0, 980, 4_200L))
+        assertTrue(detector.shouldCountReelScroll(pkg, second, "ViewPager2", 1, 2, 0, 980, 4_300L))
+    }
+
+    @Test
+    fun `late scroll does not recount a Reel counted from its caption change`() {
+        val first = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@alice", "Morning coffee"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val second = first.copy(textsAndDescriptions = listOf("Reels", "@bob", "Street food"))
+        val pkg = "com.instagram.android"
+
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, first, 1_000L))
+        assertTrue(detector.checkContentAdvanceAndShouldCount(pkg, second, 2_800L))
+        assertFalse(detector.shouldCountReelScroll(pkg, second, "ViewPager2", 0, 1, 0, 980, 4_700L))
+        assertTrue(detector.shouldCountReelScroll(pkg, second, "ViewPager2", 1, 2, 0, 980, 6_000L))
+    }
+
+    @Test
     fun `ignores horizontal Instagram Stories tray`() {
         val storiesScreen = ScreenUiContext(
             viewIds = listOf("com.instagram.android:id/stories_tray", "com.instagram.android:id/reel_tray"),

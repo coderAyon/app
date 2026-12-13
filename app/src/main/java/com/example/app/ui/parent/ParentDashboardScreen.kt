@@ -126,6 +126,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -223,6 +224,7 @@ fun ParentDashboardScreen(
     onClearPinResetError: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onSwitchRole: () -> Unit,
+    onOpenPersonalUse: (() -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { 4 })
@@ -561,8 +563,17 @@ fun ParentDashboardScreen(
                                             }
                                         )
                                     }
+                                    if (onOpenPersonalUse != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("For personal use") },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenPersonalUse()
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
-                                        text = { Text("Switch Role") },
+                                        text = { Text("Switch use mode") },
                                         leadingIcon = {
                                             Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
                                         },
@@ -589,61 +600,7 @@ fun ParentDashboardScreen(
             }
         },
         bottomBar = {
-            if (uiState.selectedChild != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 19.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = androidx.compose.ui.graphics.lerp(SlateCard, MidnightSlate, 0.46f).copy(alpha = 0.96f),
-                        shadowElevation = 1.dp,
-                        border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .widthIn(max = 496.dp)
-                            .fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FloatingNavTabItem(
-                                label = "Overview",
-                                icon = Icons.Rounded.Home,
-                                selected = selectedTab == 0,
-                                onClick = { selectTab(0) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FloatingNavTabItem(
-                                label = "Controls",
-                                icon = Icons.Rounded.GridView,
-                                selected = selectedTab == 1,
-                                onClick = { selectTab(1) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FloatingNavTabItem(
-                                label = "Social & Reels",
-                                icon = Icons.Rounded.PlayCircle,
-                                selected = selectedTab == 2,
-                                onClick = { selectTab(2) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FloatingNavTabItem(
-                                label = "Network & Data",
-                                icon = Icons.Rounded.BarChart,
-                                selected = selectedTab == 3,
-                                onClick = { selectTab(3) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
+            if (uiState.selectedChild != null) ShieldGuardBottomNav(selectedTab, ::selectTab)
         }
     ) { innerPadding ->
         Box(
@@ -1351,6 +1308,68 @@ private fun ParentTamperGuardDialog(
                             }
                         }
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShieldGuardBottomNav(
+    selectedTab: Int,
+    selectTab: (Int) -> Unit,
+    containerColor: Color = androidx.compose.ui.graphics.lerp(SlateCard, MidnightSlate, 0.46f).copy(alpha = 0.96f),
+    shadowElevation: Dp = 1.dp
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 19.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = containerColor,
+            shadowElevation = shadowElevation,
+            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .widthIn(max = 496.dp)
+                .fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FloatingNavTabItem(
+                    label = "Overview",
+                    icon = Icons.Rounded.Home,
+                    selected = selectedTab == 0,
+                    onClick = { selectTab(0) },
+                    modifier = Modifier.weight(1f)
+                )
+                FloatingNavTabItem(
+                    label = "Controls",
+                    icon = Icons.Rounded.GridView,
+                    selected = selectedTab == 1,
+                    onClick = { selectTab(1) },
+                    modifier = Modifier.weight(1f)
+                )
+                FloatingNavTabItem(
+                    label = "Social & Reels",
+                    icon = Icons.Rounded.PlayCircle,
+                    selected = selectedTab == 2,
+                    onClick = { selectTab(2) },
+                    modifier = Modifier.weight(1f)
+                )
+                FloatingNavTabItem(
+                    label = "Network & Data",
+                    icon = Icons.Rounded.BarChart,
+                    selected = selectedTab == 3,
+                    onClick = { selectTab(3) },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }

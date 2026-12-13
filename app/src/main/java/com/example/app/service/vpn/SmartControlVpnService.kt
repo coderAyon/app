@@ -121,7 +121,7 @@ class SmartControlVpnService : VpnService() {
                 val app = application as? GuardianApplication
                 val prefs = app?.container?.preferences
                 val policy = app?.container?.policyDao?.getPolicy()?.toDomain()
-                if (prefs == null || policy == null || !policy.protectionEnabled || prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) {
+                if (prefs == null || policy == null || !policy.protectionEnabled || !prefs.isLocalProtectionDevice()) {
                     establishOrRebuildTunnelLocked(emptySet(), emptySet(), false, generation)
                     return@launch
                 }
@@ -190,8 +190,7 @@ class SmartControlVpnService : VpnService() {
         val app = application as? GuardianApplication
         val prefs = app?.container?.preferences
         if (prefs == null ||
-            prefs.getRole() != AppRole.CHILD ||
-            !prefs.isChildPaired() ||
+            !prefs.isLocalProtectionDevice() ||
             !prefs.isProtectionEnabled()
         ) {
             stopVpnTunnelLocked()

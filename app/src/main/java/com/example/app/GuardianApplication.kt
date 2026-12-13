@@ -12,6 +12,7 @@ import com.google.firebase.database.FirebaseDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -19,6 +20,7 @@ class GuardianApplication : Application() {
     lateinit var container: AppContainer
         private set
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         runCatching {
@@ -32,10 +34,11 @@ class GuardianApplication : Application() {
 
         val prefs: AppPreferences = container.preferences
         CoroutineScope(Dispatchers.Main).launch {
-            combine(prefs.roleFlow, prefs.childPairedFlow, prefs.setupCompleteFlow, container.policyDao.observePolicy()) {
+            combine(prefs.roleFlow, prefs.childPairedFlow, prefs.setupCompleteFlow, prefs.roleFlow.flatMapLatest { container.policyDao.observePolicy() }) {
                 role, paired, setupComplete, policy ->
-                if (role == AppRole.CHILD && paired && setupComplete && policy != null &&
-                    policy.childDeviceId == prefs.getOrCreateChildDeviceId() && policy.parentId == prefs.getChildParentId()
+                if (policy != null && ((role == AppRole.PERSONAL && policy.parentId == "personal") ||
+                    (role == AppRole.CHILD && paired && setupComplete &&
+                    policy.childDeviceId == prefs.getOrCreateChildDeviceId() && policy.parentId == prefs.getChildParentId()))
                 ) {
                     PrayerReminderSettings.decode(policy.prayerRemindersConfig)
                 } else {
@@ -45,7 +48,7 @@ class GuardianApplication : Application() {
                 PrayerReminderAlarm.schedule(this@GuardianApplication, settings)
             }
         }
-        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete()) {
+        if (prefs.isLocalProtectionDevice() && prefs.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(this) }
         }
     }

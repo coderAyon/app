@@ -116,7 +116,7 @@ fun SchedulesSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Bedtime, focus and reminders for the child device",
+                        text = "Bedtime, focus and reminders",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -361,7 +361,7 @@ fun SchedulesSheet(
                             Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = ElectricIndigo)
                             Column {
                                 Text("Bedtime Lock", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text("Locks entire child phone on schedule", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("Locks the phone on schedule", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
                     }

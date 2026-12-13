@@ -29,7 +29,7 @@ object AppIconManager {
         hideAppIcon: Boolean,
         role: AppRole,
         isChildPaired: Boolean
-    ): Boolean = hideAppIcon && role == AppRole.CHILD && isChildPaired
+    ): Boolean = hideAppIcon && (role == AppRole.PERSONAL || (role == AppRole.CHILD && isChildPaired))
 
     fun resolveEffectiveMode(
         hideAppMode: HideAppMode,

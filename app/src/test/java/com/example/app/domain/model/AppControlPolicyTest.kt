@@ -9,6 +9,30 @@ import org.junit.Test
 
 class AppControlPolicyTest {
     @Test
+    fun instagramRulesAndReelsBudgetDoNotEnableMessengerRules() {
+        val instagram = "com.instagram.android"
+        val messenger = "com.facebook.orca"
+        val policy = ChildDevicePolicy(
+            dnsFilterEnabled = true,
+            blockAdultDomains = false,
+            studyModeEnabled = true,
+            studyModeBlockedPackages = setOf(instagram),
+            internetBlockedPackages = setOf(instagram),
+            perAppReelsLimits = mapOf(instagram to 2)
+        )
+        assertTrue(instagram in policy.effectiveBlockedPackages())
+        assertFalse(messenger in policy.effectiveBlockedPackages())
+        assertFalse(messenger in policy.effectiveInternetBlockedPackages())
+        val instagramOnly = policy.effectiveBlockedDomains(2, perAppReelsCount = mapOf(instagram to 2))
+        assertTrue("instagram.com" in instagramOnly)
+        assertFalse("messenger.com" in instagramOnly)
+        val globalBudgetReached = policy.copy(studyModeEnabled = false, reelsLimit = 2)
+            .effectiveBlockedDomains(2, perAppReelsCount = mapOf(instagram to 2))
+        assertTrue("youtube.com" in globalBudgetReached)
+        assertFalse("messenger.com" in globalBudgetReached)
+    }
+
+    @Test
     fun inventoryUsesOnlyInstalledAppsAndSeparatesGamesFromReels() {
         val messenger = "com.facebook.orca"
         val telegram = "org.telegram.messenger"

@@ -1984,6 +1984,10 @@ class FirebaseRepository(
     }
 
     suspend fun pushSecurityAlert(childDeviceId: String, alert: SecurityAlert) {
+        if (preferences.isPersonalUse()) {
+            preferences.appendParentActivityAlert("personal", alert)
+            return
+        }
         if (!preferences.isChildPaired() || childDeviceId.isBlank()) return
         val db = firestore() ?: return
         val ts = if (alert.timestamp > 0L) alert.timestamp else System.currentTimeMillis()

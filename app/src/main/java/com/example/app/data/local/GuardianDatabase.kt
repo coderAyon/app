@@ -133,13 +133,20 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
-        fun getInstance(context: Context): GuardianDatabase {
+        @Volatile
+        private var personalInstance: GuardianDatabase? = null
+
+        fun getInstance(context: Context, personal: Boolean = false): GuardianDatabase {
+            if (personal) return synchronized(this) {
+                personalInstance ?: buildDatabase(context, "shieldguard_personal.db").also { personalInstance = it }
+            }
             return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    GuardianDatabase::class.java,
-                    "shieldguard_guardian.db"
-                )
+                instance ?: buildDatabase(context, "shieldguard_guardian.db").also { instance = it }
+            }
+        }
+
+        private fun buildDatabase(context: Context, fileName: String): GuardianDatabase =
+            Room.databaseBuilder(context.applicationContext, GuardianDatabase::class.java, fileName)
                     .addMigrations(
                         MIGRATION_1_2,
                         MIGRATION_2_3,
@@ -159,8 +166,5 @@ abstract class GuardianDatabase : RoomDatabase() {
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
-                    .also { instance = it }
-            }
-        }
     }
 }

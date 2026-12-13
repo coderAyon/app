@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -78,6 +79,8 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var pendingTamperRescanRunnable: Runnable? = null
 
     private var timeLimitWatchJob: Job? = null
+    private var personalUsageCounterJob: Job? = null
+    private var personalUsageCounter: PersonalUsageCounter? = null
 
     private fun isReelsTrackingPackage(pkg: String): Boolean =
         SocialAppCatalog.isShortFormCapablePackage(pkg) &&
@@ -155,9 +158,19 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         startAppTimeLimitWatch()
+        if (personalUsageCounterJob?.isActive != true) {
+            val counter = PersonalUsageCounter(this, container)
+            personalUsageCounter = counter
+            personalUsageCounterJob = serviceScope.launch {
+                counter.observe(foregroundPackage, ::isReelsTrackingPackage)
+            }
+        }
         val prefs = container.preferences
+        if (prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value && prefs.isProtectionEnabled()) {
+            refreshPersonalCounterForeground()
+        }
         com.example.app.service.monitor.GuardianForegroundService.clearAllAppNotifications(applicationContext)
-        if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
+        if (prefs.isLocalProtectionDevice()) {
             serviceScope.launch {
                 val policy = container.policyDao.getPolicy()?.toDomain()
                 val mode = policy?.effectiveHideAppMode() ?: prefs.getChildHideAppMode()
@@ -185,15 +198,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         val limit: DailyAppTimeLimit
     )
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun startAppTimeLimitWatch() {
         timeLimitWatchJob?.cancel()
         timeLimitWatchJob = serviceScope.launch {
             val prefs = container.preferences
             val power = getSystemService(PowerManager::class.java)
             val keyguard = getSystemService(KeyguardManager::class.java)
-            combine(container.policyDao.observePolicy(), foregroundPackage, prefs.childPairedFlow, prefs.roleFlow) {
+            combine(prefs.roleFlow.flatMapLatest { container.policyDao.observePolicy() }, foregroundPackage, prefs.childPairedFlow, prefs.roleFlow) {
                 entity, pkg, paired, role ->
-                val policy = entity?.takeIf { paired && role == AppRole.CHILD && it.protectionEnabled }?.toDomain()
+                val policy = entity?.takeIf { ((role == AppRole.PERSONAL && it.parentId == "personal") || (paired && role == AppRole.CHILD && it.parentId != "personal")) && it.protectionEnabled }?.toDomain()
                 val limit = policy?.dailyAppTimeLimit(pkg)
                 if (policy != null && limit != null) {
                     AppTimeWatch(policy.childDeviceId, pkg, limit)
@@ -261,12 +275,18 @@ class GuardianAccessibilityService : AccessibilityService() {
             currentForegroundPackage = ""
         }
         val prefs = container.preferences
-        val isChildMonitoringRole = prefs.getRole() == AppRole.CHILD &&
-            prefs.isChildPaired() &&
+        val isChildMonitoringRole = prefs.isLocalProtectionDevice() &&
             prefs.isChildSetupComplete()
         val isTamperProtected = prefs.isTamperGuardSetupActive()
         if (!isChildMonitoringRole && !isTamperProtected) return
 
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value && prefs.isProtectionEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+                event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0)
+        ) {
+            refreshPersonalCounterForeground()
+        }
         val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
 
@@ -328,6 +348,12 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         if (eventPkg == packageName) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                if (prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value) {
+                    // A non-focusable counter can report a window change while another app is still active.
+                    val focused = windows.firstOrNull { it.id == event.windowId }?.isFocused
+                        ?: (rootInActiveWindow?.packageName?.toString() == packageName)
+                    if (!focused) return
+                }
                 currentForegroundPackage = ""
                 lastShieldGuardContextElapsedMs = 0L
                 if (!protectionPaused) {
@@ -620,6 +646,18 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun refreshPersonalCounterForeground() {
+        val focusedApp = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
+        val pkg = focusedApp?.root?.packageName?.toString() ?: return
+        if (isSystemOverlayOrInputPackage(pkg)) return
+        if (pkg == packageName) {
+            currentForegroundPackage = ""
+        } else if (currentForegroundPackage != pkg) {
+            reelsDetector.clearContextIfPackageChanged(pkg)
+            currentForegroundPackage = pkg
+        }
+    }
+
     private fun handleWindowOrContentCheck(
         pkg: String,
         uiContext: ScreenUiContext,
@@ -851,7 +889,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 prev
             }
         }
-        if (shouldSendAlert && container.preferences.isChildPaired()) {
+        if (shouldSendAlert && container.preferences.isLocalProtectionDevice()) {
             val childId = container.preferences.getOrCreateChildDeviceId()
             val surface = if (decision.isIncognitoDetected) "Incognito / Private Mode" else "Browser"
             container.firebaseRepository.pushSecurityAlert(
@@ -1147,7 +1185,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         prefs: AppPreferences,
         nowElapsed: Long
     ) {
-        if (prefs.getRole() == AppRole.CHILD) return
+        if (prefs.getRole() == AppRole.CHILD || prefs.isPersonalUse()) return
         val parentId = prefs.getParentId()
         if (parentId.isBlank()) return
         if (nowElapsed - lastParentAutoUnlinkElapsedMs < 8_000L) return
@@ -1291,25 +1329,34 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long) {
+        val prefs = container.preferences
+        val role = prefs.getRole()
+        val database = container.database
+        val policyDao = database.policyDao()
+        val usageDao = database.dailyUsageDao()
         serviceScope.launch {
             reelsCountMutex.withLock {
                 val now = System.currentTimeMillis()
                 val dateKey = AppPreferences.todayDateKey(now)
-                if (!container.preferences.isChildPaired()) return@withLock
-                val policy = container.policyDao.getPolicy()?.toDomain()
-                if (!ChildTelemetryGate.shouldStreamTelemetry(
-                        role = container.preferences.getRole(),
-                        isChildPaired = container.preferences.isChildPaired(),
-                        isChildSetupComplete = container.preferences.isChildSetupComplete(),
-                        isProtectionEnabled = container.preferences.isProtectionEnabled(),
+                val policy = policyDao.getPolicy()?.toDomain()
+                if (prefs.getRole() != role) return@withLock
+                val canCount = if (role == AppRole.PERSONAL) {
+                    prefs.isChildSetupComplete() && prefs.isProtectionEnabled() &&
+                        policy?.parentId == "personal" && policy.isEffectiveProtectionOn()
+                } else {
+                    ChildTelemetryGate.shouldStreamTelemetry(
+                        role = role,
+                        isChildPaired = prefs.isChildPaired(),
+                        isChildSetupComplete = prefs.isChildSetupComplete(),
+                        isProtectionEnabled = prefs.isProtectionEnabled(),
                         policyProtectionEnabled = policy?.protectionEnabled
                     )
-                ) {
-                    return@withLock
                 }
+                if (!canCount) return@withLock
                 val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
-                val existingUsage = container.dailyUsageDao.getByDate(dateKey)
-                val overrideActive = container.preferences.isContentOverrideActive()
+                val existingUsage = usageDao.getByDate(dateKey)
+                if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
+                val overrideActive = prefs.isContentOverrideActive()
                 if (policy != null && !overrideActive && existingUsage != null) {
                     val prevPerApp = existingUsage.perAppReelsMap()
                     if (policy.isReelsLimitExceededForApp(canonicalPkg, existingUsage.dailyReelsCount, prevPerApp)) {
@@ -1324,12 +1371,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                var updated = container.dailyUsageDao.incrementReelsCount(
+                var updated = usageDao.incrementReelsCount(
                     date = dateKey,
                     nowMs = now,
                     sourcePackage = canonicalPkg
                 )
-                val childId = container.preferences.getOrCreateChildDeviceId()
+                if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
+                val childId = prefs.getOrCreateChildDeviceId()
                 var forceRemoteSync = false
 
                 if (policy != null && !overrideActive) {
@@ -1344,10 +1392,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                     ) {
                         forceRemoteSync = true
                         val breakUntil = now + MINDFUL_BREAK_DURATION_MS
-                        container.policyDao.updateMindfulBreak(breakUntil, now)
-                        updated = container.dailyUsageDao.incrementDoomscrollBursts(dateKey, now)
+                        policyDao.updateMindfulBreak(breakUntil, now)
+                        updated = usageDao.incrementDoomscrollBursts(dateKey, now)
+                        if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
                         enforceMindfulBreak(breakUntil)
-                        if (container.preferences.isChildPaired()) {
+                        if (container.preferences.isLocalProtectionDevice()) {
                             container.firebaseRepository.pushSecurityAlert(
                                 childDeviceId = childId,
                                 alert = SecurityAlert(
@@ -1370,7 +1419,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 false
                             }
                         }
-                        if (shouldSendLimitAlert && container.preferences.isChildPaired()) {
+                        if (shouldSendLimitAlert && container.preferences.isLocalProtectionDevice()) {
                             val isCustom = policy.customReelsLimitForPackage(canonicalPkg) != null
                             container.firebaseRepository.pushSecurityAlert(
                                 childDeviceId = childId,
@@ -1389,7 +1438,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                if (ChildTelemetryGate.shouldStreamTelemetry(
+                if (role == AppRole.CHILD && ChildTelemetryGate.shouldStreamTelemetry(
                         role = container.preferences.getRole(),
                         isChildPaired = container.preferences.isChildPaired(),
                         isChildSetupComplete = container.preferences.isChildSetupComplete(),
@@ -2312,6 +2361,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         abandonPendingAudioFocus()
         mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
+        personalUsageCounter?.hide()
         super.onDestroy()
     }
 
@@ -2371,6 +2421,9 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
             if (foundViaManager) return true
 
+            if (Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) {
+                return false
+            }
             val rawSetting = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES

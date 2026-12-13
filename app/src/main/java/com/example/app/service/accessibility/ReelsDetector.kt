@@ -47,6 +47,12 @@ class ReelsDetector(
     @Volatile
     private var lastContentChangeElapsedMs: Long = 0L
 
+    private var lastCountedReelPackage = ""
+    private var lastCountedReelIndex = -1
+    private var lastCountedScrollY = 0
+    private var lastCountWasContentOnly = false
+    private var pendingScrollContentUntil = 0L
+
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
     fun updateConfirmedContext(
@@ -93,6 +99,7 @@ class ReelsDetector(
                     lastContentTokens = emptySet()
                     lastContentChangeElapsedMs = 0L
                 }
+                if (lastCountedReelPackage == canonical) resetReelIdentity()
             }
         }
         return confirmed
@@ -229,6 +236,7 @@ class ReelsDetector(
                 lastContentTokens = emptySet()
                 lastContentChangeElapsedMs = 0L
             }
+            if (lastCountedReelPackage != canonicalNew) resetReelIdentity()
         }
     }
 
@@ -275,6 +283,14 @@ class ReelsDetector(
                 return@synchronized false
             }
 
+            if (lastCountedReelPackage == canonical && nowElapsedMs <= pendingScrollContentUntil) {
+                // One pager move can deliver its new caption after the timer's normal debounce.
+                pendingScrollContentUntil = 0L
+                lastContentTokens = tokens
+                lastContentChangeElapsedMs = nowElapsedMs
+                return@synchronized false
+            }
+
             val dwellOk = (nowElapsedMs - lastContentChangeElapsedMs) >= MIN_CONTENT_ADVANCE_DWELL_MS
             val debounceOk = lastCountedElapsedMs == 0L || (nowElapsedMs - lastCountedElapsedMs) >= debounceMs
             if (!dwellOk || !debounceOk) {
@@ -286,6 +302,10 @@ class ReelsDetector(
             lastContentTokens = tokens
             lastContentChangeElapsedMs = nowElapsedMs
             lastCountedElapsedMs = nowElapsedMs
+            lastCountedReelPackage = canonical
+            lastCountedReelIndex = -1
+            lastCountWasContentOnly = true
+            pendingScrollContentUntil = 0L
             recentScrollTimestamps.addLast(nowElapsedMs)
             pruneScrollWindowLocked(nowElapsedMs)
             true
@@ -358,11 +378,36 @@ class ReelsDetector(
 
             if (!isValidPager || !contextActive) return@synchronized false
 
+            val replacedContent = tokens.isNotEmpty() && lastContentPackage == canonical &&
+                (lastContentTokens - tokens).isNotEmpty() && (tokens - lastContentTokens).isNotEmpty()
+            if (lastCountedReelPackage == canonical) {
+                if (!replacedContent && lastCountWasContentOnly && nowElapsedMs - lastCountedElapsedMs <= EVENT_PAIR_WINDOW_MS) {
+                    lastCountedReelIndex = toIndex
+                    lastCountedScrollY = scrollY
+                    lastCountWasContentOnly = false
+                    return@synchronized false
+                }
+                val repeatedIndex = toIndex >= 0 && toIndex == lastCountedReelIndex
+                val repeatedOffset = toIndex < 0 && scrollDeltaY == 0 && scrollY == lastCountedScrollY
+                if ((repeatedIndex || repeatedOffset) && (!replacedContent || nowElapsedMs <= pendingScrollContentUntil)) {
+                    if (replacedContent) {
+                        lastContentTokens = tokens
+                        lastContentChangeElapsedMs = nowElapsedMs
+                        pendingScrollContentUntil = 0L
+                    }
+                    return@synchronized false
+                }
+            }
             if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
                 return@synchronized false
             }
 
             lastCountedElapsedMs = nowElapsedMs
+            lastCountedReelPackage = canonical
+            lastCountedReelIndex = toIndex
+            lastCountedScrollY = scrollY
+            lastCountWasContentOnly = false
+            pendingScrollContentUntil = if (replacedContent) 0L else nowElapsedMs + EVENT_PAIR_WINDOW_MS
             if (tokens.isNotEmpty()) {
                 lastContentPackage = canonical
                 lastContentTokens = tokens
@@ -411,8 +456,17 @@ class ReelsDetector(
             lastContentPackage = ""
             lastContentTokens = emptySet()
             lastContentChangeElapsedMs = 0L
+            resetReelIdentity()
             recentScrollTimestamps.clear()
         }
+    }
+
+    private fun resetReelIdentity() {
+        lastCountedReelPackage = ""
+        lastCountedReelIndex = -1
+        lastCountedScrollY = 0
+        lastCountWasContentOnly = false
+        pendingScrollContentUntil = 0L
     }
 
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
@@ -703,6 +757,7 @@ class ReelsDetector(
 
     companion object {
         const val DEFAULT_DEBOUNCE_MS = 1_500L
+        private const val EVENT_PAIR_WINDOW_MS = 5_000L
         const val MIN_CONTENT_ADVANCE_DWELL_MS = 1_000L
         const val CONTEXT_STICKINESS_MS = 45_000L
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L

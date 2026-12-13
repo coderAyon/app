@@ -36,6 +36,8 @@ import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.service.monitor.AppIconManager
 import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.ui.personal.PersonalDashboard
+import com.example.app.ui.personal.UseModePicker
 import com.example.app.ui.child.ChildPairingScreen
 import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
@@ -156,6 +158,9 @@ class MainActivity : ComponentActivity() {
         intent?.data = null
         val role = container.preferences.getRole()
         when {
+            role == AppRole.PERSONAL -> {
+                inviteBannerNoticeState = "Switch to Remote Control from Personal Use settings before opening this invite."
+            }
             container.preferences.isChildPaired() -> {
                 inviteBannerNoticeState = "This child device is already paired to a Parent Console."
             }
@@ -193,10 +198,10 @@ private fun ShieldGuardAppRoot(
     val savedHideMode by container.preferences.childHideAppModeFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(activeRole, savedHideMode) {
-        if (activeRole != AppRole.CHILD) {
+        if (activeRole != AppRole.CHILD && activeRole != AppRole.PERSONAL) {
             AppIconManager.ensureLauncherVisible(activityContext)
             AppIconManager.syncTaskVisibility(activityContext, HideAppMode.VISIBLE)
-        } else if (container.preferences.isChildPaired()) {
+        } else if (container.preferences.isLocalProtectionDevice()) {
             AppIconManager.syncLauncherVisibility(
                 context = activityContext,
                 hideAppMode = savedHideMode,
@@ -208,6 +213,8 @@ private fun ShieldGuardAppRoot(
         }
     }
 
+    var remotePicker by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+
     AnimatedContent(
         targetState = activeRole,
         transitionSpec = {
@@ -218,11 +225,21 @@ private fun ShieldGuardAppRoot(
     ) { role ->
         when (role) {
             AppRole.UNASSIGNED -> {
-                RoleSelectionScreen(
-                    onSelectParent = { container.preferences.setRole(AppRole.PARENT) },
-                    onSelectChild = { container.preferences.setRole(AppRole.CHILD) }
-                )
+                if (remotePicker || initialInviteUrl.isNotBlank()) {
+                    androidx.activity.compose.BackHandler { remotePicker = false }
+                    RoleSelectionScreen(
+                        onSelectParent = { remotePicker = false; container.preferences.setRole(AppRole.PARENT) },
+                        onSelectChild = { remotePicker = false; container.preferences.setRole(AppRole.CHILD) }
+                    )
+                } else {
+                    UseModePicker(
+                        onPersonal = { container.preferences.setRole(AppRole.PERSONAL) },
+                        onRemote = { remotePicker = true }
+                    )
+                }
             }
+
+            AppRole.PERSONAL -> PersonalDashboard(container, launchedFromStealthAlias)
 
             AppRole.PARENT -> {
                 val parentVm: ParentViewModel = viewModel(
@@ -268,6 +285,31 @@ private fun ShieldGuardAppRoot(
                             onClearAuthError = parentVm::clearAuthError
                         )
                     } else {
+                        var showPersonalIntro by rememberSaveable {
+                            mutableStateOf(!container.preferences.hasSeenPersonalUseIntro())
+                        }
+                        fun dismissPersonalIntro() {
+                            showPersonalIntro = false
+                            container.preferences.markPersonalUseIntroSeen()
+                        }
+                        if (showPersonalIntro && activeRole == AppRole.PARENT) {
+                            androidx.compose.material3.AlertDialog(
+                                onDismissRequest = ::dismissPersonalIntro,
+                                title = { androidx.compose.material3.Text("Choose how to use ShieldGuard") },
+                                text = { androidx.compose.material3.Text("Manage this phone with a Personal PIN, or continue using your Parent Console.") },
+                                confirmButton = {
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        dismissPersonalIntro()
+                                        parentVm.switchToPersonalUse()
+                                    }) { androidx.compose.material3.Text("For personal use") }
+                                },
+                                dismissButton = {
+                                    androidx.compose.material3.TextButton(onClick = ::dismissPersonalIntro) {
+                                        androidx.compose.material3.Text("Keep remote control")
+                                    }
+                                }
+                            )
+                        }
                         ParentDashboardScreen(
                             uiState = uiState,
                             onSelectChild = parentVm::selectChild,
@@ -320,6 +362,10 @@ private fun ShieldGuardAppRoot(
                             onClearPinResetError = parentVm::clearPinResetError,
                             onDismissBanner = parentVm::dismissBanner,
                             onSwitchRole = parentVm::switchRoleWithoutSignOut,
+                            onOpenPersonalUse = {
+                                dismissPersonalIntro()
+                                parentVm.switchToPersonalUse()
+                            },
                             onSignOut = parentVm::signOutAndSwitchRole
                         )
                     }

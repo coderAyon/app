@@ -1812,14 +1812,18 @@ class ParentViewModel(
         }
     }
 
-    fun switchRoleWithoutSignOut() {
+    fun switchRoleWithoutSignOut() = switchUseMode(AppRole.UNASSIGNED)
+
+    fun switchToPersonalUse() = switchUseMode(AppRole.PERSONAL)
+
+    private fun switchUseMode(role: AppRole) {
         authJob?.cancel()
         pinVerifyJob?.cancel()
         pinUnlockJob?.cancel()
         pinLockoutTickerJob?.cancel()
         parentIdFlow.value = ""
         _localState.value = initialState()
-        preferences.setRole(AppRole.UNASSIGNED)
+        preferences.setRole(role)
     }
 
     override fun onCleared() {

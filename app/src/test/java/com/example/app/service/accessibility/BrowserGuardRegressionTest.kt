@@ -8,6 +8,16 @@ import org.junit.Test
 
 class BrowserGuardRegressionTest {
 
+    @Test
+    fun reachingReelsBudgetDoesNotBlockMessengerWebsite() {
+        val context = ScreenUiContext(
+            emptyList(), emptyList(), emptyList(), inputOrUrlTexts = listOf("https://www.messenger.com/")
+        )
+        assertFalse(BrowserGuardDetector.evaluate("com.android.chrome", context, permissivePolicy, 100).blocked)
+        val instagram = context.copy(inputOrUrlTexts = listOf("https://www.instagram.com/"))
+        assertTrue(BrowserGuardDetector.evaluate("com.android.chrome", instagram, permissivePolicy, 100).blocked)
+    }
+
     private val permissivePolicy = ChildDevicePolicy(
         dnsFilterEnabled = true,
         blockAdultDomains = true,

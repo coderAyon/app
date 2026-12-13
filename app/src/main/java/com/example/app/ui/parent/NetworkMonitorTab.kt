@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -115,7 +114,7 @@ fun NetworkMonitorTab(
 ) {
     val policy = child.policy
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
-    var inspectedApp by remember { mutableStateOf<AppNetworkStats?>(null) }
+    var inspectedPackage by remember(policy.childDeviceId) { mutableStateOf<String?>(null) }
     val expandedInternetBlocked = SocialAppCatalog.expandWithAliases(policy.internetBlockedPackages)
 
     val appLocks = SocialAppCatalog.expandWithAliases(policy.blockedPackages)
@@ -453,12 +452,11 @@ fun NetworkMonitorTab(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = SlateCard,
-                shadowElevation = 2.dp,
                 border = BorderStroke(1.dp, borderColor),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { inspectedApp = app }
+                    .clickable { inspectedPackage = app.packageName }
             ) {
                 Row(
                     modifier = Modifier
@@ -467,19 +465,7 @@ fun NetworkMonitorTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (isEffectiveBlocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(CrimsonBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.PublicOff, null, Modifier.size(20.dp), tint = CrimsonAlert)
-                        }
-                    } else {
-                        ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = child.installedAppIcons[canonicalPkg])
-                    }
+                    ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = child.installedAppIcons[canonicalPkg])
 
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -525,7 +511,7 @@ fun NetworkMonitorTab(
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
-                        val fraction = (app.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0.03f, 1f)
+                        val fraction = (app.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f)
                         LinearProgressIndicator(
                             progress = { fraction },
                             color = barColor,
@@ -554,7 +540,7 @@ fun NetworkMonitorTab(
         }
     }
 
-    val appForDetails = inspectedApp
+    val appForDetails = statsList.firstOrNull { it.packageName == inspectedPackage }
     if (appForDetails != null) {
         val canonicalPkg = SocialAppCatalog.canonicalPackageFor(appForDetails.packageName)
         val socialApp = SocialAppCatalog.findByPackage(appForDetails.packageName)
@@ -568,11 +554,12 @@ fun NetworkMonitorTab(
             app = appForDetails,
             syncedIcon = child.installedAppIcons[canonicalPkg],
             isInternetCut = isConfiguredBlocked,
+            dnsShieldEnabled = policy.dnsFilterEnabled,
             forcedByCutAll = forcedByCutAll,
             onToggleInternetCut = { cut ->
                 onToggleInternetKillSwitch(appForDetails.packageName, cut)
             },
-            onDismiss = { inspectedApp = null }
+            onDismiss = { inspectedPackage = null }
         )
     }
 }
@@ -639,6 +626,7 @@ private fun AppDataUsageSheet(
     app: AppNetworkStats,
     syncedIcon: String?,
     isInternetCut: Boolean,
+    dnsShieldEnabled: Boolean,
     forcedByCutAll: Boolean,
     onToggleInternetCut: (Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -741,7 +729,9 @@ private fun AppDataUsageSheet(
                             color = TextPrimary
                         )
                         Text(
-                            text = if (forcedByCutAll) {
+                            text = if (isInternetCut && !dnsShieldEnabled) {
+                                "Rule saved · DNS Shield off"
+                            } else if (forcedByCutAll) {
                                 "Blocked globally via Cut Social Internet"
                             } else if (isInternetCut) {
                                 "Internet blocked via DNS Shield"
@@ -749,7 +739,7 @@ private fun AppDataUsageSheet(
                                 "App has normal internet access"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isInternetCut) CrimsonAlert else TextSecondary
+                            color = if (dnsShieldEnabled && isInternetCut) CrimsonAlert else TextSecondary
                         )
                     }
                     Switch(

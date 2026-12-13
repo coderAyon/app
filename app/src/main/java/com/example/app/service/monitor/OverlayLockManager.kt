@@ -107,16 +107,18 @@ class OverlayLockManager(
         rootOverlayView?.isAttachedToWindow == true
     }
 
+    private val pinLabel: String get() = if (preferences.isPersonalUse()) "Personal PIN" else "Parent PIN"
+
     fun showDeviceLocked(
         subtitleOverride: String? = null,
         onEmergencyUnlocked: () -> Unit
     ) {
         showInternal(
             mode = LockOverlayMode.DEVICE_LOCKED,
-            badgeText = if (subtitleOverride != null) "SCHEDULED LOCK" else "REMOTE LOCK ACTIVE",
-            headline = "Device Locked by Parent",
+            badgeText = if (subtitleOverride != null) "SCHEDULED LOCK" else if (preferences.isPersonalUse()) "PERSONAL LOCK" else "REMOTE LOCK ACTIVE",
+            headline = if (preferences.isPersonalUse()) "Phone Locked" else "Device Locked by Parent",
             subtitle = subtitleOverride
-                ?: "Your parent has remotely locked this phone. Enter the 4-digit Parent PIN for emergency unlock.",
+                ?: if (preferences.isPersonalUse()) "Enter your Personal PIN to unlock this phone." else "Your parent has remotely locked this phone. Enter the 4-digit Parent PIN for emergency unlock.",
             showReturnHomeButton = false,
             showBonusRequestButton = false,
             onReturnHome = {},
@@ -130,7 +132,7 @@ class OverlayLockManager(
             mode = LockOverlayMode.BOOT_PIN_REQUIRED,
             badgeText = "POST-RESTART SECURITY LOCK",
             headline = "Device Restarted — Shield PIN Required",
-            subtitle = "ShieldGuard requires the 4-digit Parent PIN after restarting or powering on this paired phone.",
+            subtitle = "Enter your 4-digit $pinLabel after restarting this phone.",
             showReturnHomeButton = false,
             showBonusRequestButton = false,
             expandPinByDefault = true,
@@ -159,7 +161,7 @@ class OverlayLockManager(
             headline = "Reels limit reached",
             subtitle = "You watched $dailyCount of $reelsLimit short videos today.",
             showReturnHomeButton = true,
-            showBonusRequestButton = true,
+            showBonusRequestButton = !preferences.isPersonalUse(),
             bonusUnitIsMinutes = false,
             targetKey = canonicalPkg.ifBlank { LockOverlayMode.REELS_LIMIT_REACHED.name },
             onReturnHome = onReturnHome,
@@ -181,7 +183,7 @@ class OverlayLockManager(
             mode = LockOverlayMode.MINDFUL_BREAK,
             badgeText = "SMART DOOMSCROLL GUARD",
             headline = "Take a ${minsLeft}-Minute Mindful Break",
-            subtitle = "Take a $minsLeft-minute break from short videos, or verify the Parent PIN.",
+            subtitle = "Take a $minsLeft-minute break from short videos, or verify the $pinLabel.",
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             onReturnHome = onReturnHome,
@@ -198,7 +200,9 @@ class OverlayLockManager(
         onRequestBonusReels: (Int, String) -> Unit,
         onParentOverride: () -> Unit
     ) {
-        val reason = if (studyModeActive) {
+        val reason = if (preferences.isPersonalUse()) {
+            "Enter your Personal PIN for temporary access."
+        } else if (studyModeActive) {
             "Study Mode is active. Request temporary access below or wait until Study Mode ends."
         } else {
             "Your parent has locked access to $appName. You can request custom access time below."
@@ -212,10 +216,10 @@ class OverlayLockManager(
             mode = LockOverlayMode.APP_BLOCKED,
             targetKey = canonicalPkg.ifBlank { "APP_BLOCKED:$appName:$studyModeActive" },
             badgeText = if (studyModeActive) "STUDY MODE ACTIVE" else "APP LOCKED",
-            headline = "$appName Locked by Parent",
+            headline = if (preferences.isPersonalUse()) "$appName Locked" else "$appName Locked by Parent",
             subtitle = reason,
             showReturnHomeButton = true,
-            showBonusRequestButton = true,
+            showBonusRequestButton = !preferences.isPersonalUse(),
             bonusUnitIsMinutes = true,
             expandPinByDefault = false,
             returnHomeLabel = "Return to Home",
@@ -239,9 +243,9 @@ class OverlayLockManager(
             targetKey = "$packageName:$limitMinutes:$dateKey",
             badgeText = "DAILY TIME LIMIT",
             headline = "$appName Time Limit Reached",
-            subtitle = "You've used $limitMinutes minutes today. You can ask your parent for more time.",
+            subtitle = if (preferences.isPersonalUse()) "You've used $limitMinutes minutes today. Enter your Personal PIN for temporary access." else "You've used $limitMinutes minutes today. You can ask your parent for more time.",
             showReturnHomeButton = true,
-            showBonusRequestButton = true,
+            showBonusRequestButton = !preferences.isPersonalUse(),
             bonusUnitIsMinutes = true,
             expandPinByDefault = false,
             returnHomeLabel = "Return to Home",
@@ -920,7 +924,7 @@ class OverlayLockManager(
 
         val togglePinButton = if (!expandPinByDefault) {
             TextView(appContext).apply {
-                text = if (showReturnHomeButton) "Unlock with Parent PIN" else "Emergency Parent PIN Unlock"
+                text = if (showReturnHomeButton) "Unlock with $pinLabel" else "Emergency $pinLabel Unlock"
                 setTextColor(primaryText)
                 minHeight = dp(48)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -972,7 +976,7 @@ class OverlayLockManager(
         pinContainer.addView(dotsRow)
 
         val errorLabel = TextView(appContext).apply {
-            text = "Enter 4-digit Parent PIN"
+            text = "Enter 4-digit $pinLabel"
             setTextColor(mutedText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
@@ -1028,7 +1032,7 @@ class OverlayLockManager(
                         errorLabel.text = "Too many attempts. Locked for 30s"
                         onPinBruteForceAttempt?.invoke(failedPinAttempts)
                     } else {
-                        errorLabel.text = "Incorrect Parent PIN"
+                        errorLabel.text = "Incorrect $pinLabel"
                     }
                     errorLabel.setTextColor(Color.parseColor("#EF4444"))
                     enteredPin = ""
@@ -1039,7 +1043,7 @@ class OverlayLockManager(
                     }, 450L)
                 }
             } else {
-                errorLabel.text = "Enter 4-digit Parent PIN"
+                errorLabel.text = "Enter 4-digit $pinLabel"
                 errorLabel.setTextColor(mutedText)
             }
         }

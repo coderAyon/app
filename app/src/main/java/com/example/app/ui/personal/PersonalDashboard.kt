@@ -1,0 +1,675 @@
+package com.example.app.ui.personal
+
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.net.VpnService
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.room.withTransaction
+import com.example.app.data.local.AppPreferences
+import com.example.app.data.local.PolicyEntity
+import com.example.app.di.AppContainer
+import com.example.app.domain.model.*
+import com.example.app.service.accessibility.GuardianAccessibilityService
+import com.example.app.service.admin.GuardianDeviceAdminReceiver
+import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.vpn.SmartControlVpnService
+import com.example.app.ui.child.StealthCalculatorScreen
+import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.openProtectionAccessibilitySettings
+import com.example.app.ui.components.protectionAppInfoIntent
+import com.example.app.ui.parent.*
+import com.example.app.ui.theme.ElectricIndigo
+import com.example.app.ui.theme.IndigoTintBg
+import com.example.app.ui.theme.MidnightSlate
+import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.TextPrimary
+import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias: Boolean = false) {
+    val context = LocalContext.current
+    val prefs = container.preferences
+    val db = remember { container.database }
+    val dao = remember(db) { db.policyDao() }
+    val scope = rememberCoroutineScope()
+    val policyFlow = remember(dao) { dao.observePolicy() }
+    val entity by policyFlow.collectAsStateWithLifecycle(initialValue = null)
+    val policy = remember(entity) { entity?.toDomain() }
+    val hasReelsLimit = policy?.let { current ->
+        current.hasGlobalReelsLimit() || current.perAppReelsLimits.keys.any { current.customReelsLimitForPackage(it) != null }
+    } == true
+    var signedIn by remember { mutableStateOf(false) }
+    val activated by prefs.setupCompleteFlow.collectAsStateWithLifecycle()
+    var activating by remember { mutableStateOf(false) }
+    var pinDialog by remember { mutableStateOf<String?>(null) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var schedulesOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var alertsOpen by remember { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf(false) }
+    var appearanceOpen by remember { mutableStateOf(false) }
+    var showReelsActivation by rememberSaveable { mutableStateOf(false) }
+    val floatingCounterEnabled by prefs.personalUsageCounterEnabled.collectAsStateWithLifecycle()
+    val floatingCounterOpacity by prefs.personalUsageCounterOpacity.collectAsStateWithLifecycle()
+    var accessibilityReady by remember(context) {
+        mutableStateOf(GuardianAccessibilityService.isServiceEnabled(context))
+    }
+    var overlayReady by remember(context) { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var usageAccessReady by remember(context) { mutableStateOf(container.usageStatsCollector.hasUsageAccessPermission()) }
+    var vpnReady by remember { mutableStateOf(false) }
+    var adminReady by remember { mutableStateOf(false) }
+    val adminComponent = remember(context) { ComponentName(context, GuardianDeviceAdminReceiver::class.java) }
+    fun refreshPermissions() {
+        accessibilityReady = GuardianAccessibilityService.isServiceEnabled(context)
+        overlayReady = Settings.canDrawOverlays(context)
+        usageAccessReady = container.usageStatsCollector.hasUsageAccessPermission()
+        vpnReady = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
+        adminReady = context.getSystemService(DevicePolicyManager::class.java)?.isAdminActive(adminComponent) == true
+    }
+    LifecycleResumeEffect(context) {
+        refreshPermissions()
+        onPauseOrDispose { }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshPermissions()
+        if (accessibilityReady && prefs.isProtectionEnabled() && prefs.isChildSetupComplete()) {
+            GuardianForegroundService.start(context)
+        }
+    }
+    fun openSettings(intent: Intent, fallback: Intent = protectionAppInfoIntent(context)) {
+        runCatching { permissionLauncher.launch(intent) }
+            .onFailure { runCatching { permissionLauncher.launch(fallback) } }
+    }
+
+    fun change(transform: (ChildDevicePolicy) -> ChildDevicePolicy) {
+        scope.launch {
+            val protectionChange = db.withTransaction {
+                val current = dao.getPolicy()?.toDomain() ?: return@withTransaction null
+                val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
+                dao.upsertPolicy(PolicyEntity.fromDomain(updated))
+                updated.protectionEnabled.takeIf { it != current.protectionEnabled }
+            }
+            if (prefs.isPersonalUse()) {
+                protectionChange?.let(prefs::setProtectionEnabled)
+                GuardianForegroundService.start(context)
+            }
+        }
+    }
+
+    fun saveReelsLimit(limited: Boolean, transform: (ChildDevicePolicy) -> ChildDevicePolicy) {
+        change(transform)
+        if (limited) {
+            if (policy?.protectionEnabled == false) showReelsActivation = true
+            else if (!accessibilityReady || !overlayReady) settingsOpen = true
+        }
+    }
+
+    fun enableReelsProtection() {
+        change { it.copy(protectionEnabled = true) }
+        if (!accessibilityReady || (hasReelsLimit && !overlayReady)) settingsOpen = true
+    }
+
+    fun activatePersonalProtection() {
+        refreshPermissions()
+        if (activating || !accessibilityReady || !usageAccessReady || !overlayReady) return
+        activating = true
+        scope.launch {
+            try {
+                val saved = db.withTransaction {
+                    val current = dao.getPolicy()?.toDomain() ?: return@withTransaction false
+                    dao.upsertPolicy(PolicyEntity.fromDomain(current.copy(
+                        childSetupComplete = true,
+                        protectionEnabled = true,
+                        updatedAt = System.currentTimeMillis()
+                    )))
+                    true
+                }
+                if (saved && prefs.isPersonalUse()) {
+                    if (prefs.getChildUsageSessionStartMs() <= 0L) {
+                        prefs.setChildUsageSessionStartMs(System.currentTimeMillis())
+                    }
+                    prefs.setProtectionEnabled(true)
+                    settingsOpen = false
+                    tab = 0
+                    prefs.setChildSetupComplete(true)
+                }
+            } finally {
+                activating = false
+            }
+        }
+    }
+
+    LaunchedEffect(signedIn, activated) {
+        if (signedIn && activated && prefs.isPersonalUse()) GuardianForegroundService.start(context)
+    }
+    if (!signedIn) {
+        val creating = prefs.getPersonalPinHash().isEmpty()
+        if (!creating && (launchedFromStealthAlias || prefs.getChildHideAppMode() != HideAppMode.VISIBLE)) {
+            StealthCalculatorScreen(onVerifyParentPin = { pin ->
+                PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
+            })
+            return
+        }
+        PersonalPinPanel(creating, onCancel = if (creating) ({ prefs.setRole(AppRole.UNASSIGNED) }) else null) { pin ->
+            if (creating) {
+                scope.launch {
+                    val id = prefs.getOrCreateChildDeviceId()
+                    val hardware = prefs.readDeviceHardwareSnapshot()
+                    dao.upsertPolicy(PolicyEntity.fromDomain(ChildDevicePolicy(
+                        childDeviceId = id, parentId = "personal", deviceName = "This phone",
+                        deviceManufacturer = hardware.manufacturer, deviceModel = hardware.model,
+                        androidVersion = hardware.androidVersion,
+                        childSetupComplete = false, protectionEnabled = false,
+                        requirePinAfterBoot = false, blockPowerMenu = false, dnsFilterEnabled = false
+                    )))
+                    prefs.setPersonalPinHash(PinHasher.hashPin(pin, prefs.getOrCreateChildDeviceId()))
+                    signedIn = true
+                }
+                true
+            } else {
+                PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
+            }
+        }
+        return
+    }
+    if (policy == null) return
+
+    val permissions: @Composable (Boolean) -> Unit = { firstSetup ->
+        fun dismissPermissions() {
+            if (firstSetup && !activating) prefs.setRole(AppRole.UNASSIGNED)
+            else if (!firstSetup) settingsOpen = false
+        }
+        BackHandler(enabled = firstSetup, onBack = ::dismissPermissions)
+        PersonalProtectionScreen(
+            accessibilityReady = accessibilityReady,
+            usageReady = usageAccessReady,
+            overlayReady = overlayReady,
+            vpnReady = vpnReady,
+            adminReady = adminReady,
+            prayerReminders = policy.prayerReminders.enabledMask != 0,
+            onAccessibility = { openProtectionAccessibilitySettings(context) { permissionLauncher.launch(it) } },
+            onAppInfo = { openSettings(protectionAppInfoIntent(context)) },
+            onUsageAccess = { openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+            onOverlay = {
+                openSettings(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null)),
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                )
+            },
+            onVpn = {
+                val prepareIntent = VpnService.prepare(context)
+                if (prepareIntent != null) openSettings(prepareIntent)
+                else if (!firstSetup) GuardianForegroundService.start(context)
+            },
+            onAdmin = {
+                openSettings(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent))
+            },
+            onDismiss = ::dismissPermissions,
+            onActivate = if (firstSetup) ::activatePersonalProtection else null,
+            activating = activating
+        )
+    }
+    if (!activated) {
+        permissions(true)
+        return
+    }
+
+    var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
+    var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var activeApp by remember { mutableStateOf("Idle") }
+    var network by remember { mutableStateOf<List<AppNetworkStats>>(emptyList()) }
+    var todayKey by remember { mutableStateOf(AppPreferences.todayDateKey()) }
+    val dailyFlow = remember(db, todayKey) { db.dailyUsageDao().observeByDate(todayKey) }
+    val daily by dailyFlow.collectAsStateWithLifecycle(initialValue = null)
+    val logsFlow = remember(db) { db.dailyUsageDao().observeRecentDays() }
+    val logs by logsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    LaunchedEffect(db) {
+        while (true) {
+            withContext(Dispatchers.IO) { runCatching { container.usageStatsCollector.readInstalledAppInventory() } }
+                .getOrNull()?.let { inventory = it }
+            delay(20_000)
+        }
+    }
+    LaunchedEffect(db) {
+        while (true) {
+            todayKey = AppPreferences.todayDateKey()
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    container.usageStatsCollector.collectTodayScreenTime() to container.networkUsageCollector.collectTodayNetworkUsage()
+                }
+            }.getOrNull()?.let { (screen, bytes) ->
+                usage = screen.packageUsageMs
+                activeApp = screen.currentForegroundName
+                network = bytes
+            }
+            delay(5_000)
+        }
+    }
+    val dashboard = ChildDeviceDashboardState(
+        policy = policy,
+        presence = ChildPresence(online = true, activeAppName = activeApp),
+        dailyReelsCount = daily?.dailyReelsCount ?: 0,
+        perAppReelsCount = daily?.perAppReelsMap().orEmpty(),
+        installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
+        totalScreenTimeMs = daily?.totalScreenTimeMs ?: usage.values.sum(),
+        socialAppUsageMs = usage, appNetworkStats = network, lastTelemetryAt = System.currentTimeMillis(),
+        wellbeingScore = WellbeingScorer.computeScore(daily?.dailyReelsCount ?: 0, policy.reelsLimit,
+            daily?.totalScreenTimeMs ?: usage.values.sum(), daily?.doomscrollBursts ?: 0)
+    )
+    val history = logs.map {
+        DailyLogPoint(it.date, it.dailyReelsCount, it.totalScreenTimeMs,
+            WellbeingScorer.computeScore(it.dailyReelsCount, policy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize().background(SlateCard).safeDrawingPadding(),
+        containerColor = SlateCard,
+        topBar = {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Shield, null, tint = ElectricIndigo, modifier = Modifier.size(26.dp))
+                    }
+                    Text(
+                        "ShieldGuard", modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary
+                    )
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = TextPrimary)
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = SlateCard,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier.widthIn(min = 220.dp)
+                        ) {
+                            PersonalMenuItem("App appearance", Icons.Rounded.Visibility) { menuOpen = false; appearanceOpen = true }
+                            PersonalMenuItem("Activity alerts", Icons.Rounded.Notifications) { menuOpen = false; alertsOpen = true }
+                            PersonalMenuItem(
+                                "Permissions", Icons.Rounded.VerifiedUser,
+                                if (hasReelsLimit && (!accessibilityReady || !overlayReady)) "Reels setup needed" else null
+                            ) { menuOpen = false; settingsOpen = true }
+                            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = SlateBorder)
+                            PersonalMenuItem("Change Personal PIN", Icons.Rounded.LockReset) { menuOpen = false; pinDialog = "change" }
+                            PersonalMenuItem("Switch use mode", Icons.Rounded.SwapHoriz) { menuOpen = false; pinDialog = "exit" }
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            ShieldGuardBottomNav(tab, { tab = it }, containerColor = SlateCard.copy(alpha = 0.88f), shadowElevation = 0.dp)
+        }
+    ) { padding ->
+        val bottomPadding = padding.calculateBottomPadding()
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).imePadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                when (tab) {
+                    0 -> OverviewTab(dashboard, listOf(dashboard), history, {}, { editingName = true }, { editingName = true },
+                        { active ->
+                            if (active && (hasReelsLimit || floatingCounterEnabled)) enableReelsProtection()
+                            else change { it.copy(protectionEnabled = active) }
+                        }, bottomContentPadding = bottomPadding)
+                    1 -> ControlsTab(
+                        child = dashboard,
+                        onToggleDeviceLock = { lock ->
+                            if (lock && !Settings.canDrawOverlays(context)) settingsOpen = true
+                            else change { it.copy(isDeviceLocked = lock, emergencyUnlockedUntilMs = 0L, lockUpdatedAt = System.currentTimeMillis()) }
+                        },
+                        onToggleStudyMode = { enabled, apps -> change { it.copy(studyModeEnabled = enabled, studyModeBlockedPackages = apps ?: it.studyModeBlockedPackages) } },
+                        onToggleCutAllSocialInternet = { enabled -> change { it.copy(cutAllSocialInternet = enabled) } },
+                        onToggleSafeBrowsing = { enabled -> change { it.copy(dnsFilterEnabled = enabled, blockAdultDomains = enabled) } },
+                        onToggleDoomscrollGuard = { enabled, limit -> change {
+                            it.copy(doomscrollGuardEnabled = enabled, doomscrollReelsThreshold = limit ?: it.doomscrollReelsThreshold,
+                                mindfulBreakUntilMs = if (enabled) it.mindfulBreakUntilMs else 0L)
+                        } },
+                        onToggleRequirePinAfterBoot = { enabled ->
+                            if (enabled && !Settings.canDrawOverlays(context)) settingsOpen = true
+                            else change { it.copy(requirePinAfterBoot = enabled) }
+                        },
+                        onToggleBlockPowerMenu = { enabled -> change { it.copy(blockPowerMenu = enabled) } },
+                        onOpenParentTamperGuard = { settingsOpen = true },
+                        onOpenSchedules = { schedulesOpen = true },
+                        bottomContentPadding = bottomPadding
+                    )
+                    2 -> SocialControlTab(dashboard,
+                        { limit -> saveReelsLimit(limit > 0) { it.copy(reelsLimit = limit) } },
+                        { pkg, limit ->
+                            saveReelsLimit(limit != null) { it.copy(perAppReelsLimits = it.perAppReelsLimits.withLimit(pkg, limit)) }
+                        },
+                        { pkg, limit -> change { it.copy(perAppTimeLimitsMinutes = it.perAppTimeLimitsMinutes.withLimit(pkg, limit)) } },
+                        { pkg, blocked -> change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) } },
+                        bottomContentPadding = bottomPadding,
+                        reelsNotice = when {
+                            !hasReelsLimit && !floatingCounterEnabled -> null
+                            !policy.protectionEnabled -> if (floatingCounterEnabled) {
+                                "Turn on Protection to show the counter" to "Turn on"
+                            } else {
+                                "Turn on Protection to count Reels" to "Turn on"
+                            }
+                            !accessibilityReady -> "Allow Accessibility to count Reels" to "Set up"
+                            !overlayReady && hasReelsLimit -> "Allow display over apps for the limit screen" to "Set up"
+                            !usageAccessReady && floatingCounterEnabled -> "Allow Usage access to show app time" to "Set up"
+                            else -> null
+                        },
+                        onReelsNoticeAction = {
+                            if (!policy.protectionEnabled) enableReelsProtection() else settingsOpen = true
+                        },
+                        floatingCounter = {
+                            FloatingCounterSetting(
+                                enabled = floatingCounterEnabled,
+                                opacity = floatingCounterOpacity,
+                                onOpacityChange = prefs::setPersonalUsageCounterOpacity,
+                                onChange = { enabled ->
+                                    prefs.setPersonalUsageCounterEnabled(enabled)
+                                    if (enabled && policy.protectionEnabled && !accessibilityReady) settingsOpen = true
+                                }
+                            )
+                        }
+                    )
+                    3 -> NetworkMonitorTab(
+                        child = dashboard,
+                        onToggleAppLock = { pkg, blocked -> change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) } },
+                        onToggleInternetKillSwitch = { pkg, cut -> change { it.copy(internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut)) } },
+                        onUpdateDnsShield = { enabled, social, adult -> change {
+                            it.copy(dnsFilterEnabled = enabled ?: it.dnsFilterEnabled,
+                                blockSocialWeb = social ?: it.blockSocialWeb, blockAdultDomains = adult ?: it.blockAdultDomains)
+                        } },
+                        onAddBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains + domain.trim().lowercase()) } },
+                        onRemoveBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains - domain) } },
+                        bottomContentPadding = bottomPadding
+                    )
+                }
+            }
+        }
+    }
+    if (showReelsActivation) {
+        AlertDialog(
+            onDismissRequest = { showReelsActivation = false },
+            title = { Text("Turn on Protection?") },
+            text = { Text("Your Reels limit is saved. Turn on Protection to start counting and enforcing it.") },
+            confirmButton = {
+                TextButton(onClick = { showReelsActivation = false; enableReelsProtection() }) { Text("Turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReelsActivation = false }) { Text("Keep paused") }
+            },
+            containerColor = SlateCard
+        )
+    }
+    if (schedulesOpen) {
+        SchedulesSheet(policy.schedules, policy.prayerReminders, { rules, prayers ->
+            if (rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } && !Settings.canDrawOverlays(context)) {
+                settingsOpen = true
+            } else {
+                change { it.copy(schedules = rules, prayerReminders = prayers) }
+                if (prayers.enabledMask != 0) settingsOpen = true
+            }
+        }, { schedulesOpen = false })
+    }
+    if (editingName) {
+        EditDeviceSheet(device = dashboard, isSaving = false,
+            onSave = { _, name, product, finish, photo ->
+                change { it.copy(deviceName = name, productName = product, phoneFinish = finish, devicePhotoBase64 = photo) }
+                editingName = false
+            }, onDismiss = { editingName = false })
+    }
+    if (appearanceOpen) {
+        AlertDialog(
+            onDismissRequest = { appearanceOpen = false },
+            title = { Text("App appearance") },
+            text = { Text("With calculator appearance enabled, enter your Personal PIN followed by = to open the dashboard.") },
+            confirmButton = { TextButton(onClick = {
+                change { it.copy(hideAppIcon = true, hideAppMode = HideAppMode.STEALTH_CALCULATOR) }
+                appearanceOpen = false
+            }) { Text("Use calculator") } },
+            dismissButton = { TextButton(onClick = {
+                change { it.copy(hideAppIcon = false, hideAppMode = HideAppMode.VISIBLE) }
+                appearanceOpen = false
+            }) { Text("Show ShieldGuard") } }
+        )
+    }
+    if (alertsOpen) {
+        val flow = remember { prefs.observeParentActivityAlerts("personal") }
+        val alerts by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+        AlertDialog(onDismissRequest = { alertsOpen = false }, title = { Text("Activity alerts") },
+            text = {
+                if (alerts.isEmpty()) Text("No alerts yet.") else LazyColumn(Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(alerts) { alert ->
+                        Column { Text(alert.title, style = MaterialTheme.typography.titleSmall); Text(alert.detail) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { alertsOpen = false }) { Text("Done") } })
+    }
+    if (settingsOpen) permissions(false)
+    val pinAction = pinDialog
+    if (pinAction != null) {
+        Dialog(onDismissRequest = { pinDialog = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            PersonalPinPanel(creating = pinAction == "new", onCancel = { pinDialog = null }, fullScreen = false) { pin ->
+                if (pinAction == "new") {
+                    prefs.setPersonalPinHash(PinHasher.hashPin(pin, prefs.getOrCreateChildDeviceId()))
+                    pinDialog = null
+                    true
+                } else if (!PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash())) {
+                    false
+                } else {
+                    if (pinAction == "change") pinDialog = "new"
+                    else {
+                        pinDialog = null
+                        GuardianForegroundService.stop(context)
+                        SmartControlVpnService.stop(context)
+                        container.overlayLockManager.hideOverlay()
+                        prefs.setRole(AppRole.UNASSIGNED)
+                    }
+                    true
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingCounterSetting(
+    enabled: Boolean,
+    opacity: Int,
+    onOpacityChange: (Int) -> Unit,
+    onChange: (Boolean) -> Unit
+) {
+    var previewOpacity by remember(opacity) { mutableFloatStateOf(opacity.toFloat()) }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (enabled) IndigoTintBg else SlateCard,
+        border = BorderStroke(1.dp, SlateBorder)
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch, onValueChange = onChange)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(shape = RoundedCornerShape(12.dp), color = IndigoTintBg) {
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Pin, null, tint = ElectricIndigo, modifier = Modifier.size(21.dp))
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Floating counter", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text(
+                        if (enabled) "Tap for the icon. Hold to move or close." else "Shows Reels or today's app time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            if (enabled) {
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                    HorizontalDivider(color = SlateBorder)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Opacity", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("${previewOpacity.roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                        Box(
+                            Modifier.size(31.dp).background(Color(0xFF132037).copy(alpha = previewOpacity / 100f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("8", color = Color(0xFFFFA65D), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    Slider(
+                        value = previewOpacity,
+                        onValueChange = { previewOpacity = it },
+                        onValueChangeFinished = { onOpacityChange(previewOpacity.roundToInt()) },
+                        valueRange = 35f..100f
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonalMenuItem(label: String, icon: ImageVector, detail: String? = null, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+        },
+        leadingIcon = {
+            Surface(shape = RoundedCornerShape(9.dp), color = IndigoTintBg) {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = ElectricIndigo, modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        onClick = onClick
+    )
+}
+
+private fun Map<String, Int>.withLimit(pkg: String, limit: Int?): Map<String, Int> =
+    if (limit == null) this - pkg else this + (pkg to limit)
+
+private fun Set<String>.withItem(item: String, add: Boolean): Set<String> {
+    val canonical = SocialAppCatalog.canonicalPackageFor(item)
+    val otherApps = filterNot { SocialAppCatalog.canonicalPackageFor(it) == canonical }.toSet()
+    return if (add) otherApps + canonical else otherApps
+}
+
+@Composable
+private fun PersonalPinPanel(
+    creating: Boolean,
+    onCancel: (() -> Unit)?,
+    fullScreen: Boolean = true,
+    onSubmit: (String) -> Boolean
+) {
+    var firstPin by remember(creating) { mutableStateOf<String?>(null) }
+    var error by remember(creating) { mutableStateOf<String?>(null) }
+    var attempts by remember { mutableIntStateOf(0) }
+    var locked by remember { mutableStateOf(false) }
+    LaunchedEffect(locked) { if (locked) { delay(30_000); attempts = 0; locked = false } }
+    Box(
+        modifier = if (fullScreen) Modifier.fillMaxSize().background(MidnightSlate).safeDrawingPadding()
+            else Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            key(creating, firstPin != null) {
+                val confirming = creating && firstPin != null
+                PinEntryPanel(
+                    title = when {
+                        confirming -> "Confirm Personal PIN"
+                        creating -> "Create a Personal PIN"
+                        else -> "Enter Personal PIN"
+                    },
+                    subtitle = if (confirming) "Enter the same 4 digits again." else "4-digit security code",
+                    errorMessage = if (locked) "Try again in 30 seconds." else error,
+                    enabled = !locked,
+                    onDismiss = onCancel,
+                    requireManualSubmit = true,
+                    submitButtonText = when {
+                        confirming -> "Slide to Save PIN"
+                        creating -> "Slide to Continue"
+                        else -> "Slide to Unlock"
+                    },
+                    onPinInputChanged = { if (!locked) error = null },
+                    onPinComplete = { entered ->
+                        if (creating && !confirming) {
+                            firstPin = entered
+                        } else if (confirming && entered != firstPin) {
+                            error = "PINs did not match. Enter your new PIN again."
+                            firstPin = null
+                        } else if (!onSubmit(entered)) {
+                            attempts++
+                            locked = attempts >= 5
+                            error = "Incorrect Personal PIN."
+                        }
+                    }
+                )
+            }
+        }
+    }
+}

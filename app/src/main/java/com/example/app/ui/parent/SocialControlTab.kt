@@ -125,7 +125,10 @@ fun SocialControlTab(
     onSetAppReelsLimit: (String, Int?) -> Unit,
     onSetAppTimeLimit: (String, Int?) -> Unit,
     onToggleAppLock: (String, Boolean) -> Unit,
-    bottomContentPadding: Dp = 0.dp
+    bottomContentPadding: Dp = 0.dp,
+    reelsNotice: Pair<String, String>? = null,
+    onReelsNoticeAction: () -> Unit = {},
+    floatingCounter: (@Composable () -> Unit)? = null
 ) {
     val policy = child.policy
     val context = LocalContext.current
@@ -172,6 +175,20 @@ fun SocialControlTab(
                 Text("${policy.deviceName} · Daily app limits", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
         }
+        reelsNotice?.let { (message, action) ->
+            item(key = "reels-notice") {
+                Surface(shape = RoundedCornerShape(18.dp), color = AmberBg) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = AmberWarn)
+                        TextButton(onClick = onReelsNoticeAction) { Text(action) }
+                    }
+                }
+            }
+        }
         item(key = "daily") {
             AppShortcut(
                 title = "Daily Reels limit",
@@ -181,6 +198,7 @@ fun SocialControlTab(
                 onClick = { showDaily = true }
             )
         }
+        if (floatingCounter != null) item(key = "floating-counter") { floatingCounter() }
         if (search.isBlank()) {
             if (popular.isNotEmpty()) {
                 item(key = "popular-heading") { AppListHeading("Popular Apps") }
@@ -220,7 +238,7 @@ fun SocialControlTab(
         if (rows.isEmpty() || (search.isNotBlank() && other.isEmpty())) {
             item(key = "empty") {
                 Text(
-                    if (rows.isEmpty()) "Waiting for the child phone to sync its installed apps." else "No matching installed apps.",
+                    if (rows.isEmpty()) "Waiting for installed apps." else "No matching installed apps.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(vertical = 8.dp)

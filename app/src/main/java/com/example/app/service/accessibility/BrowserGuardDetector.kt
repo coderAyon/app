@@ -3,7 +3,6 @@ package com.example.app.service.accessibility
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ScheduleEvaluator
-import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.service.vpn.DnsPacketFilter
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -186,9 +185,7 @@ object BrowserGuardDetector {
         val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
         val webShieldActive = policy.dnsFilterEnabled
         val cutAllSocialInternet = webShieldActive && policy.cutAllSocialInternet
-        val forceSocialShutdown = (studyActive && policy.studyModeBlockedPackages.isEmpty()) ||
-            cutAllSocialInternet ||
-            policy.isGlobalReelsLimitExceeded(dailyReelsCount)
+        val forceSocialShutdown = (studyActive && policy.studyModeBlockedPackages.isEmpty()) || cutAllSocialInternet
         val adultFilteringActive = webShieldActive && policy.blockAdultDomains
         val blockSocialWeb = (webShieldActive && policy.blockSocialWeb) || forceSocialShutdown
 
@@ -203,14 +200,8 @@ object BrowserGuardDetector {
 
         val packageSocialDomains = policy.effectiveInternetBlockedPackages()
             .plus(policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, nowMs))
-            .plus(
-                policy.perAppReelsLimits.keys
-                    .map { SocialAppCatalog.canonicalPackageFor(it) }
-                    .filter { policy.isReelsLimitExceededForApp(it, dailyReelsCount, perAppReelsCount) }
-                    .let { SocialAppCatalog.expandWithAliases(it.toSet()) }
-            )
             .flatMap { BlockedDomainsCatalog.domainsForPackage(it) }
-            .toSet()
+            .toSet() + policy.reelsBlockedWebDomains(dailyReelsCount, perAppReelsCount)
 
         val tempUnlockedDomains = if (
             studyActive &&
