@@ -31,6 +31,7 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.data.local.DailyUsageDao
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.PermissionRetentionPolicy
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +70,16 @@ internal class PersonalUsageCounter(
 
             val db = container.database
             val countsReels = isReelsApp(pkg)
-            val knownApp = SocialAppCatalog.isRelevantMonitoredApp(pkg) || BrowserGuardDetector.isBrowserOrSearchPackage(pkg)
             db.policyDao().observePolicy().map { policy ->
-                policy?.parentId == "personal" && policy.protectionEnabled && policy.childSetupComplete &&
-                    (countsReels || knownApp || policy.toDomain().dailyAppTimeLimit(pkg) != null)
+                val isPersonalProtected = policy?.parentId == "personal" &&
+                    policy.protectionEnabled &&
+                    policy.childSetupComplete
+                val hasAppTimeLimit = policy?.toDomain()?.dailyAppTimeLimit(pkg) != null
+                PermissionRetentionPolicy.shouldShowPersonalFloatingCounter(
+                    isPersonalProtected = isPersonalProtected,
+                    isReelsTrackingApp = countsReels,
+                    hasExplicitAppTimeLimit = hasAppTimeLimit
+                )
             }.distinctUntilChanged().collectLatest policyChanged@ { active ->
                 if (!active) {
                     withContext(Dispatchers.Main.immediate) { hide() }

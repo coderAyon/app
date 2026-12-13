@@ -1,13 +1,17 @@
 package com.example.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,11 +25,76 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.app.R
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.EmeraldSafe
 import com.example.app.ui.theme.IndigoBright
+import com.example.app.ui.theme.IndigoTintBg
+
+@Composable
+fun ShieldGuardEmblem(
+    modifier: Modifier = Modifier,
+    size: Dp = 104.dp,
+    cornerRadius: Dp = (size.value * 0.288f).dp,
+    shadowElevation: Dp = 0.dp,
+    foregroundScale: Float = 1f
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(cornerRadius),
+        shadowElevation = shadowElevation,
+        color = Color.Transparent
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_background),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+            )
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = "ShieldGuard",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (foregroundScale != 1f) {
+                            scaleX = foregroundScale
+                            scaleY = foregroundScale
+                        }
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+fun ShieldGuardHeroBadge(
+    modifier: Modifier = Modifier,
+    haloSize: Dp = 156.dp,
+    innerHaloSize: Dp = 133.dp,
+    iconSize: Dp = 104.dp,
+    iconCornerRadius: Dp = 30.dp,
+    foregroundScale: Float = 1f
+) {
+    Box(
+        modifier = modifier
+            .size(haloSize)
+            .background(Brush.radialGradient(listOf(IndigoTintBg, Color.Transparent)), CircleShape)
+            .border(BorderStroke(1.dp, IndigoTintBg), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(innerHaloSize).border(BorderStroke(1.dp, IndigoTintBg), CircleShape))
+        ShieldGuardEmblem(
+            size = iconSize,
+            cornerRadius = iconCornerRadius,
+            shadowElevation = 6.dp,
+            foregroundScale = foregroundScale
+        )
+    }
+}
 
 @Composable
 fun ShieldGuardLogo(

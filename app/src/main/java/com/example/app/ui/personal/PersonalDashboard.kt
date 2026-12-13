@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
@@ -70,6 +69,8 @@ import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
 import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.ShieldGuardEmblem
+import com.example.app.ui.components.ShieldGuardHeroBadge
 import com.example.app.ui.components.invalidateLocalAppIcon
 import com.example.app.ui.components.openProtectionAccessibilitySettings
 import com.example.app.ui.components.protectionAppInfoIntent
@@ -458,11 +459,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
                         .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Shield, null, tint = ElectricIndigo, modifier = Modifier.size(26.dp))
-                    }
+                    ShieldGuardEmblem(
+                        size = 32.dp,
+                        cornerRadius = 9.dp,
+                        foregroundScale = 1.24f
+                    )
                     Text(
                         "ShieldGuard", modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary
@@ -796,7 +799,7 @@ private fun FloatingCounterSetting(
                 Column(Modifier.weight(1f)) {
                     Text("Floating counter", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     Text(
-                        if (enabled) "Tap for the icon. Hold to move or close." else "Shows Reels or today's app time.",
+                        if (enabled) "Tap for the icon. Hold to move or close." else "Shows Reels or limited app time.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -879,65 +882,34 @@ private fun PersonalPinPanel(
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
+            Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (fullScreen) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = SlateCard,
-                    border = BorderStroke(1.dp, SlateBorder),
-                    shadowElevation = 2.dp
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(38.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = IndigoTintBg,
-                            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.28f))
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = "ShieldGuard Logo",
-                                    tint = ElectricIndigo,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "ShieldGuard",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                                Surface(shape = RoundedCornerShape(50), color = IndigoTintBg) {
-                                    Text(
-                                        text = "Personal",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricIndigo,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Screen Wellbeing & Safe Protection",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                    }
+                    ShieldGuardHeroBadge(
+                        haloSize = 86.dp,
+                        innerHaloSize = 74.dp,
+                        iconSize = 58.dp,
+                        iconCornerRadius = 17.dp,
+                        foregroundScale = 1.15f
+                    )
+                    Text(
+                        text = "ShieldGuard",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Screen Wellbeing & Safe Protection",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
                 }
             }
             key(creating, firstPin != null) {

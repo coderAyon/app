@@ -58,4 +58,29 @@ class PermissionRetentionPolicyTest {
             )
         )
     }
+
+    @Test
+    fun `floating counter stays off for whatsapp or non-reels apps when no time limit is configured`() {
+        assertFalse(
+            PermissionRetentionPolicy.shouldShowPersonalFloatingCounter(
+                isPersonalProtected = true,
+                isReelsTrackingApp = false,
+                hasExplicitAppTimeLimit = false
+            )
+        )
+        assertTrue(
+            PermissionRetentionPolicy.shouldShowPersonalFloatingCounter(
+                isPersonalProtected = true,
+                isReelsTrackingApp = false,
+                hasExplicitAppTimeLimit = true
+            )
+        )
+        assertTrue(
+            PermissionRetentionPolicy.shouldShowPersonalFloatingCounter(
+                isPersonalProtected = true,
+                isReelsTrackingApp = true,
+                hasExplicitAppTimeLimit = false
+            )
+        )
+    }
 }

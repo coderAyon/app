@@ -3,9 +3,7 @@ package com.example.app.ui.personal
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,16 +57,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.app.R
 import com.example.app.ui.child.PrayerReminderSetup
+import com.example.app.ui.components.ShieldGuardHeroBadge
 import com.example.app.ui.components.SlideActionBar
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
@@ -98,24 +95,7 @@ internal fun UseModePicker(onPersonal: () -> Unit, onRemote: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    Modifier.size(156.dp)
-                        .background(Brush.radialGradient(listOf(IndigoTintBg, Color.Transparent)), CircleShape)
-                        .border(BorderStroke(1.dp, IndigoTintBg), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(Modifier.size(133.dp).border(BorderStroke(1.dp, IndigoTintBg), CircleShape))
-                    Surface(
-                        modifier = Modifier.size(104.dp),
-                        shape = RoundedCornerShape(30.dp),
-                        shadowElevation = 6.dp
-                    ) {
-                        Box {
-                            Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
-                            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
-                        }
-                    }
-                }
+                ShieldGuardHeroBadge()
                 Text("ShieldGuard", color = TextPrimary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Text("Choose how to use ShieldGuard.", color = TextSecondary, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             }

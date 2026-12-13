@@ -30,4 +30,14 @@ object PermissionRetentionPolicy {
         usageAccessGranted &&
         overlayGranted &&
         deviceAdminGranted
+
+    /**
+     * Non-Reels apps (e.g., WhatsApp, Messenger, Browsers) must only display the floating minute
+     * counter when the user explicitly configured a daily time limit for that package.
+     */
+    fun shouldShowPersonalFloatingCounter(
+        isPersonalProtected: Boolean,
+        isReelsTrackingApp: Boolean,
+        hasExplicitAppTimeLimit: Boolean
+    ): Boolean = isPersonalProtected && (isReelsTrackingApp || hasExplicitAppTimeLimit)
 }
