@@ -3,7 +3,8 @@ package com.example.app.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,6 +104,7 @@ import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -170,7 +173,7 @@ fun OnlineStatusBadge(
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .alpha(if (isOnline) pulseAlpha else 1f)
+                .graphicsLayer { alpha = if (isOnline) pulseAlpha else 1f }
                 .clip(CircleShape)
                 .background(dotColor)
         )
@@ -532,10 +535,19 @@ fun SlideActionBar(
 
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
     val maxDragPx = (trackWidthPx - thumbPx - edgePaddingPx * 2f).coerceAtLeast(1f)
-    val dragOffsetPx = remember { Animatable(0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     var isDragging by remember { mutableStateOf(false) }
     var showSlideTip by remember { mutableStateOf(false) }
     var actionTriggered by remember { mutableStateOf(false) }
+
+    fun settle(target: Float, spec: AnimationSpec<Float>, finished: () -> Unit = {}) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            animate(dragOffsetPx, target, animationSpec = spec) { value, _ -> dragOffsetPx = value }
+            finished()
+        }
+    }
 
     LaunchedEffect(canSlide) {
         if (!canSlide) {
@@ -548,22 +560,19 @@ fun SlideActionBar(
             isDragging = false
             showSlideTip = false
             if (!actionTriggered) {
-                dragOffsetPx.animateTo(
-                    targetValue = maxDragPx,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                )
+                settle(maxDragPx, spring(stiffness = Spring.StiffnessMediumLow))
             }
         } else if ((!canSlide && !actionTriggered) || (resetKey != null && !isCompleted)) {
             isDragging = false
             showSlideTip = false
             actionTriggered = false
-            dragOffsetPx.animateTo(0f, tween(200))
+            settle(0f, tween(200))
         } else if (!isCompleted && !actionTriggered) {
             actionTriggered = false
         }
     }
 
-    val slideProgress = (dragOffsetPx.value / maxDragPx).coerceIn(0f, 1f)
+    val slideProgress = (dragOffsetPx / maxDragPx).coerceIn(0f, 1f)
     val hintTransition = rememberInfiniteTransition(label = "slideHint")
     val shimmerFraction by hintTransition.animateFloat(
         initialValue = -0.35f,
@@ -613,55 +622,41 @@ fun SlideActionBar(
                     detectHorizontalDragGestures(
                         onDragStart = {
                             if (actionTriggered) return@detectHorizontalDragGestures
+                            settleJob?.cancel()
                             isDragging = true
                             showSlideTip = false
                         },
                         onDragEnd = {
                             isDragging = false
-                            val ratio = dragOffsetPx.value / maxDragPx
+                            val ratio = dragOffsetPx / maxDragPx
                             if (ratio >= 0.68f && !actionTriggered) {
                                 actionTriggered = true
                                 latestOnStarted()
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch {
-                                    try {
-                                        dragOffsetPx.animateTo(
-                                            targetValue = maxDragPx,
-                                            animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                                        )
-                                    } catch (_: kotlinx.coroutines.CancellationException) {
-                                        runCatching { dragOffsetPx.snapTo(maxDragPx) }
-                                    }
+                                settle(maxDragPx, spring(stiffness = Spring.StiffnessMedium)) {
                                     latestOnCompleted()
+                                    if (!isCompleted) {
+                                        actionTriggered = false
+                                    }
                                 }
                             } else if (!actionTriggered) {
                                 showSlideTip = ratio > 0.1f
-                                scope.launch {
-                                    dragOffsetPx.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )
-                                }
+                                settle(0f, spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ))
                             }
                         },
                         onDragCancel = {
                             isDragging = false
                             if (!actionTriggered) {
-                                scope.launch {
-                                    dragOffsetPx.animateTo(0f, tween(200))
-                                }
+                                settle(0f, tween(200))
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (actionTriggered) return@detectHorizontalDragGestures
                             change.consume()
-                            val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxDragPx)
-                            scope.launch {
-                                dragOffsetPx.snapTo(next)
-                            }
+                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(0f, maxDragPx)
                         }
                     )
                 },
@@ -669,10 +664,9 @@ fun SlideActionBar(
         ) {
             // Animated shimmer pass along the idle ready track.
             if (canSlide && !isDragging && slideProgress < 0.05f && trackWidthPx > 0f) {
-                val shimmerOffset = (shimmerFraction * trackWidthPx).roundToInt()
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(shimmerOffset, 0) }
+                        .offset { IntOffset((shimmerFraction * trackWidthPx).roundToInt(), 0) }
                         .width(72.dp)
                         .fillMaxHeight()
                         .background(
@@ -691,7 +685,7 @@ fun SlideActionBar(
             val fillWidthPx = if (isCompleted) {
                 trackWidthPx
             } else {
-                (edgePaddingPx + dragOffsetPx.value + thumbPx * 0.55f).coerceAtLeast(0f)
+                (edgePaddingPx + dragOffsetPx + thumbPx * 0.55f).coerceAtLeast(0f)
             }
             if ((slideProgress > 0.01f || isCompleted) && trackWidthPx > 0f) {
                 val fillFraction = (fillWidthPx / trackWidthPx).coerceIn(0f, 1f)
@@ -712,12 +706,13 @@ fun SlideActionBar(
             }
 
             // Center label + animated chevron hint.
-            val labelAlpha = if (isCompleted) 1f else (1f - slideProgress * 1.4f).coerceIn(0f, 1f)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = if (isCompleted) 0.dp else 36.dp, end = if (isCompleted) 36.dp else 12.dp)
-                    .alpha(labelAlpha),
+                    .graphicsLayer {
+                        alpha = if (isCompleted) 1f else (1f - slideProgress * 1.4f).coerceIn(0f, 1f)
+                    },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -762,17 +757,19 @@ fun SlideActionBar(
             }
 
             // Draggable glowing slider thumb.
-            val thumbOffsetX = if (isCompleted) {
-                maxDragPx.roundToInt()
-            } else {
-                dragOffsetPx.value.roundToInt()
-            }
             Box(
                 modifier = Modifier
                     .padding(horizontal = trackPadding)
-                    .offset { IntOffset(thumbOffsetX, 0) }
+                    .offset {
+                        val thumbOffsetX = if (isCompleted) maxDragPx.roundToInt() else dragOffsetPx.roundToInt()
+                        IntOffset(thumbOffsetX, 0)
+                    }
                     .size(thumbDiameter)
-                    .scale(if (isDragging) 1.05f else 1f)
+                    .graphicsLayer {
+                        val thumbScale = if (isDragging) 1.05f else 1f
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
                     .clip(CircleShape)
                     .background(
                         when {

@@ -71,7 +71,10 @@ object AvatarImageCodec {
             }.getOrNull()
         }
 
-    private val decodedBitmapCache = android.util.LruCache<String, ImageBitmap>(24)
+    // A list of 48 px synced icons can share the same budget as a few full-size avatars.
+    private val decodedBitmapCache = object : android.util.LruCache<String, ImageBitmap>(5 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
 
     fun normalizeBase64Payload(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
@@ -156,7 +159,7 @@ object AvatarImageCodec {
 
 @Composable
 fun rememberDecodedBase64Bitmap(base64: String?): ImageBitmap? {
-    val cached = AvatarImageCodec.peekCachedBitmap(base64)
+    val cached = remember(base64) { AvatarImageCodec.peekCachedBitmap(base64) }
     val state by produceState<ImageBitmap?>(initialValue = cached, key1 = base64) {
         value = if (base64.isNullOrBlank()) {
             null

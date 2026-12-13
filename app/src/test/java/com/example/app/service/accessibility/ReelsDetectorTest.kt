@@ -16,6 +16,34 @@ class ReelsDetectorTest {
     }
 
     @Test
+    fun `personal mode ignores restored scroll position and counts a real vertical move`() {
+        val reel = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@alice", "Morning coffee"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val pkg = "com.instagram.android"
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 3, 4, 0, 950, 1_000L, requireVerticalMovement = true))
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 3, 4, 0, 950, 3_000L, scrollDeltaY = 4, requireVerticalMovement = true))
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 3, 5, 0, 950, 4_000L, requireVerticalMovement = true))
+        assertTrue(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 4, 5, 0, 1_900, 5_000L, scrollDeltaY = 950, requireVerticalMovement = true))
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 4, 5, 0, 1_900, 7_000L, requireVerticalMovement = true))
+    }
+
+    @Test
+    fun `personal mode ignores non-pager SeekBar scroll without resetting lastObservedScrollY`() {
+        val reel = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@alice", "Morning coffee"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val pkg = "com.instagram.android"
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 0, 1, 0, 950, 1_000L, requireVerticalMovement = true))
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "android.widget.SeekBar", 0, 0, 0, 0, 2_000L, requireVerticalMovement = true))
+        assertFalse(detector.shouldCountReelScroll(pkg, reel, "ViewPager2", 0, 1, 0, 950, 4_000L, scrollDeltaY = 0, requireVerticalMovement = true))
+    }
+
+    @Test
     fun `counts Instagram Reels scroll and enforces 1_5s debounce`() {
         val reelsScreen = ScreenUiContext(
             viewIds = listOf("com.instagram.android:id/clips_video_container", "com.instagram.android:id/clips_ufi"),

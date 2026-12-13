@@ -161,6 +161,8 @@ internal class PersonalUsageCounter(
         private val extraWidth = dp(38)
         private val margin = dp(8)
         private val dropPadding = dp(12)
+        private val closeSize = dp(58)
+        private val closeBottom = dp(24)
         private fun counterLabel() = AppCompatTextView(service).apply {
             gravity = Gravity.CENTER
             maxLines = 1
@@ -204,10 +206,12 @@ internal class PersonalUsageCounter(
         private val windowParams = overlayParams(diameter, diameter, "ShieldGuard floating counter").apply {
             gravity = Gravity.TOP or Gravity.RIGHT
         }
-        private val closeTarget = TextView(service).apply {
+        private fun closeLabel() = TextView(service).apply {
             text = "×"
             textSize = 32f
             gravity = Gravity.CENTER
+        }
+        private val closeTarget = closeLabel().apply {
             contentDescription = "Close floating counter"
             setOnClickListener { dismissCounter() }
             addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
@@ -217,9 +221,10 @@ internal class PersonalUsageCounter(
                 closeTargetBounds.inset(-dropPadding, -dropPadding)
             }
         }
-        private val closeTargetParams = overlayParams(dp(58), dp(58), "ShieldGuard counter close target").apply {
+        private val dragTarget = closeLabel().apply { visibility = View.INVISIBLE }
+        private val closeTargetParams = overlayParams(closeSize, closeSize, "ShieldGuard counter close target").apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(24)
+            y = closeBottom
         }
         private val touchSlop = ViewConfiguration.get(service).scaledTouchSlop
         private var downX = 0f
@@ -232,7 +237,9 @@ internal class PersonalUsageCounter(
         private var dragArea: Point? = null
         private val closeTargetLocation = IntArray(2)
         private val closeTargetBounds = Rect()
+        private val dragTargetBounds = Rect()
         private var dragWindow: FrameLayout? = null
+        private var dragPreviewVisible = false
         private var widgetAlpha = 1f
         private var expansion = 0f
         private var addedToWindow = false
@@ -240,6 +247,9 @@ internal class PersonalUsageCounter(
         private val collapse = Runnable { animateExpansion(0f) }
         private val startHold = Runnable { root.performLongClick() }
         private val hideCloseTarget = Runnable { removeCloseTarget() }
+        private val preparePreview = Runnable { prepareDragWindow() }
+        private val revealCounter = Runnable { revealAfterDrag() }
+        private val scheduleReveal = Runnable { root.postOnAnimation(revealCounter) }
 
         init {
             root.setOnClickListener {
@@ -258,17 +268,20 @@ internal class PersonalUsageCounter(
 
         fun update(value: String, reels: Boolean, opacity: Int) {
             widgetAlpha = opacity / 100f
-            root.alpha = if (dragWindow == null) widgetAlpha else 0f
+            root.alpha = if (dragPreviewVisible) 0f else widgetAlpha
             if (count.text.toString() != value) {
                 count.text = value
                 dragLabel.text = value
                 val metric = if (reels) "$value Reels" else value
                 root.contentDescription = "$appName, $metric today. Tap for app icon. Hold to move or close."
             }
-            if (dragWindow == null) applyExpansion() else dragLabel.alpha = widgetAlpha
+            if (dragPreviewVisible) dragLabel.alpha = widgetAlpha else applyExpansion()
             if (!addedToWindow && windowManager != null) {
                 runCatching { windowManager.addView(root, windowParams) }
-                    .onSuccess { addedToWindow = true }
+                    .onSuccess {
+                        addedToWindow = true
+                        root.postOnAnimation(preparePreview)
+                    }
                     .onFailure {
                         Log.w("PersonalUsageCounter", "Unable to attach the counter window", it)
                         hide()
@@ -279,6 +292,7 @@ internal class PersonalUsageCounter(
         private fun handleTouch(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    revealAfterDrag()
                     downX = event.rawX
                     downY = event.rawY
                     startRight = windowParams.x
@@ -300,7 +314,6 @@ internal class PersonalUsageCounter(
                         animator?.cancel()
                         expansion = 0f
                         startDragWindow()
-                        showCloseTarget()
                     }
                     if (dragging) {
                         moveDrag(dx, dy)
@@ -336,6 +349,10 @@ internal class PersonalUsageCounter(
                         dragging = false
                         right = startRight
                         top = startTop
+                        if (dragPreviewVisible) {
+                            dragLabel.translationX = -right.toFloat()
+                            dragLabel.translationY = top.toFloat()
+                        }
                         finishDrag()
                     }
                     removeCloseTarget()
@@ -344,12 +361,17 @@ internal class PersonalUsageCounter(
             return true
         }
 
-        private fun startDragWindow() {
+        private fun prepareDragWindow() {
+            if (dragWindow != null || !addedToWindow) return
             val manager = windowManager ?: return
-            // Keep touch events on the original window while the preview moves by translation.
             val host = FrameLayout(service).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                dragLabel.visibility = View.INVISIBLE
                 addView(dragLabel, FrameLayout.LayoutParams(diameter, diameter, Gravity.TOP or Gravity.RIGHT))
+                addView(dragTarget, FrameLayout.LayoutParams(closeSize, closeSize, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = closeBottom
+                })
+                dragTarget.addOnLayoutChangeListener(dragTargetLayoutListener)
             }
             val params = overlayParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -359,20 +381,42 @@ internal class PersonalUsageCounter(
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
             }
-            dragLabel.alpha = widgetAlpha
             runCatching { manager.addView(host, params) }
-                .onSuccess {
-                    dragWindow = host
-                    root.alpha = 0f
+                .onSuccess { dragWindow = host }
+                .onFailure {
+                    dragTarget.removeOnLayoutChangeListener(dragTargetLayoutListener)
+                    host.removeAllViews()
                 }
-                .onFailure { host.removeView(dragLabel) }
+        }
+
+        private val dragTargetLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            view.getLocationOnScreen(closeTargetLocation)
+            val (x, y) = closeTargetLocation
+            dragTargetBounds.set(x, y, x + view.width, y + view.height)
+            dragTargetBounds.inset(-dropPadding, -dropPadding)
+        }
+
+        private fun startDragWindow() {
+            prepareDragWindow()
+            if (dragWindow == null) {
+                showCloseTarget()
+                return
+            }
+            // Keep the touchable window anchored. The already attached preview just changes translation.
+            removeCloseTarget()
+            dragPreviewVisible = true
+            dragLabel.alpha = widgetAlpha
+            dragLabel.visibility = View.VISIBLE
+            dragTarget.visibility = View.VISIBLE
+            updateCloseTargetStyle()
+            root.alpha = 0f
         }
 
         private fun moveDrag(dx: Float, dy: Float) {
             val area = dragArea ?: return
             right = (startRight - dx.roundToInt()).coerceIn(margin, (area.x - diameter - margin).coerceAtLeast(margin))
             top = (startTop + dy.roundToInt()).coerceIn(margin, (area.y - diameter - margin).coerceAtLeast(margin))
-            if (dragWindow != null) {
+            if (dragPreviewVisible) {
                 dragLabel.translationX = -right.toFloat()
                 dragLabel.translationY = top.toFloat()
             } else {
@@ -383,15 +427,25 @@ internal class PersonalUsageCounter(
         private fun finishDrag() {
             applyExpansion()
             dragArea = null
-            removeDragWindow()
+            dragTarget.visibility = View.INVISIBLE
+            if (dragPreviewVisible) root.postOnAnimation(scheduleReveal)
+        }
+
+        private fun revealAfterDrag() {
+            root.removeCallbacks(scheduleReveal)
+            root.removeCallbacks(revealCounter)
+            if (!dragPreviewVisible) return
+            dragPreviewVisible = false
+            dragLabel.visibility = View.INVISIBLE
             root.alpha = widgetAlpha
         }
 
         private fun removeDragWindow() {
             val host = dragWindow ?: return
             dragWindow = null
+            dragTarget.removeOnLayoutChangeListener(dragTargetLayoutListener)
             runCatching { windowManager?.removeViewImmediate(host) }
-            host.removeView(dragLabel)
+            host.removeAllViews()
         }
 
         private fun showCloseTarget() {
@@ -401,8 +455,9 @@ internal class PersonalUsageCounter(
 
         private fun updateCloseTargetStyle() {
             val color = if (dropHovered) 0xFFFF8D98.toInt() else Color.WHITE
-            closeTarget.setTextColor(color)
-            closeTarget.background = GradientDrawable().apply {
+            val label = if (dragPreviewVisible) dragTarget else closeTarget
+            label.setTextColor(color)
+            label.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (dropHovered) 0xFF642536.toInt() else 0xEB20263B.toInt())
                 setStroke(dp(1), color)
@@ -410,7 +465,8 @@ internal class PersonalUsageCounter(
         }
 
         private fun overCloseTarget(event: MotionEvent): Boolean {
-            return closeTargetBounds.contains(event.rawX.roundToInt(), event.rawY.roundToInt())
+            val bounds = if (dragPreviewVisible) dragTargetBounds else closeTargetBounds
+            return bounds.contains(event.rawX.roundToInt(), event.rawY.roundToInt())
         }
 
         private fun removeCloseTarget() {
@@ -454,6 +510,9 @@ internal class PersonalUsageCounter(
         fun close() {
             root.removeCallbacks(collapse)
             root.removeCallbacks(startHold)
+            root.removeCallbacks(preparePreview)
+            root.removeCallbacks(scheduleReveal)
+            root.removeCallbacks(revealCounter)
             removeCloseTarget()
             removeDragWindow()
             animator?.cancel()

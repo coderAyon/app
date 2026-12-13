@@ -257,15 +257,16 @@ class OverlayLockManager(
 
     fun showTamperPinPrompt(
         actionLabel: String,
+        pinLabel: String = "Parent PIN",
         onReturnHome: () -> Unit,
         onPinVerified: () -> Unit
     ) {
         showInternal(
             mode = LockOverlayMode.TAMPER_PIN_PROMPT,
             targetKey = "TAMPER:$actionLabel",
-            badgeText = "PARENT PIN REQUIRED",
+            badgeText = "${pinLabel.uppercase()} REQUIRED",
             headline = "Protection Locked",
-            subtitle = "Enter the 4-digit Parent PIN to unlock $actionLabel (3-minute parent access). Without the PIN, uninstall and clear data remain locked.",
+            subtitle = "Enter the 4-digit $pinLabel to unlock $actionLabel (3-minute access). Without the PIN, uninstall and clear data remain locked.",
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             expandPinByDefault = true,

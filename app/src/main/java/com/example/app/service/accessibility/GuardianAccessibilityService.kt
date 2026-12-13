@@ -31,6 +31,7 @@ import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.service.admin.DeviceAdminHelper
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,9 +60,17 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var seenSessionResetSeq: Long = sessionResetSeq.get()
 
     private val foregroundPackage = MutableStateFlow("")
+    @Volatile
+    private var foregroundChangedAt = 0L
     private var currentForegroundPackage: String
         get() = foregroundPackage.value
-        set(value) { foregroundPackage.value = value }
+        set(value) {
+            if (foregroundPackage.value != value) {
+                reelsDetector.clearContextIfPackageChanged(value.ifBlank { packageName })
+                foregroundChangedAt = SystemClock.elapsedRealtime()
+                foregroundPackage.value = value
+            }
+        }
 
     @Volatile
     private var lastTamperActionElapsedMs: Long = 0L
@@ -281,14 +290,56 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!isChildMonitoringRole && !isTamperProtected) return
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value && prefs.isProtectionEnabled() &&
+            prefs.isPersonalUse() && prefs.isProtectionEnabled() &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
                 event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0)
         ) {
             refreshPersonalCounterForeground()
         }
-        val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        val fallbackRoot = if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.packageName.isNullOrBlank()
+        ) {
+            rootInActiveWindow
+        } else {
+            null
+        }
+        val eventPkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
+            ?: fallbackRoot?.packageName?.toString()?.takeIf { it.isNotBlank() }
+        if (fallbackRoot != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            runCatching { fallbackRoot.recycle() }
+        }
+        if (eventPkg == null) return
         val nowElapsed = SystemClock.elapsedRealtime()
+        val mandatoryLocked = container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
+
+        if (!mandatoryLocked && isTamperProtected && !prefs.isTamperBypassActive() &&
+            AntiTamperDetector.isPowerMenuPackage(eventPkg) &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED)
+        ) {
+            val candidateRoot = rootInActiveWindow
+            val isPowerMenuRoot = candidateRoot != null &&
+                AntiTamperDetector.isPowerMenuPackage(candidateRoot.packageName?.toString())
+            val confirmationText = extractEventTexts(event) + if (isPowerMenuRoot) {
+                extractWindowHierarchyUiContext(
+                    candidateRoot,
+                    isTamperSurface = true,
+                    includeAllWindows = false
+                ).textsAndDescriptions
+            } else {
+                if (candidateRoot != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    @Suppress("DEPRECATION")
+                    runCatching { candidateRoot.recycle() }
+                }
+                emptyList()
+            }
+            if (AntiTamperDetector.isSystemUninstallConfirmation(eventPkg, confirmationText)) {
+                triggerAntiTamperPrompt(eventPkg, "app uninstall", nowElapsed)
+                return
+            }
+        }
 
         if (!isChildMonitoringRole) {
             handleParentTamperOnlyEvent(event, eventPkg, nowElapsed)
@@ -388,9 +439,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                     eventPkg == "com.samsung.android.app.cocktailbarservice" ||
                     eventPkg == "com.samsung.android.app.aodservice"
                 if (!isTransientResolver) {
-                    if (currentForegroundPackage != eventPkg) {
-                        reelsDetector.clearContextIfPackageChanged(eventPkg)
-                    }
                     currentForegroundPackage = eventPkg
                     publishForegroundAppToPresence(eventPkg, protectionPaused, nowElapsed)
                     if (!isTamperSurface && !isLauncher) {
@@ -439,6 +487,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
                     AntiTamperDetector.isTamperSurfacePackage(activePkg)
                 ) {
+                    if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
+                    lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
@@ -592,7 +642,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                             eventSource = eventSource,
                             eventClassName = event.className?.toString()
                         )
-                        if (reelsDetector.checkContentAdvanceAndShouldCount(
+                        if (!prefs.isPersonalUse() && reelsDetector.checkContentAdvanceAndShouldCount(
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
                                 nowElapsedMs = nowElapsed
@@ -615,6 +665,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (protectionPaused) return
                 val activePkg = eventPkg
                 if (!isReelsTrackingPackage(activePkg)) return
+                val personalUse = prefs.isPersonalUse()
+                if (personalUse && (
+                    SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) != SocialAppCatalog.canonicalPackageFor(activePkg) ||
+                        nowElapsed - foregroundChangedAt < PERSONAL_REELS_OPEN_SETTLE_MS
+                    )
+                ) return
 
                 val eventSource = runCatching { event.source }.getOrNull()
                 val uiContext = extractReelsUiContext(
@@ -635,7 +691,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     scrollY = event.scrollY,
                     nowElapsedMs = nowElapsed,
                     scrollDeltaX = scrollDeltaX,
-                    scrollDeltaY = scrollDeltaY
+                    scrollDeltaY = scrollDeltaY,
+                    requireVerticalMovement = personalUse
                 )
                 if (shouldCount) {
                     recordReelWatchedAndEnforce(activePkg, nowElapsed)
@@ -647,13 +704,28 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun refreshPersonalCounterForeground() {
-        val focusedApp = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
-        val pkg = focusedApp?.root?.packageName?.toString() ?: return
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var focusedPkg: String? = null
+        runCatching {
+            windows?.forEach { win ->
+                val root = win.root
+                if (focusedPkg == null &&
+                    win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    win.isFocused
+                ) {
+                    focusedPkg = root?.packageName?.toString()
+                }
+                if (shouldRecycle && root != null) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                }
+            }
+        }
+        val pkg = focusedPkg ?: return
         if (isSystemOverlayOrInputPackage(pkg)) return
         if (pkg == packageName) {
             currentForegroundPackage = ""
-        } else if (currentForegroundPackage != pkg) {
-            reelsDetector.clearContextIfPackageChanged(pkg)
+        } else {
             currentForegroundPackage = pkg
         }
     }
@@ -983,6 +1055,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
                     AntiTamperDetector.isTamperSurfacePackage(activePkg)
                 ) {
+                    if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
+                    lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
                     val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
@@ -1058,6 +1132,14 @@ class GuardianAccessibilityService : AccessibilityService() {
         nowElapsed: Long
     ) {
         val prefs = container.preferences
+        if (prefs.isPersonalUse() && AntiTamperDetector.isSettingsOrInstallerPackage(pkg) &&
+            uiContext.textsAndDescriptions.any { it.trim() == DeviceAdminHelper.PERSONAL_ACTIVATION_EXPLANATION } &&
+            uiContext.textsAndDescriptions.none {
+                val label = it.trim().lowercase(java.util.Locale.ROOT)
+                label.contains("deactivate") || label.contains("want to uninstall") ||
+                    label == "uninstall?" || label.contains("uninstall shieldguard")
+            }
+        ) return
         val isChildRole = prefs.getRole() == AppRole.CHILD &&
             prefs.isChildPaired() &&
             prefs.isChildSetupComplete()
@@ -1113,8 +1195,10 @@ class GuardianAccessibilityService : AccessibilityService() {
             val overlayMgr = container.policyEnforcementCoordinator.overlayLockManager
             val hasOverlay = Settings.canDrawOverlays(applicationContext)
             if (hasOverlay) {
+                val pinLabel = if (prefs.isPersonalUse()) "Personal PIN" else "Parent PIN"
                 overlayMgr.showTamperPinPrompt(
                     actionLabel = actionLabel,
+                    pinLabel = pinLabel,
                     onReturnHome = {
                         performGlobalAction(GLOBAL_ACTION_HOME)
                     },
@@ -1123,7 +1207,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         lastShieldGuardContextElapsedMs = SystemClock.elapsedRealtime()
                         Toast.makeText(
                             applicationContext,
-                            "Parent PIN verified — unlocked for 3 minutes",
+                            "$pinLabel verified — unlocked for 3 minutes",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -1266,8 +1350,10 @@ class GuardianAccessibilityService : AccessibilityService() {
             val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
             val lockedOnKeyguard = km?.isKeyguardLocked == true
             if (!lockedOnKeyguard && Settings.canDrawOverlays(applicationContext)) {
+                val pinLabel = if (prefs.isPersonalUse()) "Personal PIN" else "Parent PIN"
                 container.policyEnforcementCoordinator.overlayLockManager.showTamperPinPrompt(
                     actionLabel = "power off / restart menu",
+                    pinLabel = pinLabel,
                     onReturnHome = {
                         performGlobalAction(GLOBAL_ACTION_HOME)
                     },
@@ -1276,7 +1362,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         lastShieldGuardContextElapsedMs = SystemClock.elapsedRealtime()
                         Toast.makeText(
                             applicationContext,
-                            "Parent PIN verified — Power menu unlocked for 3 minutes",
+                            "$pinLabel verified — Power menu unlocked for 3 minutes",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -1951,7 +2037,8 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun extractWindowHierarchyUiContext(
         activeRoot: AccessibilityNodeInfo?,
-        isTamperSurface: Boolean = false
+        isTamperSurface: Boolean = false,
+        includeAllWindows: Boolean = true
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(36)
         val texts = ArrayList<String>(64)
@@ -1962,25 +2049,27 @@ class GuardianAccessibilityService : AccessibilityService() {
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
         var remainingBudget = if (isTamperSurface) 160 else 80
-        runCatching {
-            windows?.forEach { win ->
-                val winRoot = win.root ?: return@forEach
-                if (remainingBudget <= 0) {
-                    if (shouldRecycle && winRoot !== activeRoot) {
+        if (includeAllWindows) {
+            runCatching {
+                windows?.forEach { win ->
+                    val winRoot = win.root ?: return@forEach
+                    if (remainingBudget <= 0) {
+                        if (shouldRecycle && winRoot !== activeRoot) {
+                            @Suppress("DEPRECATION")
+                            runCatching { winRoot.recycle() }
+                        }
+                        return@forEach
+                    }
+                    if (winRoot !== activeRoot) {
+                        val before = texts.size + viewIds.size
+                        val windowCap = if (isTamperSurface) 90 else 50
+                        collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(windowCap), maxDepth = depthLimit, recycleRoot = true)
+                        val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
+                        remainingBudget -= delta
+                    } else if (shouldRecycle) {
                         @Suppress("DEPRECATION")
                         runCatching { winRoot.recycle() }
                     }
-                    return@forEach
-                }
-                if (winRoot !== activeRoot) {
-                    val before = texts.size + viewIds.size
-                    val windowCap = if (isTamperSurface) 90 else 50
-                    collectTree(winRoot, viewIds, texts, classes, inputs, maxNodes = remainingBudget.coerceAtMost(windowCap), maxDepth = depthLimit, recycleRoot = true)
-                    val delta = ((texts.size + viewIds.size) - before).coerceAtLeast(1)
-                    remainingBudget -= delta
-                } else if (shouldRecycle) {
-                    @Suppress("DEPRECATION")
-                    runCatching { winRoot.recycle() }
                 }
             }
         }
@@ -2366,6 +2455,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val PERSONAL_REELS_OPEN_SETTLE_MS = 700L
         private const val MAX_INSPECTED_NODES = 140
 
         @Volatile

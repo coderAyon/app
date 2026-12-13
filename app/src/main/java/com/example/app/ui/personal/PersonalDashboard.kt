@@ -1,11 +1,13 @@
 package com.example.app.ui.personal
 
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.net.VpnService
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +23,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pin
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.withTransaction
@@ -49,11 +54,12 @@ import com.example.app.data.local.PolicyEntity
 import com.example.app.di.AppContainer
 import com.example.app.domain.model.*
 import com.example.app.service.accessibility.GuardianAccessibilityService
-import com.example.app.service.admin.GuardianDeviceAdminReceiver
+import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.monitor.GuardianForegroundService
 import com.example.app.service.vpn.SmartControlVpnService
 import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.invalidateLocalAppIcon
 import com.example.app.ui.components.openProtectionAccessibilitySettings
 import com.example.app.ui.components.protectionAppInfoIntent
 import com.example.app.ui.parent.*
@@ -104,14 +110,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var overlayReady by remember(context) { mutableStateOf(Settings.canDrawOverlays(context)) }
     var usageAccessReady by remember(context) { mutableStateOf(container.usageStatsCollector.hasUsageAccessPermission()) }
     var vpnReady by remember { mutableStateOf(false) }
-    var adminReady by remember { mutableStateOf(false) }
-    val adminComponent = remember(context) { ComponentName(context, GuardianDeviceAdminReceiver::class.java) }
+    var adminReady by remember(context) { mutableStateOf(DeviceAdminHelper.isAdminActive(context)) }
     fun refreshPermissions() {
         accessibilityReady = GuardianAccessibilityService.isServiceEnabled(context)
         overlayReady = Settings.canDrawOverlays(context)
         usageAccessReady = container.usageStatsCollector.hasUsageAccessPermission()
         vpnReady = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
-        adminReady = context.getSystemService(DevicePolicyManager::class.java)?.isAdminActive(adminComponent) == true
+        adminReady = DeviceAdminHelper.isAdminActive(context)
     }
     LifecycleResumeEffect(context) {
         refreshPermissions()
@@ -158,7 +163,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
 
     fun activatePersonalProtection() {
         refreshPermissions()
-        if (activating || !accessibilityReady || !usageAccessReady || !overlayReady) return
+        if (activating || !accessibilityReady || !usageAccessReady || !overlayReady || !adminReady) return
         activating = true
         scope.launch {
             try {
@@ -188,6 +193,9 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
 
     LaunchedEffect(signedIn, activated) {
         if (signedIn && activated && prefs.isPersonalUse()) GuardianForegroundService.start(context)
+    }
+    LaunchedEffect(signedIn, activated, adminReady) {
+        if (signedIn && activated && !adminReady && !prefs.isTamperBypassActive()) settingsOpen = true
     }
     if (!signedIn) {
         val creating = prefs.getPersonalPinHash().isEmpty()
@@ -249,8 +257,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 else if (!firstSetup) GuardianForegroundService.start(context)
             },
             onAdmin = {
-                openSettings(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent))
+                openSettings(DeviceAdminHelper.createActivationIntent(context, personalUse = true))
             },
             onDismiss = ::dismissPermissions,
             onActivate = if (firstSetup) ::activatePersonalProtection else null,
@@ -271,42 +278,81 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     val daily by dailyFlow.collectAsStateWithLifecycle(initialValue = null)
     val logsFlow = remember(db) { db.dailyUsageDao().observeRecentDays() }
     val logs by logsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(db) {
-        while (true) {
-            withContext(Dispatchers.IO) { runCatching { container.usageStatsCollector.readInstalledAppInventory() } }
-                .getOrNull()?.let { inventory = it }
-            delay(20_000)
+    var inventoryRevision by remember { mutableIntStateOf(0) }
+    var inventoryResumedOnce by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        if (inventoryResumedOnce) {
+            inventoryRevision++
+        } else {
+            inventoryResumedOnce = true
         }
+        onPauseOrDispose { }
+    }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                intent.data?.schemeSpecificPart?.let(::invalidateLocalAppIcon)
+                inventoryRevision++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    LaunchedEffect(db, inventoryRevision) {
+        if (inventoryRevision > 0) delay(350)
+        withContext(Dispatchers.IO) {
+            runCatching { container.usageStatsCollector.readInstalledAppInventory(forLocalDisplay = true) }
+        }.getOrNull()?.let { inventory = it }
     }
     LaunchedEffect(db) {
         while (true) {
             todayKey = AppPreferences.todayDateKey()
             withContext(Dispatchers.IO) {
-                runCatching {
-                    container.usageStatsCollector.collectTodayScreenTime() to container.networkUsageCollector.collectTodayNetworkUsage()
-                }
-            }.getOrNull()?.let { (screen, bytes) ->
+                runCatching { container.usageStatsCollector.collectTodayScreenTime() }
+            }.getOrNull()?.let { screen ->
                 usage = screen.packageUsageMs
                 activeApp = screen.currentForegroundName
+            }
+            delay(5_000)
+        }
+    }
+    LaunchedEffect(db, tab) {
+        if (tab != 3) return@LaunchedEffect
+        while (true) {
+            withContext(Dispatchers.IO) {
+                runCatching { container.networkUsageCollector.collectTodayNetworkUsage() }
+            }.getOrNull()?.let { bytes ->
                 network = bytes
             }
             delay(5_000)
         }
     }
-    val dashboard = ChildDeviceDashboardState(
-        policy = policy,
-        presence = ChildPresence(online = true, activeAppName = activeApp),
-        dailyReelsCount = daily?.dailyReelsCount ?: 0,
-        perAppReelsCount = daily?.perAppReelsMap().orEmpty(),
-        installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
-        totalScreenTimeMs = daily?.totalScreenTimeMs ?: usage.values.sum(),
-        socialAppUsageMs = usage, appNetworkStats = network, lastTelemetryAt = System.currentTimeMillis(),
-        wellbeingScore = WellbeingScorer.computeScore(daily?.dailyReelsCount ?: 0, policy.reelsLimit,
-            daily?.totalScreenTimeMs ?: usage.values.sum(), daily?.doomscrollBursts ?: 0)
-    )
-    val history = logs.map {
-        DailyLogPoint(it.date, it.dailyReelsCount, it.totalScreenTimeMs,
-            WellbeingScorer.computeScore(it.dailyReelsCount, policy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
+    val totalUsageMs = remember(usage) { usage.values.sum() }
+    val dashboard = remember(policy, activeApp, daily, inventory, totalUsageMs, usage, network) {
+        ChildDeviceDashboardState(
+            policy = policy,
+            presence = ChildPresence(online = true, activeAppName = activeApp),
+            dailyReelsCount = daily?.dailyReelsCount ?: 0,
+            perAppReelsCount = daily?.perAppReelsMap().orEmpty(),
+            installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
+            installedSocialPackages = inventory.socialPackages,
+            totalScreenTimeMs = daily?.totalScreenTimeMs ?: totalUsageMs,
+            socialAppUsageMs = usage, appNetworkStats = network, lastTelemetryAt = policy.updatedAt,
+            wellbeingScore = WellbeingScorer.computeScore(daily?.dailyReelsCount ?: 0, policy.reelsLimit,
+                daily?.totalScreenTimeMs ?: totalUsageMs, daily?.doomscrollBursts ?: 0)
+        )
+    }
+    val history = remember(logs, policy.reelsLimit) {
+        logs.map {
+            DailyLogPoint(it.date, it.dailyReelsCount, it.totalScreenTimeMs,
+                WellbeingScorer.computeScore(it.dailyReelsCount, policy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
+        }
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().background(SlateCard).safeDrawingPadding(),
@@ -347,6 +393,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             ) { menuOpen = false; settingsOpen = true }
                             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = SlateBorder)
                             PersonalMenuItem("Change Personal PIN", Icons.Rounded.LockReset) { menuOpen = false; pinDialog = "change" }
+                            PersonalMenuItem("Unlock uninstall", Icons.Rounded.DeleteOutline) { menuOpen = false; pinDialog = "uninstall" }
                             PersonalMenuItem("Switch use mode", Icons.Rounded.SwapHoriz) { menuOpen = false; pinDialog = "exit" }
                         }
                     }
@@ -360,7 +407,9 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         val bottomPadding = padding.calculateBottomPadding()
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).imePadding(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                when (tab) {
+                val tabHolder = rememberSaveableStateHolder()
+                tabHolder.SaveableStateProvider(tab) {
+                    when (tab) {
                     0 -> OverviewTab(dashboard, listOf(dashboard), history, {}, { editingName = true }, { editingName = true },
                         { active ->
                             if (active && (hasReelsLimit || floatingCounterEnabled)) enableReelsProtection()
@@ -435,6 +484,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         onRemoveBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains - domain) } },
                         bottomContentPadding = bottomPadding
                     )
+                }
                 }
             }
         }
@@ -512,7 +562,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     false
                 } else {
                     if (pinAction == "change") pinDialog = "new"
-                    else {
+                    else if (pinAction == "uninstall") {
+                        prefs.grantTamperBypass(3 * 60_000L)
+                        pinDialog = null
+                        Toast.makeText(context, "Uninstall settings unlocked for 3 minutes", Toast.LENGTH_LONG).show()
+                    } else {
                         pinDialog = null
                         GuardianForegroundService.stop(context)
                         SmartControlVpnService.stop(context)

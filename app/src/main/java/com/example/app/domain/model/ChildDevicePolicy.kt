@@ -449,7 +449,8 @@ data class ChildDeviceDashboardState(
     val appNetworkStats: List<AppNetworkStats> = emptyList(),
     val wellbeingScore: Int = 100,
     val lastTelemetryAt: Long = 0L,
-    val latestBonusRequest: BonusRequest? = null
+    val latestBonusRequest: BonusRequest? = null,
+    val installedSocialPackages: Set<String> = SocialAppCatalog.socialPackagesFor(installedApps, installedGamePackages)
 )
 
 data class PairingCodeSession(

@@ -38,6 +38,7 @@ class ReelsDetector(
 
     @Volatile
     private var lastScrollToIndex: Int = -1
+    private var lastObservedScrollY: Int? = null
 
     @Volatile
     private var lastContentPackage: String = ""
@@ -93,6 +94,7 @@ class ReelsDetector(
                     lastScrollPackage = ""
                     lastScrollFromIndex = -1
                     lastScrollToIndex = -1
+                    lastObservedScrollY = null
                 }
                 if (lastContentPackage == canonical) {
                     lastContentPackage = ""
@@ -230,6 +232,7 @@ class ReelsDetector(
                 lastScrollPackage = ""
                 lastScrollFromIndex = -1
                 lastScrollToIndex = -1
+                lastObservedScrollY = null
             }
             if (lastContentPackage.isNotBlank() && lastContentPackage != canonicalNew) {
                 lastContentPackage = ""
@@ -322,7 +325,8 @@ class ReelsDetector(
         scrollY: Int,
         nowElapsedMs: Long,
         scrollDeltaX: Int = 0,
-        scrollDeltaY: Int = 0
+        scrollDeltaY: Int = 0,
+        requireVerticalMovement: Boolean = false
     ): Boolean {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
 
@@ -357,6 +361,13 @@ class ReelsDetector(
                 (fromIndex >= 0 && lastScrollFromIndex >= 0 && fromIndex != lastScrollFromIndex) ||
                     (toIndex >= 0 && lastScrollToIndex >= 0 && toIndex != lastScrollToIndex)
                 )
+            val knownScrollY = lastObservedScrollY.takeIf { lastScrollPackage == canonical }
+            val changedScrollY = knownScrollY != null && scrollY >= 0 &&
+                kotlin.math.abs(scrollY.toLong() - knownScrollY) >= MIN_PERSONAL_SCROLL_PX
+            val settledPageChanged = canonical == lastScrollPackage && fromIndex >= 0 && fromIndex == toIndex &&
+                lastScrollFromIndex >= 0 && lastScrollFromIndex == lastScrollToIndex && fromIndex != lastScrollToIndex
+            val hasPersonalMovement = kotlin.math.abs(scrollDeltaY.toLong()) >= MIN_PERSONAL_SCROLL_PX ||
+                changedScrollY || settledPageChanged
 
             val isValidPager = isVerticalReelPagerEvent(
                 eventClassName = eventClassName,
@@ -370,13 +381,14 @@ class ReelsDetector(
                 allowGenericContainer = contextActive
             )
 
-            if (fromIndex >= 0 || toIndex >= 0) {
+            if (!isValidPager || !contextActive) return@synchronized false
+            if (fromIndex >= 0 || toIndex >= 0 || requireVerticalMovement && scrollY >= 0) {
                 lastScrollPackage = canonical
                 lastScrollFromIndex = fromIndex
                 lastScrollToIndex = toIndex
+                lastObservedScrollY = scrollY.takeIf { it >= 0 }
             }
-
-            if (!isValidPager || !contextActive) return@synchronized false
+            if (requireVerticalMovement && !hasPersonalMovement) return@synchronized false
 
             val replacedContent = tokens.isNotEmpty() && lastContentPackage == canonical &&
                 (lastContentTokens - tokens).isNotEmpty() && (tokens - lastContentTokens).isNotEmpty()
@@ -453,6 +465,7 @@ class ReelsDetector(
             lastScrollPackage = ""
             lastScrollFromIndex = -1
             lastScrollToIndex = -1
+            lastObservedScrollY = null
             lastContentPackage = ""
             lastContentTokens = emptySet()
             lastContentChangeElapsedMs = 0L
@@ -728,6 +741,15 @@ class ReelsDetector(
         allowGenericContainer: Boolean = false
     ): Boolean {
         val cls = eventClassName?.lowercase().orEmpty()
+        if (cls.contains("seekbar") ||
+            cls.contains("progressbar") ||
+            cls.contains("slider") ||
+            cls.contains("ratingbar") ||
+            cls.contains("edittext") ||
+            cls.contains("tablayout")
+        ) {
+            return false
+        }
         val isPagerOrList = cls.contains("viewpager") ||
             cls.contains("recyclerview") ||
             cls.contains("vertical") ||
@@ -758,6 +780,7 @@ class ReelsDetector(
     companion object {
         const val DEFAULT_DEBOUNCE_MS = 1_500L
         private const val EVENT_PAIR_WINDOW_MS = 5_000L
+        private const val MIN_PERSONAL_SCROLL_PX = 24L
         const val MIN_CONTENT_ADVANCE_DWELL_MS = 1_000L
         const val CONTEXT_STICKINESS_MS = 45_000L
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L

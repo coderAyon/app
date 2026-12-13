@@ -163,6 +163,16 @@ object AntiTamperDetector {
         return packageName in POWER_MENU_PACKAGES
     }
 
+    fun isSystemUninstallConfirmation(packageName: String?, screenTexts: List<String>): Boolean {
+        if (!isPowerMenuPackage(packageName) || !mentionsProtectedApp(screenTexts)) return false
+        return screenTexts.any { text ->
+            val label = text.trim().lowercase(java.util.Locale.ROOT)
+            label == "uninstall?" || label == "uninstall app" ||
+                label.contains("uninstall this app") || label.contains("uninstall shieldguard") ||
+                label.contains("deactivate and uninstall")
+        }
+    }
+
     fun mentionsProtectedApp(screenTexts: List<String>): Boolean {
         if (screenTexts.isEmpty()) return false
         return screenTexts.any { raw ->

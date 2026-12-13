@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.os.Build
 import android.os.Process
 import com.example.app.domain.model.SocialApp
@@ -251,21 +252,71 @@ class UsageStatsCollector(private val context: Context) {
         }
     }
 
-    fun readInstalledAppInventory(): InstalledAppInventory {
+    @Suppress("DEPRECATION")
+    fun readInstalledAppInventory(forLocalDisplay: Boolean = false): InstalledAppInventory {
         val apps = LinkedHashMap<String, String>()
         val games = LinkedHashSet<String>()
+        val social = LinkedHashSet<String>()
         val icons = LinkedHashMap<String, String>()
+        val pm = context.packageManager
+        val vpnApps = pm.queryIntentServices(Intent(VpnService.SERVICE_INTERFACE), 0)
+            .mapNotNullTo(hashSetOf()) { it.serviceInfo?.packageName }
+        val videoTargets = pm.queryIntentActivities(Intent(Intent.ACTION_SEND).setType("video/*"), 0)
+            .mapNotNullTo(hashSetOf()) { it.activityInfo?.packageName }
+        val entries = launcherActivities()
+        val presentRawPackages = entries.mapNotNullTo(hashSetOf()) { it.activityInfo?.packageName }
+        val prioritized = entries.sortedWith(
+            compareBy<android.content.pm.ResolveInfo>(
+                { info ->
+                    val appInfo = info.activityInfo?.applicationInfo
+                    val isPureSystem = appInfo != null &&
+                        (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                        (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                    if (isPureSystem) 1 else 0
+                },
+                { info ->
+                    val pkg = info.activityInfo?.packageName.orEmpty()
+                    val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+                    if (pkg == canonical) 0 else 1
+                }
+            )
+        )
         var iconBudget = 480_000
-        for (entry in launcherActivities()) {
+        for (entry in prioritized) {
             val info = entry.activityInfo?.applicationInfo ?: continue
             val pkg = info.packageName
-            if (pkg == context.packageName || isInfrastructurePackage(pkg)) continue
+            if (pkg == context.packageName || !info.enabled || isInfrastructurePackage(pkg)) continue
             val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
-            apps.putIfAbsent(canonical, SocialAppCatalog.findByPackage(pkg)?.displayName ?: resolveAppLabel(pkg))
+            val label = apps.getOrPut(canonical) {
+                SocialAppCatalog.findByPackage(pkg)?.displayName
+                    ?: runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
+            }
+            appLabelCache[pkg] = label
             val isGame = isGame(info)
             appGameCache[pkg] = isGame
-            if (isGame) games.add(canonical)
-            if (canonical !in icons && iconBudget > 0) {
+            val isPureSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val category = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) info.category else null
+            if (isGame) {
+                games.add(canonical)
+            } else if (pkg !in vpnApps && SocialAppCatalog.belongsInSocialList(
+                    canonical, label,
+                    socialCategory = category == ApplicationInfo.CATEGORY_SOCIAL,
+                    sharesVideo = category == ApplicationInfo.CATEGORY_VIDEO && pkg in videoTargets,
+                    videoCategory = !isPureSystem && category == ApplicationInfo.CATEGORY_VIDEO,
+                    excludedCategory = isExcludedSocialCategory(category)
+                )
+            ) {
+                social.add(canonical)
+            }
+            // Local screens load visible icons lazily. Only pre-encode an alias icon when its
+            // canonical package is not installed locally (e.g. Instagram Lite without Instagram).
+            val shouldEncodeIcon = if (forLocalDisplay) {
+                pkg != canonical && canonical !in presentRawPackages
+            } else {
+                true
+            }
+            if (shouldEncodeIcon && canonical !in icons && iconBudget > 0) {
                 val icon = encodeLauncherIcon(entry)
                 if (icon != null && icon.length <= iconBudget) {
                     icons[canonical] = icon
@@ -273,7 +324,18 @@ class UsageStatsCollector(private val context: Context) {
                 }
             }
         }
-        return InstalledAppInventory(apps, games, icons)
+        return InstalledAppInventory(apps, games, icons, social - games)
+    }
+
+    private fun isExcludedSocialCategory(category: Int?): Boolean {
+        if (category == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return category == ApplicationInfo.CATEGORY_AUDIO ||
+            category == ApplicationInfo.CATEGORY_IMAGE ||
+            category == ApplicationInfo.CATEGORY_NEWS ||
+            category == ApplicationInfo.CATEGORY_MAPS ||
+            category == ApplicationInfo.CATEGORY_PRODUCTIVITY ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                category == ApplicationInfo.CATEGORY_ACCESSIBILITY)
     }
 
     @Suppress("DEPRECATION")

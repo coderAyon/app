@@ -1,6 +1,7 @@
 package com.example.app.service.reminders
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,6 +13,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.app.GuardianApplication
 import com.example.app.MainActivity
 import com.example.app.R
@@ -27,20 +29,26 @@ import kotlinx.coroutines.launch
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? GuardianApplication ?: return
+        if (intent.action == PrayerReminderAlarm.ACTION_STOP) {
+            PrayerReminderAlarm.releaseWakeLock()
+            app.stopService(Intent(app, PrayerAlarmService::class.java))
+            return
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val prefs = app.container.preferences
                 val policy = app.container.policyDao.getPolicy()
                 val settings = policy?.takeIf {
-                    prefs.isPersonalUse() || (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
-                        it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId())
+                    (prefs.isPersonalUse() && it.parentId == "personal") ||
+                        (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
+                            it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId())
                 }?.let { PrayerReminderSettings.decode(it.prayerRemindersConfig) }
                 val now = System.currentTimeMillis()
                 PrayerReminderAlarm.schedule(app, settings, now)
                 if (intent.action == PrayerReminderAlarm.ACTION_RING && settings != null) {
                     val prayer = PrayerReminderAlarm.duePrayer(intent, settings, now)
-                    if (prayer != null) PrayerReminderAlarm.notify(app, prayer)
+                    if (prayer != null) PrayerReminderAlarm.ring(app, prayer)
                 }
             } finally {
                 pending.finish()
@@ -50,11 +58,14 @@ class PrayerReminderReceiver : BroadcastReceiver() {
 }
 
 object PrayerReminderAlarm {
-    const val CHANNEL_ID = "prayer_reminders"
+    const val CHANNEL_ID = "prayer_reminders_v2"
     const val NOTIFICATION_TAG = "prayer_reminder"
+    const val RINGING_ID = 4203
     internal const val ACTION_RING = "com.example.app.action.PRAYER_REMINDER"
+    internal const val ACTION_STOP = "com.example.app.action.STOP_PRAYER_ALARM"
     private const val CONFIG = "config"
-    private const val PRAYER_AT = "prayer_at"
+    internal const val PRAYER_AT = "prayer_at"
+    internal const val PRAYER_FLAG = "prayer_flag"
     private const val REQUEST_CODE = 801
 
     fun canScheduleExact(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -70,6 +81,7 @@ object PrayerReminderAlarm {
             )?.let {
                 alarms.cancel(it)
                 it.cancel()
+                context.stopService(Intent(context, PrayerAlarmService::class.java))
             }
             return
         }
@@ -86,33 +98,104 @@ object PrayerReminderAlarm {
         }
     }
 
+    @android.annotation.SuppressLint("WakelockTimeout")
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+
+    internal fun acquireWakeLock(context: Context, timeoutMs: Long = 45_000L) {
+        val power = context.getSystemService(android.os.PowerManager::class.java) ?: return
+        val lock = wakeLock ?: power.newWakeLock(
+            android.os.PowerManager.PARTIAL_WAKE_LOCK,
+            "ShieldGuard:PrayerAlarm"
+        ).apply {
+            setReferenceCounted(false)
+            wakeLock = this
+        }
+        try {
+            lock.acquire(timeoutMs)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    internal fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        try {
+            if (lock.isHeld) lock.release()
+        } catch (_: RuntimeException) {
+        }
+    }
+
+    internal fun isReminderWindowDue(now: Long, prayerAt: Long, leadMinutes: Int): Boolean {
+        val leadMillis = leadMinutes * 60_000L
+        return now - prayerAt <= 120_000L && prayerAt - now <= leadMillis + 90_000L
+    }
+
     internal fun duePrayer(intent: Intent, settings: PrayerReminderSettings, now: Long): PrayerTime? {
         if (intent.getStringExtra(CONFIG) != settings.encode()) return null
         val prayerAt = intent.getLongExtra(PRAYER_AT, 0)
-        if (prayerAt <= now || prayerAt - now > settings.leadMinutes * 60_000L) return null
+        if (!isReminderWindowDue(now, prayerAt, settings.leadMinutes)) return null
         return PrayerTimetable.forDay(settings.city, PrayerTimetable.day(prayerAt))
             .firstOrNull { it.atMillis == prayerAt && settings.isEnabled(it.prayer) }
     }
 
-    internal fun notify(context: Context, prayer: PrayerTime) {
+    internal fun channelBlocked(manager: NotificationManager?): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager?.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    internal fun ring(context: Context, prayer: PrayerTime) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         ensureChannel(context, manager)
-        if (!manager.areNotificationsEnabled()) return
+        if (!manager.areNotificationsEnabled() || channelBlocked(manager)) return
+        acquireWakeLock(context, 45_000L)
+        val intent = Intent(context, PrayerAlarmService::class.java)
+            .putExtra(PRAYER_FLAG, prayer.prayer.flag)
+            .putExtra(PRAYER_AT, prayer.atMillis)
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (_: IllegalStateException) {
+            notify(context, prayer)
+        } catch (_: SecurityException) {
+            notify(context, prayer)
+        }
+    }
+
+    internal fun notification(context: Context, prayer: PrayerTime, ringing: Boolean, silent: Boolean): Notification {
         val timeFormatter = DateFormat.getTimeFormat(context).apply { timeZone = PrayerTimetable.timeZone() }
         val openApp = PendingIntent.getActivity(
             context, REQUEST_CODE, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("${prayer.prayer.label} reminder")
             .setContentText("Prayer time · ${timeFormatter.format(Date(prayer.atMillis))}")
             .setContentIntent(openApp)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-            .setAutoCancel(true)
-            .build()
+            .setAutoCancel(!ringing)
+            .setOngoing(ringing)
+        if (silent) {
+            builder.setSilent(true)
+        } else {
+            builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+        }
+        if (ringing) {
+            val stop = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE + 1,
+                Intent(context, PrayerReminderReceiver::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .addAction(0, "Stop alarm", stop)
+                .setDeleteIntent(stop)
+        }
+        return builder.build()
+    }
+
+    internal fun notify(context: Context, prayer: PrayerTime, silent: Boolean = false) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        ensureChannel(context, manager)
+        val notification = notification(context, prayer, ringing = false, silent = silent)
         try {
             manager.notify(NOTIFICATION_TAG, prayer.prayer.flag, notification)
         } catch (_: SecurityException) {
@@ -122,10 +205,16 @@ object PrayerReminderAlarm {
 
     internal fun ensureChannel(context: Context, manager: NotificationManager? = context.getSystemService(NotificationManager::class.java)) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null) {
+            manager.deleteNotificationChannel("prayer_reminders")
             val channel = NotificationChannel(CHANNEL_ID, "Prayer Reminders", NotificationManager.IMPORTANCE_HIGH)
+            val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             channel.setSound(
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+                alarmSound,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
             )
             manager.createNotificationChannel(channel)
         }

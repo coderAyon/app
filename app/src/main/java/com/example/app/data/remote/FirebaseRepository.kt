@@ -688,6 +688,7 @@ class FirebaseRepository(
             "perAppReelsCount" to emptyMap<String, Int>(),
             "installedMonitoredApps" to emptyMap<String, String>(),
             "installedGamePackages" to emptyList<String>(),
+            "installedSocialPackages" to emptyList<String>(),
             "installedAppIcons" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
@@ -1397,6 +1398,7 @@ class FirebaseRepository(
                 mapOf(
                     "installedMonitoredApps" to installedApps.apps,
                     "installedGamePackages" to installedApps.gamePackages.sorted(),
+                    "installedSocialPackages" to installedApps.socialPackages.sorted(),
                     "installedAppIcons" to installedApps.icons,
                     "updatedAt" to System.currentTimeMillis()
                 )
@@ -2106,6 +2108,7 @@ class FirebaseRepository(
         if (installedApps != null) {
             summaryUpdate["installedMonitoredApps"] = installedApps.apps
             summaryUpdate["installedGamePackages"] = installedApps.gamePackages.sorted()
+            summaryUpdate["installedSocialPackages"] = installedApps.socialPackages.sorted()
             summaryUpdate["installedAppIcons"] = installedApps.icons
         }
         if (batteryLevel in 0..100) {
@@ -2574,6 +2577,12 @@ class FirebaseRepository(
         val reelsCount = if (isToday) (doc.getLong("dailyReelsCount") ?: 0L).toInt() else 0
         val perAppReelsCount = if (isToday) parseIntMapField(doc, "perAppReelsCount") else emptyMap()
         val installedApps = parseStringMapField(doc, "installedMonitoredApps")
+        fun installedPackages(field: String): Set<String>? =
+            (doc.get(field) as? List<*>)?.filterIsInstance<String>()
+                ?.map(SocialAppCatalog::canonicalPackageFor)?.filterTo(linkedSetOf()) { it in installedApps }
+        val games = installedPackages("installedGamePackages").orEmpty()
+        val social = installedPackages("installedSocialPackages")
+            ?: SocialAppCatalog.socialPackagesFor(installedApps, games)
         val totalScreenTime = if (isToday) (doc.getLong("totalScreenTimeMs") ?: 0L) else 0L
 
         val rawSocialMap = doc.get("socialAppUsageMs") as? Map<*, *>
@@ -2643,8 +2652,8 @@ class FirebaseRepository(
             perAppReelsCount = perAppReelsCount,
             installedApps = installedApps,
             installedAppIcons = parseStringMapField(doc, "installedAppIcons").filterKeys { it in installedApps },
-            installedGamePackages = (doc.get("installedGamePackages") as? List<*>)
-                .orEmpty().filterIsInstance<String>().map(SocialAppCatalog::canonicalPackageFor).toSet(),
+            installedGamePackages = games,
+            installedSocialPackages = social,
             totalScreenTimeMs = totalScreenTime,
             socialAppUsageMs = socialUsage,
             appNetworkStats = networkStats,

@@ -9,6 +9,58 @@ import org.junit.Test
 
 class AppControlPolicyTest {
     @Test
+    fun legacyInventoryFiltersSocialAppsWithoutRemovingNetworkOrGameEntries() {
+        val installed = mapOf(
+            "com.instagram.lite" to "Instagram Lite",
+            "com.whatsapp.w4b" to "WhatsApp Business",
+            "org.telegram.messenger" to "Telegram",
+            "com.unlisted.chat" to "Chat",
+            "org.newcomer.android" to "Short Videos",
+            "com.bybit.app" to "Bybit",
+            "com.android.chrome" to "Chrome",
+            "org.torproject.android" to "Orbot",
+            "com.nordvpn.android" to "NordVPN",
+            "com.editor.reels" to "Reels Editor",
+            "com.game.social" to "Social Quest"
+        )
+        val child = ChildDeviceDashboardState(
+            policy = ChildDevicePolicy(),
+            installedApps = installed,
+            installedGamePackages = setOf("com.game.social")
+        )
+        assertEquals(
+            setOf("com.instagram.android", "com.whatsapp.w4b", "org.telegram.messenger",
+                "com.unlisted.chat", "org.newcomer.android"),
+            child.installedSocialPackages
+        )
+        assertEquals(installed.size, installedAppControlRows(child).size)
+        assertTrue(installedAppControlRows(child).single { it.packageName == "com.game.social" }.isGame)
+    }
+
+    @Test
+    fun socialDetectionUsesDeviceMetadataAndRejectsToolsWithMisleadingLabels() {
+        val pkg = "org.vendor.opaque"
+        assertFalse(SocialAppCatalog.belongsInSocialList(pkg, "Orbit"))
+        assertTrue(SocialAppCatalog.belongsInSocialList(pkg, "Orbit", socialCategory = true))
+        assertTrue(SocialAppCatalog.belongsInSocialList(pkg, "Orbit", sharesVideo = true))
+        for (label in listOf("Social VPN", "Social Trading", "Reels Downloader", "AI Chat", "Video Player")) {
+            assertFalse(label, SocialAppCatalog.belongsInSocialList(pkg, label, socialCategory = true))
+        }
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.store.online", "Online shop"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("org.tools.shortcut", "Shortcuts"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.supervpn.proxy", "SuperVPN"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.mycryptowallet.app", "MyCryptoWallet"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.binance.dev", "Binance"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.google.android.apps.messaging", "Messages"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("com.capcut.editor", "CapCut"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("org.videolan.vlc", "VLC"))
+        assertFalse(SocialAppCatalog.belongsInSocialList("org.productivity.app", "Finance Hub", excludedCategory = true))
+        assertTrue(SocialAppCatalog.belongsInSocialList("com.streamvibe.app", "StreamVibe", videoCategory = true))
+        assertTrue(SocialAppCatalog.isRelevantMonitoredApp("com.psyonix.rl2d", "Rocket League", isEntertainmentOrGameCategory = true))
+        assertFalse(SocialAppCatalog.isRelevantMonitoredApp("com.bybit.app", "Bybit"))
+    }
+
+    @Test
     fun instagramRulesAndReelsBudgetDoNotEnableMessengerRules() {
         val instagram = "com.instagram.android"
         val messenger = "com.facebook.orca"

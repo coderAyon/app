@@ -3,6 +3,7 @@ package com.example.app.ui.child
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -38,8 +39,11 @@ import com.example.app.ui.theme.TextSecondary
 internal fun PrayerReminderSetup() {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
+    val audio = remember(context) { context.getSystemService(AudioManager::class.java) }
     var notificationsOn by remember { mutableStateOf(manager?.areNotificationsEnabled() == true) }
     var alarmsOn by remember { mutableStateOf(PrayerReminderAlarm.canScheduleExact(context)) }
+    var channelBlocked by remember { mutableStateOf(PrayerReminderAlarm.channelBlocked(manager)) }
+    var muted by remember { mutableStateOf(audio?.getStreamVolume(AudioManager.STREAM_ALARM) == 0) }
     var askedForNotifications by rememberSaveable { mutableStateOf(false) }
     val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationsOn = granted
@@ -47,10 +51,12 @@ internal fun PrayerReminderSetup() {
     LifecycleResumeEffect(context) {
         notificationsOn = manager?.areNotificationsEnabled() == true
         alarmsOn = PrayerReminderAlarm.canScheduleExact(context)
+        channelBlocked = PrayerReminderAlarm.channelBlocked(manager)
+        muted = audio?.getStreamVolume(AudioManager.STREAM_ALARM) == 0
         onPauseOrDispose { }
     }
 
-    if (notificationsOn && alarmsOn) return
+    if (notificationsOn && alarmsOn && !channelBlocked && !muted) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -59,7 +65,11 @@ internal fun PrayerReminderSetup() {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("Prayer Reminders", style = MaterialTheme.typography.titleSmall)
-            Text("Allow these permissions to hear reminders on this phone.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(
+                if (muted) "Alarm volume is muted on this phone." else "Allow these permissions to hear reminders on this phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!notificationsOn) {
                     TextButton(onClick = {
@@ -75,6 +85,19 @@ internal fun PrayerReminderSetup() {
                             context.startActivity(intent)
                         }
                     }) { Text("Allow notifications") }
+                } else if (channelBlocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    TextButton(onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, PrayerReminderAlarm.CHANNEL_ID)
+                        )
+                    }) { Text("Enable prayer notifications") }
+                }
+                if (muted) {
+                    TextButton(onClick = {
+                        context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
+                    }) { Text("Sound settings") }
                 }
                 if (!alarmsOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     TextButton(onClick = {

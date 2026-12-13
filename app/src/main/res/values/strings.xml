@@ -2,7 +2,7 @@
     <string name="app_name">ShieldGuard</string>
     <string name="stealth_calculator_label">Calculator</string>
     <string name="device_admin_label">ShieldGuard Device Protection</string>
-    <string name="device_admin_description">Allows ShieldGuard to lock this phone and supports uninstall protection on paired child devices.</string>
+    <string name="device_admin_description">Allows ShieldGuard to lock this phone and supports PIN-protected removal settings.</string>
     <string name="accessibility_service_label">ShieldGuard Reels &amp; App Protection</string>
     <string name="accessibility_service_description">Uses screen content in supported apps to count Reels and Shorts, enforce Personal Use or family limits, and display the optional floating counter. In Remote Control, it also protects parental settings.</string>
     <string name="vpn_service_label">ShieldGuard Selective Internet Control</string>

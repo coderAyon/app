@@ -37,7 +37,8 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
                 context = context,
                 actionLabel = "app uninstall & Device Admin"
             )
-            return "ShieldGuard Uninstall & Data Protection is managed by a Parent PIN."
+            val pinLabel = if (prefs.isPersonalUse()) "Personal PIN" else "Parent PIN"
+            return "Enter your ShieldGuard $pinLabel before disabling uninstall protection."
         }
         return "Disabling Device Admin will remove remote lock protection."
     }
@@ -97,14 +98,16 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
             val overlayMgr = app.container.policyEnforcementCoordinator.overlayLockManager
             val hasOverlay = Settings.canDrawOverlays(appContext)
             if (hasOverlay) {
+                val pinLabel = if (prefs.isPersonalUse()) "Personal PIN" else "Parent PIN"
                 overlayMgr.showTamperPinPrompt(
                     actionLabel = actionLabel,
+                    pinLabel = pinLabel,
                     onReturnHome = goHome,
                     onPinVerified = {
                         prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
                         Toast.makeText(
                             appContext,
-                            "Parent PIN verified — unlocked for 3 minutes",
+                            "$pinLabel verified — unlocked for 3 minutes",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -133,6 +136,9 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
 }
 
 object DeviceAdminHelper {
+    const val PERSONAL_ACTIVATION_EXPLANATION =
+        "Allows you to use phone lock and gives ShieldGuard Android's Device Admin uninstall protection."
+
     fun componentName(context: Context): ComponentName {
         return ComponentName(context.applicationContext, GuardianDeviceAdminReceiver::class.java)
     }
@@ -153,12 +159,16 @@ object DeviceAdminHelper {
         }.getOrDefault(false)
     }
 
-    fun createActivationIntent(context: Context): Intent {
+    fun createActivationIntent(context: Context, personalUse: Boolean = false): Intent {
         return Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName(context))
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Required so your Parent can remotely lock this device and enforce daily wellbeing limits."
+                if (personalUse) {
+                    PERSONAL_ACTIVATION_EXPLANATION
+                } else {
+                    "Required so your Parent can remotely lock this device and enforce daily wellbeing limits."
+                }
             )
         }
     }

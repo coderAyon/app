@@ -39,8 +39,6 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VpnLock
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -70,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.app.R
 import com.example.app.ui.child.PrayerReminderSetup
+import com.example.app.ui.components.SlideActionBar
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.ElectricIndigo
@@ -188,7 +188,9 @@ internal fun PersonalProtectionScreen(
 ) {
     var showRestrictedHelp by rememberSaveable { mutableStateOf(false) }
     val restrictedHelpAvailable = !accessibilityReady && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val ready = listOf(accessibilityReady, usageReady, overlayReady).count { it }
+    val permissions = listOf(accessibilityReady, usageReady, overlayReady, adminReady)
+    val ready = permissions.count { it }
+    val required = permissions.size
     val permissionList: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(
             modifier = modifier.fillMaxWidth(),
@@ -203,7 +205,7 @@ internal fun PersonalProtectionScreen(
                     SetupIcon(Icons.Rounded.Shield, IndigoSoft, IndigoTintBg)
                     Column(Modifier.weight(1f)) {
                         Text("Protection permissions", style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text("$ready of 3 activity permissions enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text("$ready of $required required permissions enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     if (onActivate == null) {
                         IconButton(onClick = onDismiss) {
@@ -212,9 +214,9 @@ internal fun PersonalProtectionScreen(
                     }
                 }
                 LinearProgressIndicator(
-                    progress = { ready / 3f },
+                    progress = { ready.toFloat() / required },
                     modifier = Modifier.padding(top = 14.dp, bottom = 4.dp).fillMaxWidth().height(5.dp).clip(CircleShape),
-                    color = if (ready == 3) EmeraldText else ElectricIndigo,
+                    color = if (ready == required) EmeraldText else ElectricIndigo,
                     trackColor = SlateBorder
                 )
             }
@@ -239,14 +241,14 @@ internal fun PersonalProtectionScreen(
                 PermissionOption("Display over other apps", "Shows the blocking screen when a limit is reached.", Icons.Rounded.Layers, overlayReady, onOverlay)
             }
             item {
+                PermissionOption("Device admin", "Protects against direct uninstall and allows phone lock.", Icons.Rounded.AdminPanelSettings, adminReady, onAdmin)
+            }
+            item {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = SlateBorder)
                 Text("Optional permissions", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
             }
             item {
                 PermissionOption("DNS Shield VPN", "Filters websites when DNS Shield is on.", Icons.Rounded.VpnLock, vpnReady, onVpn)
-            }
-            item {
-                PermissionOption("Device admin", "Allows ShieldGuard to lock this phone.", Icons.Rounded.AdminPanelSettings, adminReady, onAdmin)
             }
             if (prayerReminders) item { PrayerReminderSetup() }
         }
@@ -271,13 +273,16 @@ internal fun PersonalProtectionScreen(
                 }
                 permissionList(Modifier.weight(1f))
                 HorizontalDivider(color = SlateBorder)
-                Button(
-                    onClick = onActivate,
-                    enabled = ready == 3 && !activating,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = IndigoSoft, contentColor = Color.White)
-                ) {
-                    Text(if (activating) "Activating…" else "Activate Protection", fontWeight = FontWeight.SemiBold)
+                key(ready) {
+                    SlideActionBar(
+                        canSlide = ready == required && !activating,
+                        isCompleted = activating,
+                        readyText = "Slide to Activate Protection",
+                        lockedText = "Allow ${required - ready} Remaining Permission(s)",
+                        completedText = "Activating…",
+                        onCompleted = onActivate,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                    )
                 }
             }
         }

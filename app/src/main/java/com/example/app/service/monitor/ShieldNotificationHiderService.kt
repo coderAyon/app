@@ -58,7 +58,9 @@ class ShieldNotificationHiderService : NotificationListenerService() {
     }
 
     private fun shouldHideNotification(sbn: StatusBarNotification): Boolean {
-        if (sbn.packageName == packageName && sbn.tag == PrayerReminderAlarm.NOTIFICATION_TAG) return false
+        if (sbn.packageName == packageName &&
+            (sbn.tag == PrayerReminderAlarm.NOTIFICATION_TAG || sbn.id == PrayerReminderAlarm.RINGING_ID)
+        ) return false
         val extras = sbn.notification?.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()

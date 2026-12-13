@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
@@ -54,6 +55,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,8 +96,13 @@ import kotlin.math.roundToInt
 private val popularPackages = listOf(
     "com.instagram.android", "com.facebook.katana", "com.google.android.youtube",
     "com.zhiliaoapp.musically", "com.snapchat.android", "com.facebook.orca",
-    "org.telegram.messenger", "com.whatsapp", "com.android.chrome"
+    "org.telegram.messenger", "com.whatsapp"
 )
+
+private enum class AppGroup(val title: String, val emptyMessage: String) {
+    GAMES("Game Center", "No installed games found on this phone."),
+    OTHER_LIMITS("Other active limits", "No other active limits.")
+}
 
 internal data class AppControlRow(
     val packageName: String,
@@ -105,16 +112,20 @@ internal data class AppControlRow(
     val countsReels: Boolean
 )
 
-internal fun installedAppControlRows(child: ChildDeviceDashboardState): List<AppControlRow> {
+internal fun installedAppControlRows(
+    child: ChildDeviceDashboardState,
+    include: (packageName: String, isGame: Boolean) -> Boolean = { _, _ -> true }
+): List<AppControlRow> {
     val games = child.installedGamePackages.map(SocialAppCatalog::canonicalPackageFor).toSet()
-    return child.installedApps.entries.map { (pkg, name) ->
+    return child.installedApps.entries.mapNotNull { (pkg, name) ->
         val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
         val isGame = canonical in games || SocialAppCatalog.isKnownGamePackage(canonical)
+        if (!include(canonical, isGame)) return@mapNotNull null
         AppControlRow(
             canonical, name, if (isGame) "Game" else SocialAppCatalog.guessCategoryLabel(canonical, name),
             isGame, !isGame && SocialAppCatalog.isShortFormCapablePackage(canonical)
         )
-    }.distinctBy(AppControlRow::packageName).sortedBy { it.name.lowercase() }
+    }.distinctBy(AppControlRow::packageName).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, AppControlRow::name))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,36 +146,78 @@ fun SocialControlTab(
     val preferences = remember(context) { AppPreferences(context) }
     var search by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     var showDaily by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
-    var gamesOpen by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var openGroup by rememberSaveable(policy.childDeviceId) { mutableStateOf<AppGroup?>(null) }
     var editingPackage by rememberSaveable(policy.childDeviceId) { mutableStateOf<String?>(null) }
-    val gameListState = rememberLazyListState()
-    val rows = remember(child.installedApps, child.installedGamePackages) { installedAppControlRows(child) }
+    val group = openGroup
+    val groupListState = key(policy.childDeviceId, group) { rememberLazyListState() }
+    val socialPackages = child.installedSocialPackages
+    val rows = remember(
+        child.installedApps, child.installedGamePackages, socialPackages,
+        policy.perAppReelsLimits, policy.perAppTimeLimitsMinutes
+    ) {
+        val timeLimitedPackages = policy.perAppTimeLimitsMinutes.keys.mapTo(hashSetOf(), SocialAppCatalog::canonicalPackageFor)
+        val reelsLimitedPackages = policy.perAppReelsLimits.keys.mapTo(hashSetOf(), SocialAppCatalog::canonicalPackageFor)
+        installedAppControlRows(child) { pkg, game ->
+            game || pkg in socialPackages || pkg in timeLimitedPackages || pkg in reelsLimitedPackages
+        }
+    }
+    val limits = remember(rows, policy.perAppReelsLimits, policy.perAppTimeLimitsMinutes) {
+        buildMap {
+            for (app in rows) {
+                val pkg = app.packageName
+                val limit = if (app.countsReels) policy.customReelsLimitForPackage(pkg) else policy.timeLimitForPackage(pkg)
+                if (limit != null) put(pkg, limit)
+            }
+        }
+    }
     val games = remember(rows) { rows.filter(AppControlRow::isGame) }
-    val regular = remember(rows) { rows.filterNot(AppControlRow::isGame) }
+    val regular = remember(rows, socialPackages) {
+        rows.filter { !it.isGame && it.packageName in socialPackages }.map { app ->
+            if (app.category == "Other Apps") app.copy(category = if (app.countsReels) "Reels & Video" else "Social")
+            else app
+        }
+    }
+    val otherLimits = remember(rows, socialPackages, limits) {
+        rows.filter { !it.isGame && it.packageName !in socialPackages && it.packageName in limits }
+    }
     val popular = remember(regular) {
         val byPackage = regular.associateBy(AppControlRow::packageName)
         popularPackages.mapNotNull(byPackage::get).take(5)
     }
     val other = remember(regular, popular, search) {
-        if (search.isBlank()) regular - popular.toSet()
-        else regular.filter { it.name.contains(search.trim(), ignoreCase = true) ||
-            it.packageName.contains(search.trim(), ignoreCase = true) }
+        val query = search.trim()
+        if (query.isEmpty()) regular - popular.toSet()
+        else regular.filter { it.name.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
     }
     val networkBytes = remember(child.appNetworkStats) {
         child.appNetworkStats.groupingBy { SocialAppCatalog.canonicalPackageFor(it.packageName) }
             .fold(0L) { total, usage -> total + usage.totalBytes }
     }
+    val blockedPackages = remember(policy.blockedPackages) {
+        policy.blockedPackages.mapTo(mutableSetOf(), SocialAppCatalog::canonicalPackageFor)
+    }
+    val studyBlockedPackages = remember(policy.studyModeEnabled, policy.studyModeBlockedPackages) {
+        if (policy.studyModeEnabled) policy.effectiveStudyModeBlockedPackages() else emptySet()
+    }
     val appRow: @Composable (AppControlRow) -> Unit = { app ->
+        val pkg = app.packageName
         AppControlCard(
             app = app,
-            child = child,
-            dataBytes = networkBytes[app.packageName] ?: 0L,
-            onEdit = { editingPackage = app.packageName },
-            onLock = if (app.isGame) ({ locked -> onToggleAppLock(app.packageName, locked) }) else null
+            syncedIcon = child.installedAppIcons[pkg],
+            dataBytes = networkBytes[pkg] ?: 0L,
+            usage = child.socialAppUsageMs[pkg] ?: 0L,
+            count = child.perAppReelsCount[pkg] ?: 0,
+            limit = limits[pkg],
+            explicitlyLocked = pkg in blockedPackages,
+            studyLocked = pkg in studyBlockedPackages,
+            onEdit = { editingPackage = pkg },
+            onLock = if (app.isGame) ({ locked -> onToggleAppLock(pkg, locked) }) else null
         )
     }
 
+    val mainListState = key(policy.childDeviceId) { rememberLazyListState() }
     LazyColumn(
+        state = mainListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp + bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -202,25 +255,25 @@ fun SocialControlTab(
         if (search.isBlank()) {
             if (popular.isNotEmpty()) {
                 item(key = "popular-heading") { AppListHeading("Popular Apps") }
-                items(popular, key = AppControlRow::packageName) { appRow(it) }
+                items(popular, key = AppControlRow::packageName, contentType = { "app" }) { appRow(it) }
             }
             item(key = "games") {
                 AppShortcut(
-                    title = "Game Center",
+                    title = AppGroup.GAMES.title,
                     detail = if (games.size == 1) "1 installed game" else "${games.size} installed games",
                     icon = Icons.Rounded.SportsEsports,
-                    onClick = { gamesOpen = true }
+                    onClick = { openGroup = AppGroup.GAMES }
                 )
             }
         }
-        if (regular.isNotEmpty()) {
+        if (regular.isNotEmpty() || search.isNotBlank()) {
             item(key = "search") {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    label = { Text("Find an installed app") },
+                    label = { Text("Find a social or video app") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = {
                         if (search.isNotBlank()) IconButton(onClick = { search = "" }) {
@@ -231,27 +284,40 @@ fun SocialControlTab(
                 )
             }
         }
-        if (search.isBlank() && popular.isNotEmpty() && other.isNotEmpty()) {
-            item(key = "other-heading") { AppListHeading("Other installed apps") }
+        if (search.isBlank() && other.isNotEmpty()) {
+            item(key = "other-heading") { AppListHeading(if (popular.isEmpty()) "Social & video apps" else "More social & video apps") }
         }
-        items(other, key = AppControlRow::packageName) { appRow(it) }
-        if (rows.isEmpty() || (search.isNotBlank() && other.isEmpty())) {
+        items(other, key = AppControlRow::packageName, contentType = { "app" }) { appRow(it) }
+        if (regular.isEmpty() || (search.isNotBlank() && other.isEmpty())) {
             item(key = "empty") {
                 Text(
-                    if (rows.isEmpty()) "Waiting for installed apps." else "No matching installed apps.",
+                    when {
+                        child.installedApps.isEmpty() -> "Waiting for installed apps."
+                        regular.isEmpty() -> "No social or video apps found on this phone."
+                        else -> "No matching social or video apps."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             }
         }
+        if (otherLimits.isNotEmpty() && search.isBlank()) {
+            item(key = "other-limits") {
+                AppShortcut(
+                    title = AppGroup.OTHER_LIMITS.title,
+                    detail = if (otherLimits.size == 1) "1 app" else "${otherLimits.size} apps",
+                    icon = Icons.Rounded.Schedule,
+                    onClick = { openGroup = AppGroup.OTHER_LIMITS }
+                )
+            }
+        }
     }
 
-    val editing = rows.firstOrNull { it.packageName == editingPackage }
+    val editing = editingPackage?.let { pkg -> rows.firstOrNull { it.packageName == pkg } }
     if (editing != null) {
         val pkg = editing.packageName
-        val activeLimit = if (editing.countsReels) policy.customReelsLimitForPackage(pkg) else policy.timeLimitForPackage(pkg)
-        val initialValue = activeLimit ?: if (editing.countsReels) {
+        val initialValue = limits[pkg] ?: if (editing.countsReels) {
             preferences.getCustomReelsDraftLimits(policy.childDeviceId)[pkg]
         } else null
         val currentUsage = if (editing.countsReels) "${child.perAppReelsCount[pkg] ?: 0} Reels today" else
@@ -273,30 +339,31 @@ fun SocialControlTab(
                 }
             }
         )
-    } else if (gamesOpen) {
+    } else if (group != null) {
+        val groupApps = if (group == AppGroup.GAMES) games else otherLimits
         ModalBottomSheet(
-            onDismissRequest = { gamesOpen = false },
+            onDismissRequest = { openGroup = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = SlateCard
         ) {
             LazyColumn(
-                state = gameListState,
+                state = groupListState,
                 modifier = Modifier.navigationBarsPadding(),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "game-heading") {
+                item(key = "group-heading") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Game Center", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                            Text(group.title, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                             Text(policy.deviceName, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         }
-                        IconButton(onClick = { gamesOpen = false }) { Icon(Icons.Rounded.Close, "Close Game Center") }
+                        IconButton(onClick = { openGroup = null }) { Icon(Icons.Rounded.Close, "Close ${group.title}") }
                     }
                 }
-                items(games, key = AppControlRow::packageName) { appRow(it) }
-                if (games.isEmpty()) {
-                    item { Text("No installed games found on this phone.", color = TextSecondary, modifier = Modifier.padding(vertical = 10.dp)) }
+                items(groupApps, key = AppControlRow::packageName, contentType = { "app" }) { appRow(it) }
+                if (groupApps.isEmpty()) {
+                    item { Text(group.emptyMessage, color = TextSecondary, modifier = Modifier.padding(vertical = 10.dp)) }
                 }
             }
         }
@@ -350,18 +417,16 @@ private fun AppShortcut(
 @Composable
 private fun AppControlCard(
     app: AppControlRow,
-    child: ChildDeviceDashboardState,
+    syncedIcon: String?,
     dataBytes: Long,
+    usage: Long,
+    count: Int,
+    limit: Int?,
+    explicitlyLocked: Boolean,
+    studyLocked: Boolean,
     onEdit: () -> Unit,
     onLock: ((Boolean) -> Unit)?
 ) {
-    val policy = child.policy
-    val pkg = app.packageName
-    val explicitlyLocked = policy.blockedPackages.any { SocialAppCatalog.canonicalPackageFor(it) == pkg }
-    val studyLocked = policy.studyModeEnabled && pkg in policy.effectiveStudyModeBlockedPackages()
-    val usage = child.socialAppUsageMs[pkg] ?: 0L
-    val count = child.perAppReelsCount[pkg] ?: 0
-    val limit = if (app.countsReels) policy.customReelsLimitForPackage(pkg) else policy.timeLimitForPackage(pkg)
     val reached = if (app.countsReels) limit != null && count >= limit else limit != null && usage >= limit * 60_000L
     val limitText = when {
         explicitlyLocked -> "App locked"
@@ -371,7 +436,9 @@ private fun AppControlCard(
         limit != null -> "Daily limit · $limit min"
         else -> null
     }
-    val data = if (dataBytes > 0L && !app.isGame) " · ${Formatters.formatBytes(dataBytes)}" else ""
+    val data = remember(dataBytes, app.isGame) {
+        if (dataBytes > 0L && !app.isGame) " · ${Formatters.formatBytes(dataBytes)}" else ""
+    }
     Surface(shape = RoundedCornerShape(16.dp), color = SlateCard, border = BorderStroke(1.dp, SlateBorder)) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -381,7 +448,7 @@ private fun AppControlCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ManagedAppIcon(pkg, size = 40.dp, syncedIcon = child.installedAppIcons[pkg])
+                ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
                 Column(Modifier.weight(1f)) {
                     Text(app.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${app.category} · ${Formatters.formatDurationMs(usage)}$data", style = MaterialTheme.typography.bodySmall, color = TextSecondary)

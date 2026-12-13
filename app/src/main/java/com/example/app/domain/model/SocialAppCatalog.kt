@@ -166,6 +166,11 @@ enum class SocialApp(
 
 object SocialAppCatalog {
     val entriesList: List<SocialApp> = SocialApp.entries.toList()
+    private val byPackage = buildMap {
+        for (app in entriesList) {
+            for (alias in app.aliases) put(alias.lowercase(), app)
+        }
+    }
 
     private val KNOWN_GAMES = setOf(
         "com.tencent.ig", "com.pubg.imobile", "com.pubg.krmobile", "com.garena.game.klu",
@@ -193,7 +198,7 @@ object SocialAppCatalog {
         "rumble"
     )
 
-    private val EXTRA_MONITORED_PACKAGES = setOf(
+    private val EXTRA_SOCIAL_PACKAGES = setOf(
         // Popular messaging / chat
         "com.whatsapp",
         "com.whatsapp.w4b",
@@ -227,6 +232,15 @@ object SocialAppCatalog {
         "com.bitchute.app",
         "com.ninegag.android.app",
         "com.imgur.mobile",
+        "com.linkedin.android",
+        "com.linkedin.android.lite",
+        "org.joinmastodon.android",
+        "xyz.blueskyweb.app",
+        "com.bereal.ft",
+        "com.vkontakte.android"
+    )
+
+    private val OTHER_MONITORED_PACKAGES = setOf(
         "wp.wattpad",
         "com.naver.linewebtoon",
         // Browsers & private/incognito tools
@@ -286,6 +300,88 @@ object SocialAppCatalog {
         "com.fast.free.unblock.thunder.vpn"
     )
 
+    private val EXTRA_MONITORED_PACKAGES = EXTRA_SOCIAL_PACKAGES + OTHER_MONITORED_PACKAGES
+
+    private val wordBoundary = Regex("(?<=[a-z])(?=[A-Z])|[^\\p{L}\\p{N}]+")
+    private val socialWords = setOf(
+        "social", "messenger", "chat", "livechat", "dating", "friends", "microblog",
+        "reels", "shorts", "shortvideo", "shortvideos", "livestream", "sharechat",
+        "tiktok", "likee", "kwai", "triller", "chingari", "roposo", "takatak",
+        "bilibili", "rednote", "xiaohongshu", "moj", "josh", "snackvideo"
+    )
+    private val utilityWords = setOf(
+        "vpn", "proxy", "browser", "tunnel", "wallet", "crypto", "finance", "trading", "trade",
+        "bank", "banking", "exchange", "stocks", "email", "mail", "sms", "mms", "messages", "messaging",
+        "dialer", "contacts", "keyboard", "launcher", "editor", "maker", "player", "recorder",
+        "camera", "gallery", "photo", "photos", "download", "downloader", "saver", "wallpaper",
+        "wallpapers", "sticker", "stickers", "cleaner", "analytics", "tracker", "blocker",
+        "assistant", "chatbot", "ai", "gpt", "chatgpt", "gemini", "copilot", "claude",
+        "perplexity", "deepseek", "grok", "poe",
+        "bybit", "binance", "coinbase", "okx", "okex", "kucoin", "kraken", "bitget", "mexc",
+        "gateio", "huobi", "htx", "metamask", "trustwallet", "phantom", "robinhood",
+        "paypal", "stripe", "wise", "payoneer", "bkash", "nagad", "upay", "cellfin",
+        "remit", "remittance", "fintech", "payment", "payments", "pay", "upi",
+        "invest", "investment", "broker", "forex", "defi", "web3", "blockchain", "bitcoin", "btc",
+        "coin", "token", "ledger",
+        "wireguard", "openvpn", "shadowsocks", "v2ray", "trojan", "clash", "nekobox",
+        "warp", "onedot", "psiphon", "orbot", "protonvpn", "nordvpn", "surfshark",
+        "expressvpn", "windscribe", "mullvad", "adguard", "firewall", "antivirus",
+        "security", "authenticator", "otp", "password", "vault",
+        "telecom", "carrier", "recharge", "topup", "shop", "shopping", "store", "market",
+        "marketplace", "ecommerce", "cart", "delivery", "courier", "parcel", "ride",
+        "taxi", "cab", "maps", "navigation", "gps", "weather", "clock", "alarm",
+        "calendar", "calculator", "notes", "memo", "scanner", "pdf", "office", "docs",
+        "sheets", "slides", "drive", "backup", "files", "explorer", "settings", "compass",
+        "flashlight", "torch", "qr", "barcode", "remote", "cast", "mirror",
+        "capcut", "inshot", "kinemaster", "filmora", "lightroom", "snapseed", "photoshop",
+        "picsart", "canva", "vllo", "powerdirector", "alightmotion", "remini",
+        "vlc", "mxplayer", "mxtech", "kodi", "mpv", "cutter", "trimmer", "compressor",
+        "converter", "ringtone", "themes", "fonts", "widgets", "classroom", "zoom", "teams",
+        "meet", "shortcut", "shortcuts"
+    )
+    private val utilitySuffixes = listOf(
+        "vpn", "proxy", "wallet", "crypto", "trading", "bank", "banking", "exchange",
+        "downloader", "saver", "editor", "player", "cleaner", "blocker", "launcher",
+        "browser", "scanner", "antivirus", "authenticator", "payment", "payments"
+    )
+
+    // Network monitoring covers browsers, VPNs and games too. Social & Reels needs
+    // positive evidence of a social app, including on older devices without categories.
+    fun belongsInSocialList(
+        packageName: String,
+        displayName: String,
+        socialCategory: Boolean = false,
+        sharesVideo: Boolean = false,
+        videoCategory: Boolean = false,
+        excludedCategory: Boolean = false
+    ): Boolean {
+        val pkg = packageName.trim().lowercase()
+        if (pkg.isEmpty() || isKnownGamePackage(pkg)) return false
+        if (pkg in byPackage || pkg in EXTRA_SOCIAL_PACKAGES) return true
+        if (pkg in OTHER_MONITORED_PACKAGES) return false
+        val words = wordBoundary.split("$packageName $displayName").mapNotNull {
+            it.lowercase().takeIf(String::isNotBlank)
+        }
+        val isUtility = words.any { token ->
+            token in utilityWords ||
+                utilitySuffixes.any { suffix -> token.endsWith(suffix) } ||
+                token.startsWith("vpn") ||
+                token.startsWith("crypto")
+        }
+        if (isUtility) return false
+        if (excludedCategory && !socialCategory) return false
+        val hasShortVideoPhrase = words.any { it in socialWords } ||
+            ("short" in words && ("video" in words || "videos" in words)) ||
+            words.any { it.contains("reel") || it.contains("tiktok") || it.contains("shortvideo") }
+        return socialCategory || sharesVideo || videoCategory || hasShortVideoPhrase
+    }
+
+    fun socialPackagesFor(apps: Map<String, String>, games: Set<String>): Set<String> =
+        apps.mapNotNullTo(linkedSetOf()) { (pkg, label) ->
+            val canonical = canonicalPackageFor(pkg)
+            canonical.takeIf { it !in games && belongsInSocialList(it, label) }
+        }
+
     private val MONITORED_KEYWORDS = listOf(
         "social", "reels", "short", "tiktok", "kwai", "likee", "chingari", "josh",
         "dating", "tinder", "bumble", "badoo", "grindr", "hinge", "flirt", "crush",
@@ -310,8 +406,11 @@ object SocialAppCatalog {
         "nagad", "rocket", "upay", "settings", "device care", "launcher",
         "keyboard", "gboard", "wallpaper", "theme", "classroom", "zoom",
         "teams", "meet", "office", "word", "excel", "powerpoint", "pdf",
-        "authenticator", "chatgpt", "claude", "perplexity", "samsung pass",
-        "galaxy store", "wearable", "health", "wellbeing", "messages", "messaging"
+        "authenticator", "chatgpt", "claude", "perplexity", "deepseek", "grok", "poe",
+        "samsung pass", "galaxy store", "wearable", "health", "wellbeing", "messages",
+        "messaging", "bybit", "binance", "coinbase", "kucoin", "okx", "bitget",
+        "metamask", "trustwallet", "crypto", "wallet", "trading", "forex", "fintech",
+        "capcut", "inshot", "kinemaster", "vlc", "mxplayer"
     )
 
     fun isExcludedUtilityApp(packageName: String?, displayName: String = ""): Boolean {
@@ -338,18 +437,15 @@ object SocialAppCatalog {
         if (lowerPkg in EXTRA_MONITORED_PACKAGES || packageName.trim().lowercase(java.util.Locale.ROOT) in EXTRA_MONITORED_PACKAGES) {
             return true
         }
+        if (isEntertainmentOrGameCategory) return true
         val combined = "$lowerPkg ${displayName.lowercase(java.util.Locale.ROOT)}"
         if (IRRELEVANT_UTILITY_KEYWORDS.any { combined.contains(it) }) return false
-        if (isEntertainmentOrGameCategory) return true
         return MONITORED_KEYWORDS.any { combined.contains(it) }
     }
 
     fun findByPackage(packageName: String?): SocialApp? {
         if (packageName.isNullOrBlank()) return null
-        val trimmed = packageName.trim()
-        return entriesList.firstOrNull { app ->
-            trimmed in app.aliases || app.aliases.any { it.equals(trimmed, ignoreCase = true) }
-        }
+        return byPackage[packageName.trim().lowercase()]
     }
 
     fun canonicalPackageFor(packageName: String): String {

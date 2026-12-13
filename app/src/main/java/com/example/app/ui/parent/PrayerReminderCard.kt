@@ -124,8 +124,13 @@ private fun PrayerReminderOptions(
     val timetable = remember(settings.city, dateMillis) {
         PrayerTimetable.forDay(settings.city, PrayerTimetable.day(dateMillis))
     }
-    val timeFormat = DateFormat.getTimeFormat(context).apply { timeZone = PrayerTimetable.timeZone() }
-    val dateFormat = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply { timeZone = PrayerTimetable.timeZone() }
+    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
+    val timeFormat = remember(context, locale) {
+        DateFormat.getTimeFormat(context).apply { timeZone = PrayerTimetable.timeZone() }
+    }
+    val dateFormat = remember(locale) {
+        SimpleDateFormat("EEE, MMM d", locale).apply { timeZone = PrayerTimetable.timeZone() }
+    }
 
     Column(
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
@@ -174,7 +179,11 @@ private fun PrayerReminderOptions(
                 )
             }
         }
-        Text("Uses the ringtone on the scheduled phone. Allow notifications and exact alarms on that phone.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text(
+            "The phone’s ringtone plays at alarm volume for up to 30 seconds. Allow notifications and exact alarms on that phone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
         Text("Calculated times · Karachi / Hanafi", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     }
 }

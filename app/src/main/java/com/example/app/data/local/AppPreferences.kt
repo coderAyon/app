@@ -729,6 +729,8 @@ class AppPreferences(context: Context) {
                     installedObj.put(pkg, label)
                 }
                 put("installedAppsJson", installedObj)
+                put("installedGamePackagesCsv", item.installedGamePackages.joinToString(","))
+                put("installedSocialPackagesCsv", item.installedSocialPackages.joinToString(","))
                 put("totalScreenTimeMs", item.totalScreenTimeMs)
                 put("wellbeingScore", item.wellbeingScore)
                 put("lastTelemetryAt", item.lastTelemetryAt)
@@ -867,6 +869,12 @@ class AppPreferences(context: Context) {
                         }
                     }
                 }
+                val games = decodeCsvSet(obj.optString("installedGamePackagesCsv"))
+                val social = if (obj.has("installedSocialPackagesCsv")) {
+                    decodeCsvSet(obj.optString("installedSocialPackagesCsv"))
+                } else {
+                    SocialAppCatalog.socialPackagesFor(cachedInstalledApps, games)
+                }
                 result.add(
                     ChildDeviceDashboardState(
                         policy = policy,
@@ -874,6 +882,8 @@ class AppPreferences(context: Context) {
                         dailyReelsCount = if (isToday) obj.optInt("dailyReelsCount", 0) else 0,
                         perAppReelsCount = cachedPerAppReels,
                         installedApps = cachedInstalledApps,
+                        installedGamePackages = games,
+                        installedSocialPackages = social,
                         totalScreenTimeMs = if (isToday) obj.optLong("totalScreenTimeMs", 0L) else 0L,
                         socialAppUsageMs = cachedSocialUsage,
                         appNetworkStats = cachedNetStats,

@@ -1,5 +1,6 @@
 package com.example.app.domain.model
 
+import com.example.app.service.reminders.PrayerReminderAlarm
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -53,5 +54,17 @@ class PrayerTimetableTest {
         assertEquals(50, DoomscrollLimit.fromStored(50))
         assertEquals(125, DoomscrollLimit.fromStored(125))
         assertEquals(20, DoomscrollLimit.fromStored(501))
+    }
+
+    @Test
+    fun reminderWindowAcceptsJitterAndRejectsStaleOrPrematureAlarms() {
+        val prayerAt = 1_700_000_000_000L
+        val leadMinutes = 7
+        val exactReminderAt = prayerAt - leadMinutes * 60_000L
+        assertTrue(PrayerReminderAlarm.isReminderWindowDue(exactReminderAt, prayerAt, leadMinutes))
+        assertTrue(PrayerReminderAlarm.isReminderWindowDue(exactReminderAt - 30_000L, prayerAt, leadMinutes))
+        assertTrue(PrayerReminderAlarm.isReminderWindowDue(prayerAt + 90_000L, prayerAt, leadMinutes))
+        assertTrue(!PrayerReminderAlarm.isReminderWindowDue(exactReminderAt - 120_000L, prayerAt, leadMinutes))
+        assertTrue(!PrayerReminderAlarm.isReminderWindowDue(prayerAt + 180_000L, prayerAt, leadMinutes))
     }
 }

@@ -8,6 +8,22 @@ import org.junit.Test
 class AntiTamperDetectorTest {
 
     @Test
+    fun `Android and SystemUI uninstall prompts must identify ShieldGuard`() {
+        assertTrue(AntiTamperDetector.isSystemUninstallConfirmation(
+            "android", listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK")
+        ))
+        assertTrue(AntiTamperDetector.isSystemUninstallConfirmation(
+            "com.android.systemui", listOf("ShieldGuard", "Deactivate and uninstall")
+        ))
+        assertFalse(AntiTamperDetector.isSystemUninstallConfirmation(
+            "android", listOf("Another App", "Do you want to uninstall this app?")
+        ))
+        assertFalse(AntiTamperDetector.isSystemUninstallConfirmation(
+            "com.android.systemui", listOf("ShieldGuard", "Power off", "Restart")
+        ))
+    }
+
+    @Test
     fun `detects App Info uninstall and accessibility disable attempts after setup`() {
         val appInfoTexts = listOf("App info", "ShieldGuard", "Uninstall", "Force stop", "Storage & cache")
         assertTrue(

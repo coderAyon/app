@@ -713,7 +713,9 @@ class GuardianForegroundService : Service() {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             runCatching {
                 manager.cancel(NOTIFICATION_ID)
-                manager.activeNotifications.filterNot { it.tag == PrayerReminderAlarm.NOTIFICATION_TAG }
+                manager.activeNotifications.filterNot {
+                    it.tag == PrayerReminderAlarm.NOTIFICATION_TAG || it.id == PrayerReminderAlarm.RINGING_ID
+                }
                     .forEach { manager.cancel(it.tag, it.id) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
