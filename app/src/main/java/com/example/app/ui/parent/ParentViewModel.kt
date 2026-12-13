@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -136,8 +137,12 @@ class ParentViewModel(
     @Volatile
     private var pairSheetOpenedAtMs: Long = 0L
 
+    private val activeParentIdFlow: Flow<String> = combine(preferences.roleFlow, parentIdFlow) { role, pid ->
+        if (role == AppRole.PARENT) pid else ""
+    }.distinctUntilChanged()
+
     private val remoteDevicesBaseFlow: Flow<List<ChildDeviceDashboardState>> =
-        parentIdFlow.flatMapLatest { pid ->
+        activeParentIdFlow.flatMapLatest { pid ->
             if (pid.isBlank()) {
                 flowOf(emptyList())
             } else {
@@ -147,7 +152,7 @@ class ParentViewModel(
         }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
     private val deviceCatalogFlow: Flow<List<ChildDeviceCatalogEntry>> =
-        parentIdFlow.flatMapLatest { pid ->
+        activeParentIdFlow.flatMapLatest { pid ->
             if (pid.isBlank()) {
                 flowOf(emptyList())
             } else {
@@ -221,19 +226,19 @@ class ParentViewModel(
         }
     }.onStart { emit(emptyList()) }
 
-    private val parentActivityAlertsFlow: Flow<List<SecurityAlert>> = parentIdFlow.flatMapLatest { pid ->
+    private val parentActivityAlertsFlow: Flow<List<SecurityAlert>> = activeParentIdFlow.flatMapLatest { pid ->
         if (pid.isBlank()) flowOf(emptyList()) else preferences.observeParentActivityAlerts(pid)
     }.onStart { emit(emptyList()) }
 
-    private val dismissedAlertKeysFlow: Flow<Set<String>> = parentIdFlow.flatMapLatest { pid ->
+    private val dismissedAlertKeysFlow: Flow<Set<String>> = activeParentIdFlow.flatMapLatest { pid ->
         if (pid.isBlank()) flowOf(emptySet()) else preferences.observeDismissedAlertKeys(pid)
     }.onStart { emit(emptySet()) }
 
-    private val alertsClearedAtFlow: Flow<Long> = parentIdFlow.flatMapLatest { pid ->
+    private val alertsClearedAtFlow: Flow<Long> = activeParentIdFlow.flatMapLatest { pid ->
         if (pid.isBlank()) flowOf(0L) else preferences.observeAlertsClearedAtMs(pid)
     }.onStart { emit(0L) }
 
-    private val alertsSeenAtFlow: Flow<Long> = parentIdFlow.flatMapLatest { pid ->
+    private val alertsSeenAtFlow: Flow<Long> = activeParentIdFlow.flatMapLatest { pid ->
         if (pid.isBlank()) flowOf(0L) else preferences.observeAlertsSeenAtMs(pid)
     }.onStart { emit(0L) }
 
@@ -364,7 +369,7 @@ class ParentViewModel(
             val seenPendingRequestIds = LinkedHashSet<String>()
             val seenAlertKeys = LinkedHashSet<String>()
             combine(
-                parentIdFlow,
+                activeParentIdFlow,
                 _localState.map { it.authStage }.distinctUntilChanged(),
                 bonusRequestsFlow,
                 alertsFlow
@@ -462,7 +467,7 @@ class ParentViewModel(
         // Keep Parent profile photo & nickname in sync from cloud and onto all paired child devices
         viewModelScope.launch {
             var lastCloudPulledPid = ""
-            parentIdFlow.collect { pid ->
+            activeParentIdFlow.collect { pid ->
                 if (pid.isBlank()) {
                     lastCloudPulledPid = ""
                     cloudProfileLoadedForPidFlow.value = ""
@@ -484,117 +489,120 @@ class ParentViewModel(
 
         // Observe device additions & removals to surface Phone Linked / Phone Unlinked notifications inside Bell sheet
         viewModelScope.launch {
-            var lastTrackedPid = ""
-            var settledAfterEmpty = false
-            var lastProfileSyncSignature = ""
-            remoteDevicesBaseFlow.collect { devices ->
-                val pid = parentIdFlow.value
-                if (pid.isBlank()) {
-                    lastTrackedPid = ""
-                    settledAfterEmpty = false
-                    return@collect
-                }
-                if (pid != lastTrackedPid) {
-                    lastTrackedPid = pid
-                    settledAfterEmpty = false
-                }
-
-                val now = System.currentTimeMillis()
-                val currentMap = linkedMapOf<String, String>()
-                devices.forEach { currentMap[it.policy.childDeviceId] = it.policy.deviceName }
-
-                val initialized = preferences.isKnownDevicesInitialized(pid)
-                val savedMap = preferences.getKnownDeviceNames(pid)
-
-                if (!initialized) {
-                    if (devices.isEmpty()) {
-                        settledAfterEmpty = true
-                        return@collect
+            activeParentIdFlow.collectLatest { pid ->
+                if (pid.isBlank()) return@collectLatest
+                var settledAfterEmpty = false
+                var lastProfileSyncSignature = ""
+                remoteDevicesBaseFlow.collectLatest { devices ->
+                    if (preferences.getRole() != AppRole.PARENT || pid != parentIdFlow.value) {
+                        return@collectLatest
                     }
-                    // Seed baseline devices; raise Link alert only for freshly paired devices or active Pair sheet flow
-                    devices.filter { dev ->
-                        _localState.value.showPairSheet ||
-                            (dev.policy.pairedAt > 0L && (now - dev.policy.pairedAt) < 180_000L)
-                    }.forEach { recent ->
-                        val profile = recent.policy.resolvePhoneProfile()
-                        val hwInfo = listOf(profile.productName, profile.modelName)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" • ")
-                            .ifBlank { recent.policy.deviceName }
-                        preferences.appendParentActivityAlert(
-                            pid,
-                            SecurityAlert(
-                                id = "link_${recent.policy.childDeviceId}_${now / 15_000L}",
-                                type = SecurityAlertType.DEVICE_LINKED,
-                                title = "Phone Linked: ${recent.policy.deviceName}",
-                                detail = "$hwInfo connected to ShieldGuard protection.",
-                                timestamp = recent.policy.pairedAt.takeIf { it > 0L } ?: now
+
+                    val savedMap = preferences.getKnownDeviceNames(pid)
+                    if (devices.isEmpty() && savedMap.isNotEmpty()) {
+                        // Debounce empty snapshots so transient offline/auth reconnects or role switches
+                        // never erase known devices or emit false DEVICE_UNLINKED alerts.
+                        delay(2_500L)
+                        if (preferences.getRole() != AppRole.PARENT || !firebaseRepository.isOnline()) {
+                            return@collectLatest
+                        }
+                    }
+
+                    val now = System.currentTimeMillis()
+                    val currentMap = linkedMapOf<String, String>()
+                    devices.forEach { currentMap[it.policy.childDeviceId] = it.policy.deviceName }
+
+                    val initialized = preferences.isKnownDevicesInitialized(pid)
+                    if (!initialized) {
+                        if (devices.isEmpty()) {
+                            settledAfterEmpty = true
+                            return@collectLatest
+                        }
+                        // Seed baseline devices; raise Link alert only for freshly paired devices or active Pair sheet flow
+                        devices.filter { dev ->
+                            _localState.value.showPairSheet ||
+                                (dev.policy.pairedAt > 0L && (now - dev.policy.pairedAt) < 180_000L)
+                        }.forEach { recent ->
+                            val profile = recent.policy.resolvePhoneProfile()
+                            val hwInfo = listOf(profile.productName, profile.modelName)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                                .ifBlank { recent.policy.deviceName }
+                            preferences.appendParentActivityAlert(
+                                pid,
+                                SecurityAlert(
+                                    id = "link_${recent.policy.childDeviceId}_${now / 15_000L}",
+                                    type = SecurityAlertType.DEVICE_LINKED,
+                                    title = "Phone Linked: ${recent.policy.deviceName}",
+                                    detail = "$hwInfo connected to ShieldGuard protection.",
+                                    timestamp = recent.policy.pairedAt.takeIf { it > 0L } ?: now
+                                )
                             )
-                        )
+                        }
+                        preferences.saveKnownDeviceNames(pid, currentMap)
+                        settledAfterEmpty = false
+                        return@collectLatest
                     }
-                    preferences.saveKnownDeviceNames(pid, currentMap)
-                    settledAfterEmpty = false
-                    return@collect
-                }
 
-                // Detect newly linked phones
-                devices.filter { it.policy.childDeviceId !in savedMap.keys }.forEach { added ->
-                    val isFreshlyPaired = added.policy.pairedAt == 0L ||
-                        (now - added.policy.pairedAt) < 300_000L ||
-                        _localState.value.showPairSheet ||
-                        settledAfterEmpty
-                    if (isFreshlyPaired) {
-                        val profile = added.policy.resolvePhoneProfile()
-                        val hwInfo = listOf(profile.productName, profile.modelName)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" • ")
-                            .ifBlank { added.policy.deviceName }
+                    // Detect newly linked phones
+                    devices.filter { it.policy.childDeviceId !in savedMap.keys }.forEach { added ->
+                        val isFreshlyPaired = added.policy.pairedAt == 0L ||
+                            (now - added.policy.pairedAt) < 300_000L ||
+                            _localState.value.showPairSheet ||
+                            settledAfterEmpty
+                        if (isFreshlyPaired) {
+                            val profile = added.policy.resolvePhoneProfile()
+                            val hwInfo = listOf(profile.productName, profile.modelName)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                                .ifBlank { added.policy.deviceName }
+                            preferences.appendParentActivityAlert(
+                                pid,
+                                SecurityAlert(
+                                    id = "link_${added.policy.childDeviceId}_${now / 15_000L}",
+                                    type = SecurityAlertType.DEVICE_LINKED,
+                                    title = "Phone Linked: ${added.policy.deviceName}",
+                                    detail = "$hwInfo connected to ShieldGuard protection.",
+                                    timestamp = now
+                                )
+                            )
+                        }
+                    }
+
+                    // Detect unlinked phones (including Child PIN unlink)
+                    savedMap.filterKeys { it !in currentMap.keys }.forEach { (removedId, removedName) ->
                         preferences.appendParentActivityAlert(
                             pid,
                             SecurityAlert(
-                                id = "link_${added.policy.childDeviceId}_${now / 15_000L}",
-                                type = SecurityAlertType.DEVICE_LINKED,
-                                title = "Phone Linked: ${added.policy.deviceName}",
-                                detail = "$hwInfo connected to ShieldGuard protection.",
+                                id = "unlink_${removedId}_${now / 15_000L}",
+                                type = SecurityAlertType.DEVICE_UNLINKED,
+                                title = "Phone Unlinked: $removedName",
+                                detail = "Protection link removed. Use 3-dot menu -> Add More Device to re-pair.",
                                 timestamp = now
                             )
                         )
                     }
-                }
 
-                // Detect unlinked phones (including Child PIN unlink)
-                savedMap.filterKeys { it !in currentMap.keys }.forEach { (removedId, removedName) ->
-                    preferences.appendParentActivityAlert(
-                        pid,
-                        SecurityAlert(
-                            id = "unlink_${removedId}_${now / 15_000L}",
-                            type = SecurityAlertType.DEVICE_UNLINKED,
-                            title = "Phone Unlinked: $removedName",
-                            detail = "Protection link removed. Use 3-dot menu -> Add More Device to re-pair.",
-                            timestamp = now
-                        )
-                    )
-                }
-
-                if (currentMap != savedMap) {
-                    preferences.saveKnownDeviceNames(pid, currentMap)
-                }
-
-                if (devices.isNotEmpty() && cloudProfileLoadedForPidFlow.value == pid) {
-                    val myNick = preferences.getEffectiveParentDisplayName()
-                    val myAvatar = preferences.getParentAvatarBase64()
-                    val needsProfilePush = devices.any { dev ->
-                        (myNick.isNotBlank() && dev.policy.parentNickname != myNick) ||
-                            dev.policy.parentAvatarBase64 != myAvatar
+                    if (currentMap != savedMap) {
+                        preferences.saveKnownDeviceNames(pid, currentMap)
                     }
-                    val profileSig = "$pid|$myNick|${myAvatar.hashCode()}|" +
-                        devices.joinToString(",") {
-                            "${it.policy.childDeviceId}:${it.policy.parentNickname}:${it.policy.parentAvatarBase64.hashCode()}"
+
+                    if (devices.isNotEmpty() && cloudProfileLoadedForPidFlow.value == pid) {
+                        val myNick = preferences.getEffectiveParentDisplayName()
+                        val myAvatar = preferences.getParentAvatarBase64()
+                        val needsProfilePush = devices.any { dev ->
+                            (myNick.isNotBlank() && dev.policy.parentNickname != myNick) ||
+                                dev.policy.parentAvatarBase64 != myAvatar
                         }
-                    if (needsProfilePush && profileSig != lastProfileSyncSignature) {
-                        lastProfileSyncSignature = profileSig
-                        launch {
-                            firebaseRepository.syncParentProfileToPairedDevices(pid, myNick, myAvatar)
+                        val profileSig = "$pid|$myNick|${myAvatar.hashCode()}|" +
+                            devices.joinToString(",") {
+                                "${it.policy.childDeviceId}:${it.policy.parentNickname}:${it.policy.parentAvatarBase64.hashCode()}"
+                            }
+                        if (needsProfilePush && profileSig != lastProfileSyncSignature) {
+                            lastProfileSyncSignature = profileSig
+                            launch {
+                                firebaseRepository.syncParentProfileToPairedDevices(pid, myNick, myAvatar)
+                            }
                         }
                     }
                 }
@@ -932,12 +940,35 @@ class ParentViewModel(
         // Fall back cleanly to Firestore parentPinHash in case local PIN hash was stale/cleared
         pinVerifyJob?.cancel()
         pinVerifyJob = viewModelScope.launch {
+            if (expected.isNotBlank() && !firebaseRepository.isOnline()) {
+                val latestState = preferences.getParentPinLockoutState(pid)
+                val failure = PinLockoutPolicy.recordWrongPin(latestState, System.currentTimeMillis())
+                preferences.setParentPinLockoutState(pid, failure.nextState)
+                _localState.update {
+                    it.copy(
+                        isAuthLoading = false,
+                        pinError = failure.message,
+                        pinLockoutRemainingSeconds = failure.lockedSeconds,
+                        pinLockoutStage = failure.nextState.lockoutStage,
+                        requiresBiometricUnlock = failure.requiresBiometric
+                    )
+                }
+                if (failure.lockedSeconds > 0) {
+                    startPinLockoutTicker(pid)
+                }
+                return@launch
+            }
             _localState.update { it.copy(isAuthLoading = true, pinError = null) }
-            val remoteHash = firebaseRepository.fetchParentPinHash(pid).orEmpty()
+            val remoteResult = if (firebaseRepository.isOnline()) {
+                firebaseRepository.fetchParentPinHashResult(pid)
+            } else {
+                Result.failure(IllegalStateException("Offline"))
+            }
+            val remoteHash = remoteResult.getOrNull().orEmpty()
             if (remoteHash.isNotBlank() && PinHasher.verifyPin(pin, pid, remoteHash)) {
                 preferences.setParentPinHash(remoteHash)
                 clearLockoutAndUnlock(pid)
-            } else if (expected.isBlank() && remoteHash.isBlank() && pid.isNotBlank()) {
+            } else if (expected.isBlank() && remoteResult.isSuccess && remoteHash.isBlank() && pid.isNotBlank()) {
                 preferences.clearParentPinLockoutState(pid)
                 pinLockoutTickerJob?.cancel()
                 _localState.update {
@@ -948,6 +979,13 @@ class ParentViewModel(
                         pinLockoutRemainingSeconds = 0,
                         pinLockoutStage = 0,
                         requiresBiometricUnlock = false
+                    )
+                }
+            } else if (expected.isBlank() && remoteResult.isFailure) {
+                _localState.update {
+                    it.copy(
+                        isAuthLoading = false,
+                        pinError = "Unable to verify Parent PIN offline. Connect to internet and try again."
                     )
                 }
             } else {
@@ -1024,7 +1062,7 @@ class ParentViewModel(
     }
 
     fun clearPinResetError() {
-        _localState.update { it.copy(pinResetError = null, resetEmailMessage = null) }
+        _localState.update { it.copy(pinResetError = null) }
     }
 
     fun changePinWithCurrentPin(
@@ -1720,13 +1758,7 @@ class ParentViewModel(
 
         viewModelScope.launch {
             _localState.update { state ->
-                val clearLive = (state.activeLiveNotification as? ParentLiveNotification.ExtendRequest)?.request?.id == request.id
-                val clearPopup = state.selectedExtendRequestForPopup?.id == request.id
-                state.copy(
-                    processingBonusRequestIds = state.processingBonusRequestIds + request.id,
-                    activeLiveNotification = if (clearLive) null else state.activeLiveNotification,
-                    selectedExtendRequestForPopup = if (clearPopup) null else state.selectedExtendRequestForPopup
-                )
+                state.copy(processingBonusRequestIds = state.processingBonusRequestIds + request.id)
             }
             firebaseRepository.respondToBonusRequest(
                 childDeviceId = targetChildId,
@@ -1742,6 +1774,14 @@ class ParentViewModel(
                     }
                 } else {
                     "Rejected extend request from $deviceLabel"
+                }
+                _localState.update { state ->
+                    val clearLive = (state.activeLiveNotification as? ParentLiveNotification.ExtendRequest)?.request?.id == request.id
+                    val clearPopup = state.selectedExtendRequestForPopup?.id == request.id
+                    state.copy(
+                        activeLiveNotification = if (clearLive) null else state.activeLiveNotification,
+                        selectedExtendRequestForPopup = if (clearPopup) null else state.selectedExtendRequestForPopup
+                    )
                 }
                 showBanner(msg)
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to respond to request") }

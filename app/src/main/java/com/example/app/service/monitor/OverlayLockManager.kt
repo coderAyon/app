@@ -155,10 +155,15 @@ class OverlayLockManager(
         } else {
             ""
         }
+        val appLabel = if (canonicalPkg.isNotBlank()) {
+            SocialAppCatalog.findByPackage(canonicalPkg)?.displayName.orEmpty()
+        } else {
+            ""
+        }
         showInternal(
             mode = LockOverlayMode.REELS_LIMIT_REACHED,
             badgeText = "Daily wellbeing limit",
-            headline = "Reels limit reached",
+            headline = if (appLabel.isNotBlank()) "$appLabel Reels limit reached" else "Reels limit reached",
             subtitle = "You watched $dailyCount of $reelsLimit short videos today.",
             showReturnHomeButton = true,
             showBonusRequestButton = !preferences.isPersonalUse(),
@@ -394,7 +399,10 @@ class OverlayLockManager(
             if (existingMode == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
                 return
             }
-            if (existingMode == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+            if ((existingMode == LockOverlayMode.BOOT_PIN_REQUIRED || existingMode == LockOverlayMode.TAMPER_PIN_PROMPT) &&
+                !mode.isMandatoryLock() &&
+                mode != existingMode
+            ) {
                 return
             }
             overlaySeq++
@@ -418,10 +426,13 @@ class OverlayLockManager(
                         true
                     } else if (cur == LockOverlayMode.DEVICE_LOCKED && mode != LockOverlayMode.DEVICE_LOCKED) {
                         true
-                    } else if (cur == LockOverlayMode.BOOT_PIN_REQUIRED && !mode.isMandatoryLock()) {
+                    } else if ((cur == LockOverlayMode.BOOT_PIN_REQUIRED || cur == LockOverlayMode.TAMPER_PIN_PROMPT) &&
+                        !mode.isMandatoryLock() &&
+                        mode != cur
+                    ) {
                         true
                     } else {
-                        rootOverlayView != null && cur == mode && activeOverlayTargetKey == targetKey
+                        rootOverlayView?.isAttachedToWindow == true && cur == mode && activeOverlayTargetKey == targetKey
                     }
                 }
             }
@@ -1100,11 +1111,15 @@ class OverlayLockManager(
                         when (key) {
                             "CLR" -> {
                                 enteredPin = ""
+                                errorLabel.text = "Enter 4-digit $pinLabel"
+                                errorLabel.setTextColor(mutedText)
                                 refreshDots()
                             }
                             "⌫" -> {
                                 if (enteredPin.isNotEmpty()) {
                                     enteredPin = enteredPin.dropLast(1)
+                                    errorLabel.text = "Enter 4-digit $pinLabel"
+                                    errorLabel.setTextColor(mutedText)
                                     refreshDots()
                                 }
                             }

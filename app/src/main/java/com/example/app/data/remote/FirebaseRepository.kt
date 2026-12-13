@@ -80,7 +80,7 @@ class FirebaseRepository(
     private fun auth(): FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
     private fun firestore(): FirebaseFirestore? = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
 
-    private fun isOnline(): Boolean {
+    fun isOnline(): Boolean {
         val ctx = context ?: return true
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val active = cm.activeNetwork ?: return false
@@ -230,17 +230,20 @@ class FirebaseRepository(
         pinHash
     }
 
-    suspend fun fetchParentPinHash(parentId: String): String? {
-        if (parentId.isBlank()) return null
-        val db = firestore() ?: return null
+    suspend fun fetchParentPinHashResult(parentId: String): Result<String?> {
+        if (parentId.isBlank()) return Result.success(null)
+        val db = firestore() ?: return Result.failure(IllegalStateException("Cloud Firestore unavailable"))
         return withTimeoutOrNull(5_000L) {
             runCatching {
                 db.collection(COLLECTION_USERS).document(parentId).get().await()
                     .getString("parentPinHash")
                     ?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }
+            }
+        } ?: Result.failure(IllegalStateException("Timed out verifying Parent PIN"))
     }
+
+    suspend fun fetchParentPinHash(parentId: String): String? =
+        fetchParentPinHashResult(parentId).getOrNull()
 
     suspend fun pullParentProfileFromCloudIfAvailable(parentId: String): Pair<String, String> {
         if (parentId.isBlank()) {
@@ -791,6 +794,8 @@ class FirebaseRepository(
         }
         attachListener()
         awaitClose {
+            cachedJob.cancel()
+            parseJob?.cancel()
             synchronized(regLock) {
                 registration?.remove()
                 registration = null
@@ -2072,7 +2077,8 @@ class FirebaseRepository(
         activeAppName: String,
         extraAppUsageMs: Map<String, Long> = emptyMap(),
         installedApps: InstalledAppInventory? = null,
-        includeAppUsageMaps: Boolean = true
+        includeAppUsageMaps: Boolean = true,
+        vpnReady: Boolean? = null
     ): Result<Boolean> = runCatching {
         if (!ChildTelemetryGate.shouldStreamTelemetry(
                 role = preferences.getRole(),
@@ -2141,6 +2147,9 @@ class FirebaseRepository(
         if (batteryLevel in 0..100) {
             summaryUpdate["batteryLevel"] = batteryLevel
             summaryUpdate["isCharging"] = isCharging
+        }
+        if (vpnReady != null) {
+            summaryUpdate["vpnReady"] = vpnReady
         }
         if (hw.manufacturer.isNotBlank()) summaryUpdate["deviceManufacturer"] = hw.manufacturer
         if (hw.model.isNotBlank()) summaryUpdate["deviceModel"] = hw.model
@@ -2645,7 +2654,8 @@ class FirebaseRepository(
             batteryLevel = (doc.getLong("batteryLevel") ?: -1L).toInt(),
             isCharging = doc.getBoolean("isCharging") ?: false,
             activeAppPackage = doc.getString("activeAppPackage").orEmpty(),
-            activeAppName = doc.getString("activeAppName") ?: "Idle"
+            activeAppName = doc.getString("activeAppName") ?: "Idle",
+            vpnReady = if (doc.contains("vpnReady")) doc.getBoolean("vpnReady") else null
         )
 
         val bursts = if (isToday) (doc.getLong("doomscrollBursts") ?: 0L).toInt() else 0

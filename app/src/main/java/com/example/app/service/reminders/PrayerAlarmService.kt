@@ -134,7 +134,12 @@ class PrayerAlarmService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
-            next.setDataSource(this, RingtoneManager.getDefaultUri(soundType))
+            val soundUri = RingtoneManager.getDefaultUri(soundType)
+            if (soundUri == null) {
+                onFailure()
+                return
+            }
+            next.setDataSource(this, soundUri)
             next.isLooping = true
             next.setOnErrorListener { _, _, _ ->
                 onFailure()
@@ -149,11 +154,7 @@ class PrayerAlarmService : Service() {
         }
     }
 
-    private fun finishReminder(reminder: PrayerTime, silent: Boolean) {
-        activeReminder = null
-        handler.removeCallbacksAndMessages(null)
-        player?.release()
-        player = null
+    private fun abandonAlarmFocus() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             (focusRequest as? android.media.AudioFocusRequest)?.let {
                 audioManager?.abandonAudioFocusRequest(it)
@@ -163,17 +164,25 @@ class PrayerAlarmService : Service() {
             @Suppress("DEPRECATION")
             audioManager?.abandonAudioFocus(focusListener)
         }
+    }
+
+    private fun finishReminder(reminder: PrayerTime, silent: Boolean) {
+        activeReminder = null
+        handler.removeCallbacksAndMessages(null)
+        player?.release()
+        player = null
+        abandonAlarmFocus()
         PrayerReminderAlarm.releaseWakeLock()
         stopSelf()
         PrayerReminderAlarm.notify(this, reminder, silent)
     }
 
-    @Suppress("DEPRECATION")
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null
-        audioManager?.abandonAudioFocus(focusListener)
+        abandonAlarmFocus()
+        PrayerReminderAlarm.releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

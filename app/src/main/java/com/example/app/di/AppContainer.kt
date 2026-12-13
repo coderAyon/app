@@ -61,13 +61,14 @@ class AppContainer(context: Context) {
     }
 
     val childUnlinkManager: ChildUnlinkManager by lazy {
+        val childDb = GuardianDatabase.getInstance(appContext, personal = false)
         ChildUnlinkManager(
             context = appContext,
             preferences = preferences,
-            policyDao = policyDao,
-            dailyUsageDao = dailyUsageDao,
-            networkUsageDao = appNetworkUsageDao,
-            pendingSyncEventDao = pendingSyncEventDao,
+            policyDao = childDb.policyDao(),
+            dailyUsageDao = childDb.dailyUsageDao(),
+            networkUsageDao = childDb.appNetworkUsageDao(),
+            pendingSyncEventDao = childDb.pendingSyncEventDao(),
             firebaseRepository = firebaseRepository,
             presenceManager = presenceManager,
             overlayLockManager = overlayLockManager

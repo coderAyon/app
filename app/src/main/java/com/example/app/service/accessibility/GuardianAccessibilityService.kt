@@ -537,7 +537,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 screenTexts = uiContext.textsAndDescriptions,
                                 isTamperBypassActive = true,
                                 lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
-                                nowElapsedMs = nowElapsed
+                                nowElapsedMs = nowElapsed,
+                                includeStealthAlias = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                             )
                         ) {
                             triggerChildRemovalUnlink(prefs, nowElapsed)
@@ -843,8 +844,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         val prefs = appObj.container.preferences
         if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive()) return
         serviceScope.launch {
+            val prefs = container.preferences
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            if (!policy.protectionEnabled) return@launch
+            val currentRole = prefs.getRole()
+            val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+            if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (prefs.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)) {
                 return@launch
@@ -912,8 +916,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         isActivelyTyping: Boolean = false
     ) {
         serviceScope.launch {
+            val prefs = container.preferences
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            if (!policy.protectionEnabled) return@launch
+            val currentRole = prefs.getRole()
+            val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+            if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
@@ -1138,19 +1145,22 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 screenTexts = uiContext.textsAndDescriptions,
                                 isTamperBypassActive = true,
                                 lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
-                                nowElapsedMs = nowElapsed
+                                nowElapsedMs = nowElapsed,
+                                includeStealthAlias = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                             )
                         ) {
                             triggerParentUninstallChildDisconnect(prefs, nowElapsed)
                         }
                     }
+                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                     if (AntiTamperDetector.isLauncherTamperActionClick(
                             packageName = eventPkg,
                             clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
                             isSetupComplete = prefs.isTamperGuardSetupActive(),
                             isTamperBypassActive = prefs.isTamperBypassActive(),
                             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
-                            nowElapsedMs = nowElapsed
+                            nowElapsedMs = nowElapsed,
+                            includeStealthAlias = stealthActive
                         )
                     ) {
                         triggerAntiTamperPrompt(
@@ -1199,6 +1209,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         val isChildRole = prefs.getRole() == AppRole.CHILD &&
             prefs.isChildPaired() &&
             prefs.isChildSetupComplete()
+        val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
         val isTamper = AntiTamperDetector.isTamperAttempt(
             packageName = pkg,
             screenTexts = uiContext.textsAndDescriptions,
@@ -1206,7 +1217,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             isTamperBypassActive = prefs.isTamperBypassActive(),
             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
             nowElapsedMs = nowElapsed,
-            restrictDeviceSettings = isChildRole
+            restrictDeviceSettings = isChildRole,
+            includeStealthAlias = stealthActive
         )
         if (!isTamper) return
         val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
@@ -1445,8 +1457,11 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun checkReelsLimitReachedAsync(sourcePkg: String = "") {
         serviceScope.launch {
+            val prefs = container.preferences
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            if (!policy.protectionEnabled) return@launch
+            val currentRole = prefs.getRole()
+            val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+            if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
             if (sourcePkg.isNotBlank() && currentForegroundPackage.isNotBlank() && currentForegroundPackage != sourcePkg) {
@@ -2344,14 +2359,17 @@ class GuardianAccessibilityService : AccessibilityService() {
 
                 val idLower = resId?.lowercase().orEmpty()
                 val clsLower = cls?.lowercase().orEmpty()
-                val isUrlOrSearchNode = node.isEditable ||
-                    clsLower.endsWith("edittext") ||
-                    idLower.contains("url") ||
+                val isDedicatedAddressOrSearchId = idLower.contains("url") ||
                     idLower.contains("omnibox") ||
                     idLower.contains("address") ||
                     idLower.contains("search") ||
                     idLower.contains("query") ||
                     idLower.contains("location_bar")
+                val looksLikeRichWebEditor = !isDedicatedAddressOrSearchId &&
+                    (idLower.contains("editor") || idLower.contains("compose") || idLower.contains("comment") ||
+                        (txt?.length ?: 0) > 140 || clsLower == "android.view.view")
+                val isUrlOrSearchNode = isDedicatedAddressOrSearchId ||
+                    (!looksLikeRichWebEditor && (node.isEditable || clsLower.endsWith("edittext")))
                 if (isUrlOrSearchNode && txt != null) {
                     inputs.add(txt)
                 }
@@ -2530,10 +2548,15 @@ class GuardianAccessibilityService : AccessibilityService() {
             sessionResetSeq.incrementAndGet()
         }
 
-        fun clearLiveForeground() {
+        fun clearLiveForeground(resetToIdle: Boolean = true) {
             liveForegroundPackage = ""
-            liveForegroundName = "Idle"
-            liveForegroundUpdatedElapsedMs = SystemClock.elapsedRealtime()
+            if (resetToIdle) {
+                liveForegroundName = "Idle"
+                liveForegroundUpdatedElapsedMs = SystemClock.elapsedRealtime()
+            } else {
+                liveForegroundName = ""
+                liveForegroundUpdatedElapsedMs = 0L
+            }
         }
 
         fun getLiveForegroundAppIfRecent(maxAgeMs: Long = 120_000L): Pair<String, String>? {

@@ -189,4 +189,72 @@ class BrowserGuardRegressionTest {
         assertTrue("Default Safe Browsing must still block adult sites", adultDecision.blocked)
         assertTrue(adultDecision.isAdultContent)
     }
+
+    @Test
+    fun allowsGoogleDocsScholarUniversityEduAndWikipediaArticlesWithoutFalsePositive() {
+        val docsDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Biology Homework - Google Docs", "Example test string xxx"),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("https://docs.google.com/document/d/abc123")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Google Docs must not be misclassified as search engine or blocked", docsDecision.blocked)
+
+        val scholarDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Google Scholar", "Algorithm analysis"),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("https://scholar.google.com/scholar?q=operating+systems")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Google Scholar must not be treated as web search blocker", scholarDecision.blocked)
+
+        val eduCamsDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("MIT CAMS Portal"),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("https://cams.mit.edu/", "https://jerome.edu/")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("University .edu portals like cams.mit.edu or jerome.edu must not be blocked", eduCamsDecision.blocked)
+
+        val wikiPornographyDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Pornography - Wikipedia"),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("https://en.wikipedia.org/wiki/Pornography")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Wikipedia encyclopedic pages must remain accessible", wikiPornographyDecision.blocked)
+
+        val stackOverflowDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Placeholder xxx variable in Kotlin - Stack Overflow"),
+                classNames = listOf("android.widget.TextView"),
+                inputOrUrlTexts = listOf("https://stackoverflow.com/questions/12345/placeholder-xxx-variable")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("StackOverflow technical 'xxx' placeholder must not trigger adult block", stackOverflowDecision.blocked)
+    }
 }

@@ -40,6 +40,9 @@ class AppPreferences(context: Context) {
     private val prefs: SharedPreferences
         get() = if (readRole() == AppRole.PERSONAL) personalPrefs else rolePrefs
 
+    private fun alertPrefsFor(parentId: String): SharedPreferences =
+        if (parentId == "personal") personalPrefs else rolePrefs
+
     private val _roleFlow = MutableStateFlow(readRole())
     val roleFlow: StateFlow<AppRole> = _roleFlow.asStateFlow()
 
@@ -118,29 +121,29 @@ class AppPreferences(context: Context) {
             .getOrDefault(AppRole.UNASSIGNED)
     }
 
-    fun getParentId(): String = prefs.getString(KEY_PARENT_ID, "") ?: ""
+    fun getParentId(): String = rolePrefs.getString(KEY_PARENT_ID, "") ?: ""
 
     fun setParentId(parentId: String) {
-        prefs.edit().putString(KEY_PARENT_ID, parentId).apply()
+        rolePrefs.edit().putString(KEY_PARENT_ID, parentId).apply()
         _childPairedFlow.value = readChildPaired()
     }
 
-    fun getParentEmail(): String = prefs.getString(KEY_PARENT_EMAIL, "") ?: ""
+    fun getParentEmail(): String = rolePrefs.getString(KEY_PARENT_EMAIL, "") ?: ""
 
     fun setParentEmail(email: String) {
-        prefs.edit().putString(KEY_PARENT_EMAIL, email).apply()
+        rolePrefs.edit().putString(KEY_PARENT_EMAIL, email).apply()
     }
 
-    fun getParentNickname(): String = prefs.getString(KEY_PARENT_NICKNAME, "") ?: ""
+    fun getParentNickname(): String = rolePrefs.getString(KEY_PARENT_NICKNAME, "") ?: ""
 
     fun setParentNickname(nickname: String) {
-        prefs.edit().putString(KEY_PARENT_NICKNAME, nickname.trim()).apply()
+        rolePrefs.edit().putString(KEY_PARENT_NICKNAME, nickname.trim()).apply()
     }
 
-    fun getParentAvatarBase64(): String = prefs.getString(KEY_PARENT_AVATAR_BASE64, "") ?: ""
+    fun getParentAvatarBase64(): String = rolePrefs.getString(KEY_PARENT_AVATAR_BASE64, "") ?: ""
 
     fun setParentAvatarBase64(base64: String) {
-        prefs.edit().putString(KEY_PARENT_AVATAR_BASE64, base64).apply()
+        rolePrefs.edit().putString(KEY_PARENT_AVATAR_BASE64, base64).apply()
     }
 
     fun getEffectiveParentDisplayName(): String {
@@ -150,10 +153,10 @@ class AppPreferences(context: Context) {
         return emailPrefix.ifBlank { "Parent" }
     }
 
-    fun getParentPinHash(): String = prefs.getString(KEY_PARENT_PIN_HASH, "") ?: ""
+    fun getParentPinHash(): String = rolePrefs.getString(KEY_PARENT_PIN_HASH, "") ?: ""
 
     fun setParentPinHash(hash: String) {
-        prefs.edit().putString(KEY_PARENT_PIN_HASH, hash).apply()
+        rolePrefs.edit().putString(KEY_PARENT_PIN_HASH, hash).apply()
     }
 
     fun resolveEffectiveParentAuthPair(): Pair<String, String> {
@@ -393,11 +396,14 @@ class AppPreferences(context: Context) {
      * configured does not get pushed back into a full onboarding flow on re-link or role switch.
      */
     fun hasCompletedChildSetupOnce(): Boolean =
-        prefs.getBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, false) ||
-            prefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false)
+        rolePrefs.getBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, false) ||
+            rolePrefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false) ||
+            personalPrefs.getBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, false) ||
+            personalPrefs.getBoolean(KEY_CHILD_SETUP_COMPLETE, false)
 
     fun markChildSetupCompletedOnce() {
         prefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, true).apply()
+        rolePrefs.edit().putBoolean(KEY_CHILD_SETUP_COMPLETED_ONCE, true).apply()
     }
 
     fun getChildUsageSessionStartMs(): Long = prefs.getLong(KEY_CHILD_USAGE_SESSION_START_MS, 0L)
@@ -474,10 +480,10 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("$KEY_CUSTOM_REELS_DRAFTS_PREFIX$childDeviceId", obj.toString()).apply()
     }
 
-    fun getSelectedChildId(): String = prefs.getString(KEY_SELECTED_CHILD_ID, "") ?: ""
+    fun getSelectedChildId(): String = rolePrefs.getString(KEY_SELECTED_CHILD_ID, "") ?: ""
 
     fun setSelectedChildId(childId: String) {
-        prefs.edit().putString(KEY_SELECTED_CHILD_ID, childId).apply()
+        rolePrefs.edit().putString(KEY_SELECTED_CHILD_ID, childId).apply()
     }
 
     private fun readSystemBootCount(): Int {
@@ -643,7 +649,8 @@ class AppPreferences(context: Context) {
     }
 
     fun clearChildBinding() = synchronized(PREFS_LOCK) {
-        prefs.edit()
+        val currentRole = readRole()
+        val editor = rolePrefs.edit()
             .remove(KEY_CHILD_PARENT_ID)
             .remove(KEY_CHILD_PARENT_PIN_HASH)
             .remove(KEY_CHILD_DEVICE_ID)
@@ -671,24 +678,33 @@ class AppPreferences(context: Context) {
             .putBoolean(KEY_PROTECTION_ENABLED, true)
             .remove(KEY_CHILD_PARENT_NICKNAME)
             .remove(KEY_CHILD_PARENT_AVATAR)
-            .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
-            .commit()
-        _childHideAppModeFlow.value = HideAppMode.VISIBLE
-        _setupCompleteFlow.value = false
-        _childPairedFlow.value = false
-        _roleFlow.value = AppRole.UNASSIGNED
+        if (currentRole == AppRole.CHILD) {
+            editor.putString(KEY_ROLE, AppRole.UNASSIGNED.name)
+        }
+        editor.commit()
+        if (currentRole != AppRole.PERSONAL) {
+            _childHideAppModeFlow.value = HideAppMode.VISIBLE
+            _setupCompleteFlow.value = isChildSetupComplete()
+            _childPairedFlow.value = false
+        }
+        if (currentRole == AppRole.CHILD) {
+            _roleFlow.value = AppRole.UNASSIGNED
+        }
     }
 
     fun clearParentSession() = synchronized(PREFS_LOCK) {
         val prevParentId = getParentId()
-        val editor = prefs.edit()
+        val currentRole = readRole()
+        val editor = rolePrefs.edit()
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_EMAIL)
             .remove(KEY_PARENT_NICKNAME)
             .remove(KEY_PARENT_AVATAR_BASE64)
             .remove(KEY_PARENT_PIN_HASH)
             .remove(KEY_SELECTED_CHILD_ID)
-            .putString(KEY_ROLE, AppRole.UNASSIGNED.name)
+        if (currentRole == AppRole.PARENT) {
+            editor.putString(KEY_ROLE, AppRole.UNASSIGNED.name)
+        }
         if (prevParentId.isNotBlank()) {
             editor.remove("$KEY_CACHED_DEVICES_PREFIX$prevParentId")
                 .remove("$KEY_KNOWN_DEVICES_INIT_PREFIX$prevParentId")
@@ -696,7 +712,9 @@ class AppPreferences(context: Context) {
         }
         editor.apply()
         _childPairedFlow.value = readChildPaired()
-        _roleFlow.value = AppRole.UNASSIGNED
+        if (currentRole == AppRole.PARENT) {
+            _roleFlow.value = AppRole.UNASSIGNED
+        }
     }
 
     fun saveCachedPairedDevices(parentId: String, devices: List<ChildDeviceDashboardState>) = synchronized(PREFS_LOCK) {
@@ -759,6 +777,7 @@ class AppPreferences(context: Context) {
                 put("activeAppPackage", item.presence.activeAppPackage)
                 put("activeAppName", item.presence.activeAppName)
                 put("lastSeen", item.presence.lastSeen)
+                item.presence.vpnReady?.let { put("vpnReady", it) }
                 put("cachedDateKey", todayDateKey())
                 val socialObj = JSONObject()
                 for ((pkg, ms) in item.socialAppUsageMs) {
@@ -781,12 +800,12 @@ class AppPreferences(context: Context) {
             }
             arr.put(obj)
         }
-        prefs.edit().putString("$KEY_CACHED_DEVICES_PREFIX$parentId", arr.toString()).apply()
+        rolePrefs.edit().putString("$KEY_CACHED_DEVICES_PREFIX$parentId", arr.toString()).apply()
     }
 
     fun getCachedPairedDevices(parentId: String): List<ChildDeviceDashboardState> = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return emptyList()
-        val raw = prefs.getString("$KEY_CACHED_DEVICES_PREFIX$parentId", null).orEmpty()
+        val raw = rolePrefs.getString("$KEY_CACHED_DEVICES_PREFIX$parentId", null).orEmpty()
         if (raw.isBlank()) return emptyList()
         val today = todayDateKey()
         return runCatching {
@@ -844,7 +863,8 @@ class AppPreferences(context: Context) {
                     batteryLevel = obj.optInt("batteryLevel", -1),
                     isCharging = obj.optBoolean("isCharging", false),
                     activeAppPackage = obj.optString("activeAppPackage"),
-                    activeAppName = obj.optString("activeAppName", "Idle")
+                    activeAppName = obj.optString("activeAppName", "Idle"),
+                    vpnReady = if (obj.has("vpnReady")) obj.optBoolean("vpnReady") else null
                 )
                 val cachedSocialUsage = LinkedHashMap<String, Long>()
                 val socialObj = obj.optJSONObject("socialAppUsageJson")
@@ -926,12 +946,12 @@ class AppPreferences(context: Context) {
 
     fun isKnownDevicesInitialized(parentId: String): Boolean {
         if (parentId.isBlank()) return false
-        return prefs.getBoolean("$KEY_KNOWN_DEVICES_INIT_PREFIX$parentId", false)
+        return rolePrefs.getBoolean("$KEY_KNOWN_DEVICES_INIT_PREFIX$parentId", false)
     }
 
     fun getKnownDeviceNames(parentId: String): Map<String, String> = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return emptyMap()
-        val raw = prefs.getString("$KEY_KNOWN_DEVICE_NAMES_PREFIX$parentId", null) ?: return emptyMap()
+        val raw = rolePrefs.getString("$KEY_KNOWN_DEVICE_NAMES_PREFIX$parentId", null) ?: return emptyMap()
         return runCatching {
             val obj = JSONObject(raw)
             val map = LinkedHashMap<String, String>()
@@ -948,7 +968,7 @@ class AppPreferences(context: Context) {
         if (parentId.isBlank()) return
         val obj = JSONObject()
         devices.forEach { (id, name) -> obj.put(id, name) }
-        prefs.edit()
+        rolePrefs.edit()
             .putString("$KEY_KNOWN_DEVICE_NAMES_PREFIX$parentId", obj.toString())
             .putBoolean("$KEY_KNOWN_DEVICES_INIT_PREFIX$parentId", true)
             .apply()
@@ -961,7 +981,7 @@ class AppPreferences(context: Context) {
 
     fun getParentActivityAlerts(parentId: String): List<SecurityAlert> = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return emptyList()
-        val raw = prefs.getString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", null) ?: return emptyList()
+        val raw = alertPrefsFor(parentId).getString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             val list = ArrayList<SecurityAlert>(arr.length())
@@ -1009,7 +1029,7 @@ class AppPreferences(context: Context) {
                     }
                 )
             }
-            prefs.edit()
+            alertPrefsFor(parentId).edit()
                 .putString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", arr.toString())
                 .apply()
         }
@@ -1021,8 +1041,9 @@ class AppPreferences(context: Context) {
             if (parentId.isBlank() || alertKeyOrId.isBlank()) return
             val existing = getParentActivityAlerts(parentId)
             val remaining = existing.filterNot { alert ->
-                val stableKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
-                alert.id == alertKeyOrId || stableKey == alertKeyOrId
+                val legacyKey = "${alert.type.name}|${alert.title}|${alert.timestamp / 60_000L}"
+                val detailKey = "${alert.type.name}|${alert.title}|${alert.detail}|${alert.timestamp / 60_000L}"
+                alert.id == alertKeyOrId || legacyKey == alertKeyOrId || detailKey == alertKeyOrId
             }
             val arr = JSONArray()
             remaining.forEach { item ->
@@ -1036,7 +1057,7 @@ class AppPreferences(context: Context) {
                     }
                 )
             }
-            prefs.edit()
+            alertPrefsFor(parentId).edit()
                 .putString("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId", arr.toString())
                 .apply()
         }
@@ -1046,7 +1067,7 @@ class AppPreferences(context: Context) {
     fun clearParentActivityAlerts(parentId: String) {
         synchronized(PREFS_LOCK) {
             if (parentId.isBlank()) return
-            prefs.edit().remove("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId").apply()
+            alertPrefsFor(parentId).edit().remove("$KEY_PARENT_ACTIVITY_ALERTS_PREFIX$parentId").apply()
         }
         _parentActivityVersionFlow.value = System.nanoTime()
     }
@@ -1058,7 +1079,7 @@ class AppPreferences(context: Context) {
 
     fun getDismissedAlertKeys(parentId: String): Set<String> = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return emptySet()
-        val raw = prefs.getString("$KEY_DISMISSED_ALERT_KEYS_PREFIX$parentId", null) ?: return emptySet()
+        val raw = alertPrefsFor(parentId).getString("$KEY_DISMISSED_ALERT_KEYS_PREFIX$parentId", null) ?: return emptySet()
         return runCatching {
             val arr = JSONArray(raw)
             buildSet {
@@ -1079,7 +1100,7 @@ class AppPreferences(context: Context) {
             val trimmed = current.take(120)
             val arr = JSONArray()
             trimmed.forEach { arr.put(it) }
-            prefs.edit()
+            alertPrefsFor(parentId).edit()
                 .putString("$KEY_DISMISSED_ALERT_KEYS_PREFIX$parentId", arr.toString())
                 .apply()
         }
@@ -1088,7 +1109,7 @@ class AppPreferences(context: Context) {
 
     fun getAlertsClearedAtMs(parentId: String): Long {
         if (parentId.isBlank()) return 0L
-        return prefs.getLong("$KEY_ALERTS_CLEARED_AT_PREFIX$parentId", 0L)
+        return alertPrefsFor(parentId).getLong("$KEY_ALERTS_CLEARED_AT_PREFIX$parentId", 0L)
     }
 
     fun observeAlertsClearedAtMs(parentId: String): Flow<Long> {
@@ -1099,7 +1120,7 @@ class AppPreferences(context: Context) {
     fun setAlertsClearedAtMs(parentId: String, clearedAtMs: Long) {
         synchronized(PREFS_LOCK) {
             if (parentId.isBlank()) return
-            prefs.edit()
+            alertPrefsFor(parentId).edit()
                 .putLong("$KEY_ALERTS_CLEARED_AT_PREFIX$parentId", clearedAtMs)
                 .apply()
         }
@@ -1108,7 +1129,7 @@ class AppPreferences(context: Context) {
 
     fun getAlertsSeenAtMs(parentId: String): Long {
         if (parentId.isBlank()) return 0L
-        return prefs.getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
+        return alertPrefsFor(parentId).getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
     }
 
     fun observeAlertsSeenAtMs(parentId: String): Flow<Long> {
@@ -1119,9 +1140,10 @@ class AppPreferences(context: Context) {
     fun setAlertsSeenAtMs(parentId: String, seenAtMs: Long) {
         synchronized(PREFS_LOCK) {
             if (parentId.isBlank()) return
-            val current = prefs.getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
+            val store = alertPrefsFor(parentId)
+            val current = store.getLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", 0L)
             if (seenAtMs <= current) return
-            prefs.edit()
+            store.edit()
                 .putLong("$KEY_ALERTS_SEEN_AT_PREFIX$parentId", seenAtMs)
                 .apply()
         }
@@ -1130,10 +1152,10 @@ class AppPreferences(context: Context) {
 
     fun getParentPinLockoutState(parentId: String): PinLockoutState = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return@synchronized PinLockoutState()
-        val wrong = prefs.getInt("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId", 0)
-        val stage = prefs.getInt("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId", 0)
-        val until = prefs.getLong("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId", 0L)
-        val bio = prefs.getBoolean("$KEY_PIN_LOCKOUT_BIO_PREFIX$parentId", false)
+        val wrong = rolePrefs.getInt("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId", 0)
+        val stage = rolePrefs.getInt("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId", 0)
+        val until = rolePrefs.getLong("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId", 0L)
+        val bio = rolePrefs.getBoolean("$KEY_PIN_LOCKOUT_BIO_PREFIX$parentId", false)
         return@synchronized PinLockoutPolicy.normalizeLoadedState(
             PinLockoutState(
                 wrongAttemptsInStage = wrong,
@@ -1147,7 +1169,7 @@ class AppPreferences(context: Context) {
 
     fun setParentPinLockoutState(parentId: String, state: PinLockoutState) = synchronized(PREFS_LOCK) {
         if (parentId.isBlank()) return@synchronized
-        prefs.edit()
+        rolePrefs.edit()
             .putInt("$KEY_PIN_LOCKOUT_WRONG_PREFIX$parentId", state.wrongAttemptsInStage)
             .putInt("$KEY_PIN_LOCKOUT_STAGE_PREFIX$parentId", state.lockoutStage)
             .putLong("$KEY_PIN_LOCKOUT_UNTIL_PREFIX$parentId", state.lockedUntilEpochMs)

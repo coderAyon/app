@@ -38,6 +38,10 @@ class ChildUnlinkManager(
         reason: String = "child_unlink"
     ) = mutex.withLock {
         withContext(NonCancellable) {
+            if (preferences.isPersonalUse() && reason != "forced_personal_teardown") {
+                // Never allow background child-unlink listeners to tear down Personal Mode.
+                return@withContext
+            }
             val childId = preferences.getOrCreateChildDeviceId()
             val cachedParentId = preferences.getChildParentId()
             val currentlyPaired = preferences.isChildPaired()
@@ -46,9 +50,12 @@ class ChildUnlinkManager(
                 return@withContext
             }
 
+            val wasPersonal = preferences.isPersonalUse()
             preferences.clearChildBinding()
-            overlayLockManager.hideOverlay()
-            SmartControlVpnService.stop(appContext)
+            if (!wasPersonal) {
+                overlayLockManager.hideOverlay()
+                SmartControlVpnService.stop(appContext)
+            }
             presenceManager.setExplicitOffline(childId)
 
             if (deleteRemoteDocument && childId.isNotBlank()) {

@@ -46,6 +46,15 @@ object AntiTamperDetector {
         "shield guard",
         "com.example.app"
     )
+    private val STEALTH_CALCULATOR_REGEX = Regex("""\bcalculator\b""")
+
+    private fun mentionsOurApp(
+        normalizedTexts: List<String>,
+        includeStealthAlias: Boolean = false
+    ): Boolean = normalizedTexts.any { text ->
+        APP_IDENTIFIERS.any { id -> text.contains(id) } ||
+            (includeStealthAlias && STEALTH_CALCULATOR_REGEX.containsMatchIn(text))
+    }
 
     private val PROTECTED_SCREEN_MARKERS = listOf(
         "app info",
@@ -173,18 +182,22 @@ object AntiTamperDetector {
         }
     }
 
-    fun mentionsProtectedApp(screenTexts: List<String>): Boolean {
+    fun mentionsProtectedApp(screenTexts: List<String>, includeStealthAlias: Boolean = false): Boolean {
         if (screenTexts.isEmpty()) return false
-        return screenTexts.any { raw ->
-            val lower = raw.lowercase(java.util.Locale.ROOT)
-            APP_IDENTIFIERS.any { id -> lower.contains(id) }
-        }
+        return mentionsOurApp(
+            screenTexts.map { it.lowercase(java.util.Locale.ROOT) },
+            includeStealthAlias = includeStealthAlias
+        )
     }
 
-    fun isLauncherUninstallContext(packageName: String?, screenTexts: List<String>): Boolean {
+    fun isLauncherUninstallContext(
+        packageName: String?,
+        screenTexts: List<String>,
+        includeStealthAlias: Boolean = false
+    ): Boolean {
         if (!isLauncherPackage(packageName)) return false
         val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
-        val mentionsApp = normalized.any { text -> APP_IDENTIFIERS.any { text.contains(it) } }
+        val mentionsApp = mentionsOurApp(normalized, includeStealthAlias)
         val hasUninstallOrInfo = normalized.any { text ->
             text.contains("uninstall") || text.contains("app info")
         }
@@ -195,10 +208,11 @@ object AntiTamperDetector {
         packageName: String?,
         clickedTexts: List<String>,
         isSetupComplete: Boolean,
-        isTamperBypassActive: Boolean
+        isTamperBypassActive: Boolean,
+        includeStealthAlias: Boolean = false
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive || !isLauncherPackage(packageName)) return false
-        return mentionsProtectedApp(clickedTexts)
+        return mentionsProtectedApp(clickedTexts, includeStealthAlias = includeStealthAlias)
     }
 
     fun isLauncherTamperActionClick(
@@ -207,12 +221,13 @@ object AntiTamperDetector {
         isSetupComplete: Boolean,
         isTamperBypassActive: Boolean,
         lastShieldGuardContextElapsedMs: Long = 0L,
-        nowElapsedMs: Long = 0L
+        nowElapsedMs: Long = 0L,
+        includeStealthAlias: Boolean = false
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive || !isLauncherPackage(packageName)) return false
         val normalized = clickedTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
         if (normalized.isEmpty()) return false
-        val mentionsApp = normalized.any { text -> APP_IDENTIFIERS.any { text.contains(it) } }
+        val mentionsApp = mentionsOurApp(normalized, includeStealthAlias)
         val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
             nowElapsedMs >= lastShieldGuardContextElapsedMs &&
             (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
@@ -265,13 +280,12 @@ object AntiTamperDetector {
         isTamperBypassActive: Boolean,
         lastShieldGuardContextElapsedMs: Long = 0L,
         nowElapsedMs: Long = 0L,
-        restrictDeviceSettings: Boolean = true
+        restrictDeviceSettings: Boolean = true,
+        includeStealthAlias: Boolean = false
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive) return false
         val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
-        val mentionsOurApp = normalized.any { text ->
-            APP_IDENTIFIERS.any { id -> text.contains(id) }
-        }
+        val mentionsOurApp = mentionsOurApp(normalized, includeStealthAlias)
         val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
             nowElapsedMs >= lastShieldGuardContextElapsedMs &&
             (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
@@ -322,7 +336,8 @@ object AntiTamperDetector {
         screenTexts: List<String>,
         isTamperBypassActive: Boolean,
         lastShieldGuardContextElapsedMs: Long = 0L,
-        nowElapsedMs: Long = 0L
+        nowElapsedMs: Long = 0L,
+        includeStealthAlias: Boolean = false
     ): Boolean {
         if (!isTamperBypassActive) return false
         if (!isTamperSurfacePackage(packageName)) return false
@@ -376,7 +391,7 @@ object AntiTamperDetector {
             pkgLower.contains("package.installer") ||
             pkgLower.endsWith(".uninstall")
         ) {
-            return true
+            return mentionsOurApp
         }
 
         if (isPlayStorePackage(pkgLower)) {
@@ -392,11 +407,11 @@ object AntiTamperDetector {
 
         if (isLauncherPackage(pkgLower)) {
             val hasLauncherConfirm = normalizedScreen.any { text ->
-                text.contains("do you want to uninstall") ||
-                    text.contains("uninstall shieldguard") ||
+                text.contains("uninstall shieldguard") ||
                     text.contains("remove shieldguard") ||
-                    text.contains("uninstall this app") ||
-                    (mentionsOurApp && text == "uninstall?")
+                    (mentionsOurApp && (text.contains("do you want to uninstall") ||
+                        text.contains("uninstall this app") ||
+                        text == "uninstall?"))
             }
             return hasLauncherConfirm && normalizedClicked.any {
                 it == "uninstall" || it == "ok" || it == "delete" || it == "remove"

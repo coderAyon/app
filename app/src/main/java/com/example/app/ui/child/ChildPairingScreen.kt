@@ -77,7 +77,7 @@ fun ChildPairingScreen(
 ) {
     val context = LocalContext.current
     var pairingCode by rememberSaveable { mutableStateOf("") }
-    var inviteUrl by rememberSaveable(initialInviteUrl, inviteEventSeq) { mutableStateOf(initialInviteUrl) }
+    var inviteUrl by rememberSaveable { mutableStateOf(initialInviteUrl) }
     var showFullScannerDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(initialInviteUrl, inviteEventSeq) {

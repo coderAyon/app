@@ -116,7 +116,10 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
 
             mainHandler.postDelayed({
                 if (prefs.isTamperBypassActive()) return@postDelayed
+                val forceActivityOnAndroid12Plus =
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                 val overlayVisible = hasOverlay &&
+                    !forceActivityOnAndroid12Plus &&
                     overlayMgr.currentMode() == LockOverlayMode.TAMPER_PIN_PROMPT &&
                     overlayMgr.isOverlayAttached()
                 if (!overlayVisible) {

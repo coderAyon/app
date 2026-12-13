@@ -665,6 +665,7 @@ fun ParentDashboardScreen(
                                     onToggleDoomscrollGuard = onToggleDoomscrollGuard,
                                     onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                     onToggleBlockPowerMenu = onToggleBlockPowerMenu,
+                                    isVpnReady = activeChild.presence.vpnReady ?: true,
                                     isParentTamperGuardReady = isParentTamperGuardReady,
                                     onOpenParentTamperGuard = {
                                         refreshParentTamperPermissions()
@@ -697,6 +698,7 @@ fun ParentDashboardScreen(
                                     onUpdateDnsShield = onUpdateDnsShield,
                                     onAddBlockedDomain = onAddBlockedDomain,
                                     onRemoveBlockedDomain = onRemoveBlockedDomain,
+                                    isVpnReady = activeChild.presence.vpnReady ?: true,
                                     bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                             }
@@ -838,7 +840,8 @@ fun ParentDashboardScreen(
             schedules = schedulePolicy.schedules,
             prayerReminders = schedulePolicy.prayerReminders,
             onSaveSchedules = onSaveSchedules,
-            onDismiss = onCloseSchedulesSheet
+            onDismiss = onCloseSchedulesSheet,
+            childDeviceId = schedulePolicy.childDeviceId
         )
     }
 
@@ -1328,7 +1331,7 @@ private fun ParentTamperGuardDialog(
                     onPinInputChanged = { pinError = null },
                     onPinComplete = { enteredPin ->
                         val (pid, expectedHash) = prefs.resolveEffectiveParentAuthPair()
-                        val valid = expectedHash.isBlank() || PinHasher.verifyPin(enteredPin, pid, expectedHash)
+                        val valid = pid.isNotBlank() && expectedHash.isNotBlank() && PinHasher.verifyPin(enteredPin, pid, expectedHash)
                         if (!valid) {
                             pinError = "Incorrect 4-digit Parent PIN"
                         } else {

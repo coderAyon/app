@@ -84,6 +84,8 @@ import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.ManagedAppIcon
+import com.example.app.ui.theme.AmberBg
+import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
 import com.example.app.ui.theme.ElectricIndigo
@@ -110,9 +112,13 @@ fun NetworkMonitorTab(
     onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
     onRemoveBlockedDomain: (String) -> Unit,
+    isVpnReady: Boolean = true,
+    onRequestVpnPermission: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp
 ) {
     val policy = child.policy
+    val shieldActive = policy.protectionEnabled && policy.dnsFilterEnabled && isVpnReady
+    val needsVpnPermission = policy.protectionEnabled && policy.dnsFilterEnabled && !isVpnReady
     var domainInput by rememberSaveable(policy.childDeviceId) { mutableStateOf("") }
     var inspectedPackage by remember(policy.childDeviceId) { mutableStateOf<String?>(null) }
     val expandedInternetBlocked = remember(policy.internetBlockedPackages) {
@@ -153,7 +159,6 @@ fun NetworkMonitorTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "networkTopHeader") {
-            val dnsOn = policy.dnsFilterEnabled
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -174,16 +179,44 @@ fun NetworkMonitorTab(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val badgeBg = when {
+                    shieldActive -> EmeraldBg
+                    needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberBg
+                    else -> SlateCardElevated
+                }
+                val badgeBorder = when {
+                    shieldActive -> EmeraldSafe.copy(alpha = 0.35f)
+                    needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberWarn.copy(alpha = 0.45f)
+                    else -> SlateBorder
+                }
+                val badgeText = when {
+                    shieldActive -> "DNS Shield ON"
+                    !policy.protectionEnabled && policy.dnsFilterEnabled -> "Paused"
+                    needsVpnPermission -> "Allow VPN"
+                    else -> "DNS Off"
+                }
+                val badgeTextColor = when {
+                    shieldActive -> EmeraldText
+                    needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberWarn
+                    else -> TextSecondary
+                }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (dnsOn) EmeraldBg else SlateCardElevated,
-                    border = BorderStroke(1.dp, if (dnsOn) EmeraldSafe.copy(alpha = 0.35f) else SlateBorder)
+                    color = badgeBg,
+                    border = BorderStroke(1.dp, badgeBorder),
+                    modifier = if (needsVpnPermission) {
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onRequestVpnPermission)
+                    } else {
+                        Modifier
+                    }
                 ) {
                     Text(
-                        text = if (dnsOn) "DNS Shield ON" else "DNS Off",
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (dnsOn) EmeraldText else TextSecondary,
+                        color = badgeTextColor,
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                     )
                 }
@@ -225,10 +258,11 @@ fun NetworkMonitorTab(
 
         item(key = "safeBrowsingCard") {
             var isSafeBrowsingExpanded by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
-            val safeSummaryText = if (!policy.dnsFilterEnabled) {
-                "Off · Internet rules paused"
-            } else {
-                buildList {
+            val safeSummaryText = when {
+                !policy.dnsFilterEnabled -> "Off · Internet rules paused"
+                !policy.protectionEnabled -> "Paused · Protection is off"
+                !isVpnReady -> "VPN permission needed · Tap Allow VPN"
+                else -> buildList {
                     if (policy.blockAdultDomains) add("Safe filter on")
                     if (policy.blockSocialWeb) add("Social web blocked")
                     if (policy.blockedDomains.isNotEmpty()) add("${policy.blockedDomains.size} custom site(s)")
@@ -241,7 +275,11 @@ fun NetworkMonitorTab(
                 shadowElevation = 2.dp,
                 border = BorderStroke(
                     1.dp,
-                    if (policy.dnsFilterEnabled) EmeraldSafe.copy(alpha = 0.4f) else SlateBorder
+                    when {
+                        shieldActive -> EmeraldSafe.copy(alpha = 0.4f)
+                        needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberWarn.copy(alpha = 0.45f)
+                        else -> SlateBorder
+                    }
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -255,7 +293,10 @@ fun NetworkMonitorTab(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { isSafeBrowsingExpanded = !isSafeBrowsingExpanded }
+                                .clickable {
+                                    if (needsVpnPermission) onRequestVpnPermission()
+                                    else isSafeBrowsingExpanded = !isSafeBrowsingExpanded
+                                }
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -264,13 +305,23 @@ fun NetworkMonitorTab(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (policy.dnsFilterEnabled) EmeraldBg else SlateCardElevated),
+                                    .background(
+                                        when {
+                                            shieldActive -> EmeraldBg
+                                            needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberBg
+                                            else -> SlateCardElevated
+                                        }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Language,
                                     contentDescription = null,
-                                    tint = if (policy.dnsFilterEnabled) EmeraldText else TextSecondary
+                                    tint = when {
+                                        shieldActive -> EmeraldText
+                                        needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberWarn
+                                        else -> TextSecondary
+                                    }
                                 )
                             }
                             Column {
@@ -451,7 +502,7 @@ fun NetworkMonitorTab(
             val forcedByCutAll = policy.cutAllSocialInternet &&
                 (canonicalPkg in cutSocialBlocked || app.packageName in cutSocialBlocked)
             val isConfiguredBlocked = isExplicitlyBlocked || forcedByCutAll
-            val isEffectiveBlocked = policy.dnsFilterEnabled && isConfiguredBlocked
+            val isEffectiveBlocked = shieldActive && isConfiguredBlocked
             val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.5f) else SlateBorder
             val barColor = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo
 
@@ -559,7 +610,9 @@ fun NetworkMonitorTab(
             app = appForDetails,
             syncedIcon = child.installedAppIcons[canonicalPkg],
             isInternetCut = isConfiguredBlocked,
-            dnsShieldEnabled = policy.dnsFilterEnabled,
+            dnsShieldEnabled = shieldActive,
+            needsVpnPermission = needsVpnPermission,
+            protectionPaused = !policy.protectionEnabled,
             forcedByCutAll = forcedByCutAll,
             onToggleInternetCut = { cut ->
                 onToggleInternetKillSwitch(appForDetails.packageName, cut)
@@ -632,6 +685,8 @@ private fun AppDataUsageSheet(
     syncedIcon: String?,
     isInternetCut: Boolean,
     dnsShieldEnabled: Boolean,
+    needsVpnPermission: Boolean = false,
+    protectionPaused: Boolean = false,
     forcedByCutAll: Boolean,
     onToggleInternetCut: (Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -734,7 +789,11 @@ private fun AppDataUsageSheet(
                             color = TextPrimary
                         )
                         Text(
-                            text = if (isInternetCut && !dnsShieldEnabled) {
+                            text = if (isInternetCut && protectionPaused) {
+                                "Rule saved · Protection paused"
+                            } else if (isInternetCut && needsVpnPermission) {
+                                "Rule saved · Allow VPN permission"
+                            } else if (isInternetCut && !dnsShieldEnabled) {
                                 "Rule saved · DNS Shield off"
                             } else if (forcedByCutAll) {
                                 "Blocked globally via Cut Social Internet"

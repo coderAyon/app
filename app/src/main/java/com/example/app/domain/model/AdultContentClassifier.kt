@@ -73,11 +73,25 @@ object AdultContentClassifier {
         "who.int",
         "plannedparenthood.org",
         "kidshealth.org",
-        "britannica.com"
+        "britannica.com",
+        "docs.google.com",
+        "scholar.google.com",
+        "classroom.google.com",
+        "drive.google.com",
+        "colab.research.google.com",
+        "stackoverflow.com",
+        "stackexchange.com",
+        "github.com",
+        "gitlab.com",
+        "arxiv.org",
+        "khanacademy.org",
+        "coursera.org",
+        "edx.org"
     )
 
     private val SEARCH_ENGINE_HOST_FRAGMENTS = listOf(
-        "google.", "bing.com", "duckduckgo.com", "search.yahoo.", "yandex.",
+        "www.google.", "images.google.", "news.google.", "video.google.",
+        "bing.com", "duckduckgo.com", "search.yahoo.", "yandex.",
         "baidu.com", "ecosia.org", "search.brave.com", "qwant.com", "startpage.com"
     )
 
@@ -132,13 +146,13 @@ object AdultContentClassifier {
         "dick", "cock", "camgirl", "cams", "webcam", "escort", "hentai", "choti",
         "porno", "porn", "xxx", "xnxx", "xvideos", "xhamster", "onlyfans",
         "redgifs", "imagefap", "gelbooru", "danbooru", "e621", "coomer", "kemono",
-        "bunkr", "simpcity", "thothub", "literotica", "antarvasna", "kamukatha"
+        "bunkr", "simpcity", "thothub", "literotica", "antarvasna", "kamukatha", "erome"
     )
 
     private val DOMAIN_STRONG_SUBSTRINGS = listOf(
         "porn", "xxx", "xnxx", "xvideo", "xhamster", "redtube", "youporn", "spankbang",
         "chaturbate", "stripchat", "onlyfans", "fansly", "hentai", "rule34", "nhentai",
-        "brazzers", "bangbros", "erome", "fapello", "hanime", "missav", "javhd",
+        "brazzers", "bangbros", "fapello", "hanime", "missav", "javhd",
         "vagina", "penis", "clitoris", "boobs", "fetish", "bdsm", "nsfw", "blowjob",
         "handjob", "creampie", "camgirl", "striptease", "redgifs", "imagefap",
         "gelbooru", "danbooru", "literotica", "antarvasna", "banglachoti", "choti",
@@ -152,12 +166,18 @@ object AdultContentClassifier {
     fun isTrustedReferenceHost(host: String): Boolean {
         val clean = host.trim().lowercase(Locale.ROOT).trimEnd('.')
         if (clean.isBlank()) return false
+        if (clean.endsWith(".edu") || clean.contains(".edu.") ||
+            clean.endsWith(".ac.uk") || clean.endsWith(".ac.in") || clean.endsWith(".ac.bd") ||
+            clean.endsWith(".gov") || clean.contains(".gov.")
+        ) {
+            return true
+        }
         return TRUSTED_REFERENCE_HOSTS.any { ref -> clean == ref || clean.endsWith(".$ref") }
     }
 
     fun isSearchEngineHost(host: String): Boolean {
         val clean = host.trim().lowercase(Locale.ROOT)
-        return SEARCH_ENGINE_HOST_FRAGMENTS.any { clean.contains(it) }
+        return clean.startsWith("google.") || SEARCH_ENGINE_HOST_FRAGMENTS.any { clean.contains(it) }
     }
 
     fun isAdultDomainHost(host: String): Boolean {
@@ -235,7 +255,7 @@ object AdultContentClassifier {
                 matched.startsWith("xxx") || matched.startsWith("xnxx") || matched.startsWith("xvideo") ||
                 matched.startsWith("xhamster") || matched.startsWith("hentai") || matched == "nsfw" ||
                 matched == "onlyfans" || matched == "fansly"
-            if (isPurePornBrand || !hostIsTrustedReference && !hasSafeQualifier(normalized)) {
+            if (!hostIsTrustedReference && (isPurePornBrand || !hasSafeQualifier(normalized))) {
                 return matched
             }
         }

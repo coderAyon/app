@@ -21,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -101,6 +103,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChildProtectedScreen(
     uiState: ChildUiState,
@@ -111,13 +114,15 @@ fun ChildProtectedScreen(
     var showUnlinkPinDialog by rememberSaveable { mutableStateOf(false) }
 
     val policy = uiState.policy
-    val protectionActive = policy?.protectionEnabled != false
-    val limitReached = protectionActive && (
-        policy?.isAnyReelsLimitExceeded(uiState.dailyReelsCount, uiState.perAppReelsCount) == true
+    val isPolicyLoaded = policy != null
+    val protectionActive = policy?.protectionEnabled == true
+    val limitReached = isPolicyLoaded && protectionActive && (
+        policy.isAnyReelsLimitExceeded(uiState.dailyReelsCount, uiState.perAppReelsCount)
         )
     val parentName = uiState.parentNickname.ifBlank { "Parent" }
 
     val bgAccent = when {
+        !isPolicyLoaded -> ElectricIndigo
         !protectionActive -> AmberWarn
         limitReached -> CrimsonAlert
         else -> EmeraldSafe
@@ -159,6 +164,7 @@ fun ChildProtectedScreen(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = when {
+                        !isPolicyLoaded -> AmberBg
                         !protectionActive -> AmberBg
                         limitReached -> CrimsonBg
                         else -> EmeraldBg
@@ -166,6 +172,7 @@ fun ChildProtectedScreen(
                     border = BorderStroke(
                         1.dp,
                         when {
+                            !isPolicyLoaded -> ElectricIndigo.copy(alpha = 0.45f)
                             !protectionActive -> AmberWarn.copy(alpha = 0.45f)
                             limitReached -> CrimsonAlert.copy(alpha = 0.45f)
                             else -> EmeraldSafe.copy(alpha = 0.45f)
@@ -174,6 +181,7 @@ fun ChildProtectedScreen(
                 ) {
                     Text(
                         text = when {
+                            !isPolicyLoaded -> "SYNCING POLICY"
                             !protectionActive -> "PROTECTION PAUSED"
                             limitReached -> "DAILY LIMIT REACHED"
                             else -> "PROTECTION ACTIVE"
@@ -181,6 +189,7 @@ fun ChildProtectedScreen(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = when {
+                            !isPolicyLoaded -> ElectricIndigo
                             !protectionActive -> AmberWarn
                             limitReached -> CrimsonAlert
                             else -> EmeraldText
@@ -191,7 +200,7 @@ fun ChildProtectedScreen(
 
                 AnimatedContent(
                     targetState = ProtectedHeaderDisplay(
-                        active = protectionActive,
+                        active = isPolicyLoaded && protectionActive,
                         limited = limitReached,
                         parentName = parentName,
                         parentAvatarBase64 = uiState.parentAvatarBase64
@@ -208,6 +217,7 @@ fun ChildProtectedScreen(
                     ) {
                         Text(
                             text = when {
+                                !isPolicyLoaded -> "Connecting to $pName..."
                                 !active -> "Paused by $pName"
                                 limited -> "Limit Reached"
                                 else -> "Protected by $pName"
@@ -356,9 +366,10 @@ fun ChildProtectedScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         listOf(10, 15, 30, 50).forEach { preset ->
                                             val selected = customReelsText == preset.toString()
@@ -484,6 +495,7 @@ fun ChildProtectedScreen(
             title = "Parent PIN Required",
             subtitle = "Enter Parent PIN to unlink this child device and stop protection.",
             errorMessage = uiState.pinDialogError,
+            onPinInputChanged = onClearPinError,
             onDismiss = {
                 onClearPinError()
                 showUnlinkPinDialog = false

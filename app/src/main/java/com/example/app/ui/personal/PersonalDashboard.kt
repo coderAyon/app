@@ -1,13 +1,17 @@
 package com.example.app.ui.personal
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.withTransaction
 import com.example.app.data.local.AppPreferences
@@ -66,6 +73,7 @@ import com.example.app.domain.model.*
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.reminders.PrayerReminderAlarm
 import com.example.app.service.vpn.SmartControlVpnService
 import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.components.PinEntryPanel
@@ -102,7 +110,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     val hasReelsLimit = policy?.let { current ->
         current.hasGlobalReelsLimit() || current.perAppReelsLimits.keys.any { current.customReelsLimitForPackage(it) != null }
     } == true
-    var signedIn by remember { mutableStateOf(false) }
+    var signedIn by rememberSaveable { mutableStateOf(false) }
+    var awaitingExternalSettingsResult by remember { mutableStateOf(false) }
     val activated by prefs.setupCompleteFlow.collectAsStateWithLifecycle()
     var activating by remember { mutableStateOf(false) }
     var pinDialog by remember { mutableStateOf<String?>(null) }
@@ -129,19 +138,48 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         vpnReady = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
         adminReady = DeviceAdminHelper.isAdminActive(context)
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    awaitingExternalSettingsResult = false
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    val isConfigChange = (context as? ComponentActivity)?.isChangingConfigurations == true
+                    if (!awaitingExternalSettingsResult && !isConfigChange && signedIn) {
+                        signedIn = false
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LifecycleResumeEffect(context) {
         refreshPermissions()
         onPauseOrDispose { }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        awaitingExternalSettingsResult = false
+        val hadVpn = vpnReady
         refreshPermissions()
-        if (accessibilityReady && prefs.isProtectionEnabled() && prefs.isChildSetupComplete()) {
-            GuardianForegroundService.start(context)
+        if (prefs.isProtectionEnabled() && prefs.isChildSetupComplete()) {
+            if (hadVpn != vpnReady) {
+                GuardianForegroundService.notifyVpnPermissionChanged(context)
+            } else if (accessibilityReady) {
+                GuardianForegroundService.start(context)
+            }
         }
     }
     fun openSettings(intent: Intent, fallback: Intent = protectionAppInfoIntent(context)) {
+        awaitingExternalSettingsResult = true
         runCatching { permissionLauncher.launch(intent) }
-            .onFailure { runCatching { permissionLauncher.launch(fallback) } }
+            .onFailure {
+                runCatching { permissionLauncher.launch(fallback) }
+                    .onFailure { awaitingExternalSettingsResult = false }
+            }
     }
 
     fun change(transform: (ChildDevicePolicy) -> ChildDevicePolicy) {
@@ -244,7 +282,10 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             vpnReady = vpnReady,
             adminReady = adminReady,
             prayerReminders = (policy?.prayerReminders?.enabledMask ?: 0) != 0,
-            onAccessibility = { openProtectionAccessibilitySettings(context) { permissionLauncher.launch(it) } },
+            onAccessibility = {
+                awaitingExternalSettingsResult = true
+                openProtectionAccessibilitySettings(context) { permissionLauncher.launch(it) }
+            },
             onAppInfo = { openSettings(protectionAppInfoIntent(context)) },
             onUsageAccess = { openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
             onOverlay = {
@@ -256,7 +297,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             onVpn = {
                 val prepareIntent = VpnService.prepare(context)
                 if (prepareIntent != null) openSettings(prepareIntent)
-                else if (!firstSetup) GuardianForegroundService.start(context)
+                else if (!firstSetup) GuardianForegroundService.notifyVpnPermissionChanged(context)
             },
             onAdmin = {
                 openSettings(DeviceAdminHelper.createActivationIntent(context, personalUse = true))
@@ -290,7 +331,14 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
                     })
                 } else {
-                    PersonalPinPanel(creating, onCancel = if (creating) ({ prefs.setRole(AppRole.UNASSIGNED) }) else null) { pin ->
+                    PersonalPinPanel(
+                        creating = creating,
+                        onCancel = { prefs.setRole(AppRole.UNASSIGNED) },
+                        onResetPin = if (!creating) ({ newPin ->
+                            prefs.setPersonalPinHash(PinHasher.hashPin(newPin, prefs.getOrCreateChildDeviceId()))
+                            signedIn = true
+                        }) else null
+                    ) { pin ->
                         if (creating) {
                             scope.launch {
                                 val id = prefs.getOrCreateChildDeviceId()
@@ -618,8 +666,16 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) }
                         },
                         onToggleInternetKillSwitch = { pkg, cut ->
-                            if (cut) warnIfProtectionPaused("Internet Block")
-                            change { it.copy(internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut)) }
+                            if (cut) {
+                                warnIfProtectionPaused("Internet Block")
+                                VpnService.prepare(context)?.let(::openSettings)
+                            }
+                            change {
+                                it.copy(
+                                    internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut),
+                                    dnsFilterEnabled = if (cut) true else it.dnsFilterEnabled
+                                )
+                            }
                         },
                         onUpdateDnsShield = { enabled, social, adult ->
                             if (enabled == true || social == true || adult == true) {
@@ -633,6 +689,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         },
                         onAddBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains + domain.trim().lowercase()) } },
                         onRemoveBlockedDomain = { domain -> change { it.copy(blockedDomains = it.blockedDomains - domain) } },
+                        isVpnReady = vpnReady,
+                        onRequestVpnPermission = {
+                            VpnService.prepare(context)?.let(::openSettings)
+                                ?: GuardianForegroundService.notifyVpnPermissionChanged(context)
+                        },
                         bottomContentPadding = bottomPadding
                     )
                     }
@@ -702,14 +763,42 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         )
     }
     if (schedulesOpen) {
-        SchedulesSheet(activePolicy.schedules, activePolicy.prayerReminders, { rules, prayers ->
-            if (rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } && !Settings.canDrawOverlays(context)) {
-                settingsOpen = true
-            } else {
-                change { it.copy(schedules = rules, prayerReminders = prayers) }
-                if (prayers.enabledMask != 0) settingsOpen = true
-            }
-        }, { schedulesOpen = false })
+        SchedulesSheet(
+            schedules = activePolicy.schedules,
+            prayerReminders = activePolicy.prayerReminders,
+            onSaveSchedules = { rules, prayers ->
+                val needsOverlayForBedtime = rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } &&
+                    !Settings.canDrawOverlays(context)
+                val effectiveRules = if (needsOverlayForBedtime) {
+                    rules.map { rule ->
+                        if (rule.enabled && rule.type == ScheduleType.BEDTIME_LOCK) {
+                            rule.copy(enabled = false)
+                        } else {
+                            rule
+                        }
+                    }
+                } else {
+                    rules
+                }
+                change { it.copy(schedules = effectiveRules, prayerReminders = prayers) }
+                val alarmReady = PrayerReminderAlarm.canScheduleExact(context)
+                val notificationsReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (needsOverlayForBedtime) {
+                    Toast.makeText(
+                        context,
+                        "Study Hours & reminders saved. Allow Display over other apps to enable Bedtime Lock.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    settingsOpen = true
+                } else if (prayers.enabledMask != 0 && (!alarmReady || !notificationsReady)) {
+                    settingsOpen = true
+                }
+            },
+            onDismiss = { schedulesOpen = false },
+            childDeviceId = activePolicy.childDeviceId
+        )
     }
     if (editingName) {
         EditDeviceSheet(device = dashboard, isSaving = false,
@@ -879,12 +968,32 @@ private fun PersonalPinPanel(
     creating: Boolean,
     onCancel: (() -> Unit)?,
     fullScreen: Boolean = true,
+    onResetPin: ((String) -> Unit)? = null,
     onSubmit: (String) -> Boolean
 ) {
-    var firstPin by remember(creating) { mutableStateOf<String?>(null) }
-    var error by remember(creating) { mutableStateOf<String?>(null) }
-    var attempts by remember { mutableIntStateOf(0) }
-    var locked by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var resetPinMode by rememberSaveable(creating) { mutableStateOf(false) }
+    val effectiveCreating = creating || resetPinMode
+    var firstPin by remember(effectiveCreating) { mutableStateOf<String?>(null) }
+    var error by remember(effectiveCreating) { mutableStateOf<String?>(null) }
+    var attempts by rememberSaveable { mutableIntStateOf(0) }
+    var locked by rememberSaveable { mutableStateOf(false) }
+    val canResetWithBiometric = remember(context) {
+        BiometricAuthHelper.canUseDeviceBiometricOrCredential(context)
+    }
+    val credentialResetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            locked = false
+            attempts = 0
+            error = null
+            firstPin = null
+            resetPinMode = true
+        } else {
+            error = "Device lock verification cancelled."
+        }
+    }
     LaunchedEffect(locked) { if (locked) { delay(30_000); attempts = 0; locked = false } }
     Box(
         modifier = if (fullScreen) Modifier.fillMaxSize().background(MidnightSlate).safeDrawingPadding()
@@ -922,31 +1031,44 @@ private fun PersonalPinPanel(
                     )
                 }
             }
-            key(creating, firstPin != null) {
-                val confirming = creating && firstPin != null
+            key(effectiveCreating, firstPin != null) {
+                val confirming = effectiveCreating && firstPin != null
                 PinEntryPanel(
                     title = when {
                         confirming -> "Confirm Personal PIN"
+                        resetPinMode -> "Create New Personal PIN"
                         creating -> "Create a Personal PIN"
                         else -> "Enter Personal PIN"
                     },
                     subtitle = if (confirming) "Enter the same 4 digits again." else "4-digit security code",
                     errorMessage = if (locked) "Try again in 30 seconds." else error,
                     enabled = !locked,
-                    onDismiss = onCancel,
+                    onDismiss = if (resetPinMode) ({
+                        resetPinMode = false
+                        firstPin = null
+                        error = null
+                    }) else if (!locked) onCancel else null,
+                    secondaryActionText = if (!effectiveCreating && !locked && onCancel != null && fullScreen) "Switch Mode" else null,
+                    onSecondaryAction = if (!effectiveCreating && !locked && fullScreen) onCancel else null,
                     requireManualSubmit = true,
                     submitButtonText = when {
                         confirming -> "Slide to Save PIN"
-                        creating -> "Slide to Continue"
+                        effectiveCreating -> "Slide to Continue"
                         else -> "Slide to Unlock"
                     },
                     onPinInputChanged = { if (!locked) error = null },
                     onPinComplete = { entered ->
-                        if (creating && !confirming) {
+                        if (effectiveCreating && !confirming) {
                             firstPin = entered
                         } else if (confirming && entered != firstPin) {
                             error = "PINs did not match. Enter your new PIN again."
                             firstPin = null
+                        } else if (resetPinMode) {
+                            resetPinMode = false
+                            attempts = 0
+                            locked = false
+                            firstPin = null
+                            onResetPin?.invoke(entered)
                         } else if (!onSubmit(entered)) {
                             attempts++
                             locked = attempts >= 5
@@ -954,6 +1076,32 @@ private fun PersonalPinPanel(
                         }
                     }
                 )
+            }
+            if (!effectiveCreating && fullScreen && canResetWithBiometric && onResetPin != null) {
+                TextButton(
+                    onClick = {
+                        BiometricAuthHelper.authenticateDeviceFingerprint(
+                            context = context,
+                            subtitle = "Verify your device lock to reset your Personal PIN.",
+                            onSuccess = {
+                                locked = false
+                                attempts = 0
+                                error = null
+                                firstPin = null
+                                resetPinMode = true
+                            },
+                            onError = { msg -> error = msg },
+                            onFallbackCredentialIntent = { credIntent ->
+                                runCatching { credentialResetLauncher.launch(credIntent) }
+                                    .onFailure { error = "Unable to open device lock prompt." }
+                            }
+                        )
+                    }
+                ) {
+                    Icon(Icons.Rounded.LockReset, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricIndigo)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Forgot PIN? Verify Device Lock", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

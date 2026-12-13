@@ -36,7 +36,7 @@ class GuardianApplication : Application() {
         CoroutineScope(Dispatchers.Main).launch {
             combine(prefs.roleFlow, prefs.childPairedFlow, prefs.setupCompleteFlow, prefs.roleFlow.flatMapLatest { container.policyDao.observePolicy() }) {
                 role, paired, setupComplete, policy ->
-                if (policy != null && ((role == AppRole.PERSONAL && policy.parentId == "personal") ||
+                if (policy != null && policy.protectionEnabled && ((role == AppRole.PERSONAL && policy.parentId == "personal") ||
                     (role == AppRole.CHILD && paired && setupComplete &&
                     policy.childDeviceId == prefs.getOrCreateChildDeviceId() && policy.parentId == prefs.getChildParentId()))
                 ) {

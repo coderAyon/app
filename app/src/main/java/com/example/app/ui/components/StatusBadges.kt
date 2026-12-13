@@ -220,6 +220,7 @@ fun PinEntryDialog(
     onDismiss: (() -> Unit)? = null,
     secondaryActionText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
+    onPinInputChanged: () -> Unit = {},
     onPinComplete: (String) -> Unit
 ) {
     Dialog(
@@ -240,6 +241,7 @@ fun PinEntryDialog(
                 onDismiss = onDismiss,
                 secondaryActionText = secondaryActionText,
                 onSecondaryAction = onSecondaryAction,
+                onPinInputChanged = onPinInputChanged,
                 onPinComplete = onPinComplete
             )
         }

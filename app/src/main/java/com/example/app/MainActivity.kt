@@ -75,6 +75,12 @@ class MainActivity : ComponentActivity() {
         handleIncomingInviteIntent(intent, container)
         setContent {
             ShieldGuardTheme {
+                val rootRole by container.preferences.roleFlow.collectAsStateWithLifecycle()
+                LaunchedEffect(rootRole) {
+                    if (rootRole != AppRole.CHILD && rootRole != AppRole.PERSONAL && launchedFromStealthState) {
+                        launchedFromStealthState = false
+                    }
+                }
                 var splashComplete by rememberSaveable { mutableStateOf(launchedFromStealthState) }
 
                 Crossfade(

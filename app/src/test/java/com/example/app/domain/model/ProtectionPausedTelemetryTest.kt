@@ -92,11 +92,12 @@ class ProtectionPausedTelemetryTest {
         assertEquals(123_456L, pausedPresence.lastSeen)
 
         val setupPendingPolicy = pausedPolicy.copy(childSetupComplete = false, protectionEnabled = true)
-        val pendingPresence = rawPresence.sanitizeForPolicy(setupPendingPolicy)
+        val pendingPresence = rawPresence.copy(vpnReady = false).sanitizeForPolicy(setupPendingPolicy)
         assertFalse(setupPendingPolicy.isEffectiveProtectionOn())
         assertFalse(pendingPresence.online)
         assertEquals(-1, pendingPresence.batteryLevel)
         assertEquals("Allow Permissions on Child", pendingPresence.activeAppName)
+        assertEquals(false, pendingPresence.vpnReady)
 
         val activePolicy = pausedPolicy.copy(childSetupComplete = true, protectionEnabled = true)
         val activePresence = rawPresence.sanitizeForPolicy(activePolicy)

@@ -119,7 +119,9 @@ class ReelsDetector(
             return true
         }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
-        return texts.any {
+        val hasYtCommentTabs = texts.any { it == "comments" || it.startsWith("comments ") } &&
+            texts.any { it == "top" || it == "newest" || it == "timed" }
+        return hasYtCommentTabs || texts.any {
             it.contains("add a comment") ||
                 it.contains("write a comment") ||
                 it.contains("top comments") ||
@@ -624,20 +626,22 @@ class ReelsDetector(
             }
 
             SocialApp.YOUTUBE -> {
-                val idMatch = ids.any {
+                val hasDedicatedShortsPlayerIds = ids.any {
                     it.contains("reel_watch_player") ||
                         it.contains("reel_recycler") ||
                         it.contains("reel_player") ||
                         it.contains("shorts_player") ||
                         it.contains("reel_time_bar") ||
                         it.contains("reel_multi_format") ||
-                        it.contains("shorts_container") ||
                         it.contains("shorts_video") ||
                         it.contains("reel_progress") ||
-                        it.contains("reel_watch_fragment") ||
+                        it.contains("reel_watch_fragment")
+                }
+                val idMatch = hasDedicatedShortsPlayerIds || ids.any {
+                    it.contains("shorts_container") ||
                         it.contains("shorts_pivot")
                 }
-                if (isYouTubeHomeOrWatchChrome(ids, texts, idMatch)) return false
+                if (isYouTubeHomeOrWatchChrome(ids, texts, hasDedicatedShortsPlayerIds)) return false
                 val hasShortsEngagementRail = texts.any { it.contains("like") } &&
                     texts.any { it.contains("dislike") || it.contains("comment") }
                 val hasRegularBottomBarWithoutPlayer = !idMatch && !hasShortsEngagementRail &&

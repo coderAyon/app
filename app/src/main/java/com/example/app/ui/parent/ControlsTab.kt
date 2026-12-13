@@ -210,6 +210,10 @@ fun ControlsTab(
                         "${policy.cutSocialInternetPackages.size} apps selected"
                     !policy.cutAllSocialInternet ->
                         "Off"
+                    !policy.protectionEnabled ->
+                        "Paused"
+                    !isVpnReady ->
+                        "Allow VPN to cut internet"
                     policy.dnsFilterEnabled && policy.cutSocialInternetPackages.isNotEmpty() ->
                         "${policy.cutSocialInternetPackages.size} apps blocked"
                     policy.dnsFilterEnabled ->
@@ -219,8 +223,8 @@ fun ControlsTab(
                 },
                 icon = Icons.Rounded.PublicOff,
                 checked = policy.cutAllSocialInternet,
-                activeColor = ElectricIndigo,
-                iconContainerBg = IndigoTintBg,
+                activeColor = if (policy.cutAllSocialInternet && (!policy.protectionEnabled || !isVpnReady)) AmberWarn else ElectricIndigo,
+                iconContainerBg = if (policy.cutAllSocialInternet && (!policy.protectionEnabled || !isVpnReady)) AmberBg else IndigoTintBg,
                 iconTintOverride = if (policy.cutAllSocialInternet) AmberWarn else ElectricIndigo,
                 onRowClick = { showCutSocialSheet = true },
                 onCheckedChange = { enable ->
@@ -232,10 +236,12 @@ fun ControlsTab(
                 }
             )
 
+            val safeVisualActive = policy.protectionEnabled && safeBrowsingOn && isVpnReady
             ControlToggleTile(
                 title = "Safe Browsing",
                 subtitle = when {
                     !policy.dnsFilterEnabled -> "Off"
+                    safeBrowsingOn && !policy.protectionEnabled -> "Paused"
                     safeBrowsingOn && !isVpnReady -> "Allow VPN to force SafeSearch"
                     policy.blockSocialWeb -> "Safe + Social"
                     safeBrowsingOn -> "Strict SafeSearch On"
@@ -243,16 +249,20 @@ fun ControlsTab(
                 },
                 icon = Icons.Rounded.Search,
                 checked = safeBrowsingOn,
-                activeColor = if (safeBrowsingOn && !isVpnReady) AmberWarn else EmeraldSafe,
-                iconContainerBg = if (safeBrowsingOn && !isVpnReady) AmberBg else EmeraldBg,
-                iconTintOverride = if (safeBrowsingOn && !isVpnReady) AmberWarn else EmeraldText,
+                activeColor = if (safeBrowsingOn && !safeVisualActive) AmberWarn else EmeraldSafe,
+                iconContainerBg = if (safeBrowsingOn && !safeVisualActive) AmberBg else EmeraldBg,
+                iconTintOverride = if (safeBrowsingOn && !safeVisualActive) AmberWarn else EmeraldText,
                 onRowClick = if (safeBrowsingOn && !isVpnReady) onRequestVpnPermission else null,
                 onCheckedChange = onToggleSafeBrowsing
             )
 
             ControlToggleTile(
                 title = "Doomscroll Guard",
-                subtitle = if (policy.doomscrollGuardEnabled) "Break after ${policy.doomscrollReelsThreshold} Reels" else "Off",
+                subtitle = when {
+                    !policy.doomscrollGuardEnabled -> "Off"
+                    !policy.protectionEnabled -> "Paused"
+                    else -> "Break after ${policy.doomscrollReelsThreshold} Reels"
+                },
                 icon = Icons.Rounded.Speed,
                 checked = policy.doomscrollGuardEnabled,
                 activeColor = ElectricIndigo,

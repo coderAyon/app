@@ -57,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,7 +128,15 @@ fun ParentAuthScreen(
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = !uiState.isAuthLoading && !uiState.isPinUnlockAnimating && uiState.authStage != ParentAuthStage.AUTHENTICATED) {
+    val isPinGateLocked = uiState.authStage == ParentAuthStage.PIN_GATE &&
+        (uiState.pinLockoutRemainingSeconds > 0 || uiState.requiresBiometricUnlock)
+
+    BackHandler(
+        enabled = !uiState.isAuthLoading &&
+            !uiState.isPinUnlockAnimating &&
+            !isPinGateLocked &&
+            uiState.authStage != ParentAuthStage.AUTHENTICATED
+    ) {
         onBackToRoles()
     }
 
@@ -466,16 +475,41 @@ fun ParentAuthScreen(
                 }
 
                 ParentAuthStage.CREATE_PIN -> {
-                    PinEntryPanel(
-                        title = "Set 4-Digit Parent PIN",
-                        subtitle = "Enter 4 digits, then slide below to save.",
-                        errorMessage = uiState.pinError,
-                        enabled = !uiState.isAuthLoading,
-                        onDismiss = onSignOut,
-                        requireManualSubmit = true,
-                        submitButtonText = "Slide to Save PIN",
-                        onPinComplete = onCreatePin
-                    )
+                    var firstCreatePin by rememberSaveable { mutableStateOf<String?>(null) }
+                    var createMismatchError by remember { mutableStateOf<String?>(null) }
+                    val confirmingCreatePin = firstCreatePin != null
+                    key(confirmingCreatePin) {
+                        PinEntryPanel(
+                            title = if (confirmingCreatePin) "Confirm Parent PIN" else "Set 4-Digit Parent PIN",
+                            subtitle = if (confirmingCreatePin) "Re-enter the same 4 digits to confirm." else "Enter 4 digits, then slide below to continue.",
+                            errorMessage = createMismatchError ?: uiState.pinError,
+                            enabled = !uiState.isAuthLoading,
+                            onDismiss = if (confirmingCreatePin) ({
+                                firstCreatePin = null
+                                createMismatchError = null
+                                onClearPinError()
+                            }) else onSignOut,
+                            requireManualSubmit = true,
+                            onPinInputChanged = {
+                                createMismatchError = null
+                                onClearPinError()
+                            },
+                            submitButtonText = if (confirmingCreatePin) "Slide to Save PIN" else "Slide to Continue",
+                            onPinComplete = { entered ->
+                                val pendingFirst = firstCreatePin
+                                if (pendingFirst == null) {
+                                    firstCreatePin = entered
+                                    createMismatchError = null
+                                    onClearPinError()
+                                } else if (pendingFirst != entered) {
+                                    firstCreatePin = null
+                                    createMismatchError = "PINs did not match. Enter your new PIN again."
+                                } else {
+                                    onCreatePin(entered)
+                                }
+                            }
+                        )
+                    }
                 }
 
                 ParentAuthStage.PIN_GATE -> {
@@ -518,7 +552,7 @@ fun ParentAuthScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IconButton(
-                            enabled = gateInteractive,
+                            enabled = gateInteractive && !isPinGateLocked,
                             onClick = onBackToRoles
                         ) {
                             Icon(
@@ -574,11 +608,11 @@ fun ParentAuthScreen(
                             }
                             Surface(
                                 onClick = onSignOut,
-                                enabled = gateInteractive,
+                                enabled = gateInteractive && !isPinGateLocked,
                                 shape = RoundedCornerShape(10.dp),
                                 color = MidnightSlate,
                                 border = BorderStroke(1.dp, SlateBorder),
-                                modifier = Modifier.alpha(if (gateInteractive) 1f else 0.5f)
+                                modifier = Modifier.alpha(if (gateInteractive && !isPinGateLocked) 1f else 0.5f)
                             ) {
                                 Text(
                                     text = "Switch",
@@ -794,7 +828,7 @@ internal fun ParentPinRecoveryDialog(
     var confirmPin by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
-    var pendingFingerprintPin by remember { mutableStateOf<String?>(null) }
+    var pendingFingerprintPin by rememberSaveable { mutableStateOf<String?>(null) }
 
     val credentialLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1040,7 +1074,7 @@ internal fun ParentPinRecoveryDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isLoading && !isSendingResetEmail,
+                enabled = !isLoading && !isSendingResetEmail && pendingFingerprintPin == null,
                 onClick = {
                     if (newPin.length != 4) {
                         localError = "Enter a 4-digit numeric PIN."

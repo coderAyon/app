@@ -193,5 +193,42 @@ class ReelsDetectorRegressionTest {
             )
         )
         assertFalse(detector.isRecentlyInShortFormContext(SocialApp.FACEBOOK.primaryPackage, 23_100L))
+
+        // 5. YouTube Home feed containing an embedded Shorts shelf (shorts_container) must still reject Home chrome
+        val ytHomeShortsShelf = ScreenUiContext(
+            viewIds = listOf(
+                "com.google.android.youtube:id/home_tab",
+                "com.google.android.youtube:id/filter_bar",
+                "com.google.android.youtube:id/shorts_container"
+            ),
+            textsAndDescriptions = listOf("Home", "Shorts", "Like", "Dislike", "Comments"),
+            classNames = listOf("android.support.v7.widget.RecyclerView")
+        )
+        assertFalse(
+            "YouTube Home Feed with embedded Shorts shelf must NOT count as Shorts Player",
+            detector.isShortFormFeed(SocialApp.YOUTUBE, ytHomeShortsShelf)
+        )
+
+        // 6. YouTube Comments drawer ('Comments' + 'Top'/'Newest') must suppress reel swipe counting
+        val ytCommentDrawer = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/reel_watch_player"),
+            textsAndDescriptions = listOf("Comments", "Top", "Newest", "Like"),
+            classNames = listOf("android.support.v7.widget.RecyclerView")
+        )
+        assertFalse(
+            "Scrolling comments inside YouTube Shorts comment drawer must not count as new Reels",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.YOUTUBE.primaryPackage,
+                uiContext = ytCommentDrawer,
+                eventClassName = "android.support.v7.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 3,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 30_000L,
+                scrollDeltaY = 400,
+                requireVerticalMovement = false
+            )
+        )
     }
 }

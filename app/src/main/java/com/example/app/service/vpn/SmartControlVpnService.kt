@@ -65,6 +65,8 @@ class SmartControlVpnService : VpnService() {
 
     @Volatile
     private var currentBlockAdultHeuristics: Boolean = true
+    @Volatile
+    private var lastWorkingUpstreamDns: Pair<Boolean, InetAddress>? = null
     private val tunWriteLock = Any()
     private val lastDomainAlertAt = ConcurrentHashMap<String, Long>()
     private val dnsResponseCache = ConcurrentHashMap<String, CachedDnsResponse>()
@@ -73,10 +75,12 @@ class SmartControlVpnService : VpnService() {
     private val dnsCacheResetCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             dnsResponseCache.clear()
+            lastWorkingUpstreamDns = null
         }
 
         override fun onLost(network: Network) {
             dnsResponseCache.clear()
+            lastWorkingUpstreamDns = null
         }
     }
 
@@ -124,12 +128,23 @@ class SmartControlVpnService : VpnService() {
         clearLegacyVpnNotifications(this)
         if (intent == null || intent.action == SERVICE_INTERFACE) {
             val generation = vpnBindGeneration
+            val app = application as? GuardianApplication
+            val prefs = app?.container?.preferences
+            if (prefs == null || !prefs.isLocalProtectionDevice() || !prefs.isProtectionEnabled()) {
+                synchronized(vpnBindLock) {
+                    desiredConfig = null
+                }
+                serviceScope.launch(vpnDispatcher) {
+                    stopVpnTunnelLocked()
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
             serviceScope.launch(vpnDispatcher) {
-                val app = application as? GuardianApplication
-                val prefs = app?.container?.preferences
-                val policy = app?.container?.policyDao?.getPolicy()?.toDomain()
-                if (prefs == null || policy == null || !policy.protectionEnabled || !prefs.isLocalProtectionDevice()) {
+                val policy = app.container.policyDao.getPolicy()?.toDomain()
+                if (policy == null || !policy.protectionEnabled || !prefs.isLocalProtectionDevice()) {
                     establishOrRebuildTunnelLocked(emptySet(), emptySet(), false, generation)
+                    stopSelf()
                     return@launch
                 }
                 val todayUsage = app.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
@@ -554,7 +569,15 @@ class SmartControlVpnService : VpnService() {
                 runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1113")) }
                 runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1003")) }
             }
-            return resolvers.toList()
+            // Fallback to link DNS at the tail for university/campus Wi-Fi blocking external UDP port 53
+            ipv4LinkDns.forEach { resolvers.add(it) }
+            ipv6LinkDns.forEach { resolvers.add(it) }
+            val ordered = LinkedHashSet<InetAddress>()
+            lastWorkingUpstreamDns
+                ?.takeIf { it.first == currentBlockAdultHeuristics && !isVirtualOrLoopbackAddress(it.second) }
+                ?.let { ordered.add(it.second) }
+            ordered.addAll(resolvers)
+            return ordered.toList()
         }
 
         if (ipv4LinkDns.isNotEmpty()) {
@@ -717,6 +740,7 @@ class SmartControlVpnService : VpnService() {
                 val respBuf = ByteArray(4096)
                 val respPacket = DatagramPacket(respBuf, respBuf.size)
                 socket.receive(respPacket)
+                lastWorkingUpstreamDns = currentBlockAdultHeuristics to addr
                 return respBuf.copyOf(respPacket.length)
             } catch (_: Exception) {
                 // Try next upstream resolver immediately
@@ -803,6 +827,13 @@ class SmartControlVpnService : VpnService() {
         if (shouldUnbind) {
             runCatching { appCtx.unbindService(vpnConnection) }
         }
+        synchronized(tunWriteLock) {
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+        }
+        _blockedDomainsFlow.value = emptySet()
+        _isVpnRunning.value = false
+        stopForegroundCompat()
         serviceScope.launch(vpnDispatcher) {
             stopVpnTunnelLocked()
             stopSelf()

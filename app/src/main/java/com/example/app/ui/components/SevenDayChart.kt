@@ -79,10 +79,11 @@ fun SevenDayTrendCard(
     todayReelsFallback: Int,
     todayScreenTimeFallback: Long,
     todayDateKey: String,
-    includeTodayFallback: Boolean = false
+    includeTodayFallback: Boolean = false,
+    childDeviceId: String = ""
 ) {
-    var metric by rememberSaveable { mutableStateOf(TrendMetric.REELS) }
-    var selectedDate by rememberSaveable(todayDateKey) { mutableStateOf<String?>(null) }
+    var metric by rememberSaveable(childDeviceId) { mutableStateOf(TrendMetric.REELS) }
+    var selectedDate by rememberSaveable(childDeviceId, todayDateKey) { mutableStateOf<String?>(null) }
     val days = remember(todayDateKey) { trendWeek(todayDateKey) }
     val valuesByDate = remember(logs, todayReelsFallback, todayScreenTimeFallback, todayDateKey, includeTodayFallback) {
         logs.associateBy { it.date }.toMutableMap().apply {

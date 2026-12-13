@@ -40,15 +40,26 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 val prefs = app.container.preferences
                 val policy = app.container.policyDao.getPolicy()
                 val settings = policy?.takeIf {
-                    (prefs.isPersonalUse() && it.parentId == "personal") ||
-                        (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
-                            it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId())
+                    it.protectionEnabled && (
+                        (prefs.isPersonalUse() && it.parentId == "personal") ||
+                            (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired() && prefs.isChildSetupComplete() &&
+                                it.childDeviceId == prefs.getOrCreateChildDeviceId() && it.parentId == prefs.getChildParentId())
+                        )
                 }?.let { PrayerReminderSettings.decode(it.prayerRemindersConfig) }
                 val now = System.currentTimeMillis()
-                PrayerReminderAlarm.schedule(app, settings, now)
-                if (intent.action == PrayerReminderAlarm.ACTION_RING && settings != null) {
-                    val prayer = PrayerReminderAlarm.duePrayer(intent, settings, now)
-                    if (prayer != null) PrayerReminderAlarm.ring(app, prayer)
+                val due = if (intent.action == PrayerReminderAlarm.ACTION_RING && settings != null) {
+                    PrayerReminderAlarm.duePrayer(intent, settings, now)
+                } else {
+                    null
+                }
+                val scheduleBaseNow = if (due != null && settings != null) {
+                    maxOf(now, due.reminderAt(settings.leadMinutes) + 1_000L)
+                } else {
+                    now
+                }
+                PrayerReminderAlarm.schedule(app, settings, scheduleBaseNow)
+                if (due != null) {
+                    PrayerReminderAlarm.ring(app, due)
                 }
             } finally {
                 pending.finish()
@@ -152,8 +163,10 @@ object PrayerReminderAlarm {
         try {
             ContextCompat.startForegroundService(context, intent)
         } catch (_: IllegalStateException) {
+            releaseWakeLock()
             notify(context, prayer)
         } catch (_: SecurityException) {
+            releaseWakeLock()
             notify(context, prayer)
         }
     }
@@ -176,7 +189,11 @@ object PrayerReminderAlarm {
         if (silent) {
             builder.setSilent(true)
         } else {
-            builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            val fallbackSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            if (fallbackSound != null) {
+                builder.setSound(fallbackSound)
+            }
         }
         if (ringing) {
             val stop = PendingIntent.getBroadcast(

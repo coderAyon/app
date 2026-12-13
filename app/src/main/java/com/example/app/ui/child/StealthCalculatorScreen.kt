@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -129,7 +131,7 @@ fun StealthCalculatorScreen(
     }
 
     fun onEquals() {
-        val candidate = if (rawPinDigits.length == 4) rawPinDigits else display.trim()
+        val candidate = rawPinDigits
         rawPinDigits = ""
         if (pendingOp == null &&
             storedOperand == null &&
@@ -150,6 +152,7 @@ fun StealthCalculatorScreen(
                     onPinBruteForceAttempt()
                 }
             }
+            display = "0"
             resetOnNextDigit = true
             return
         }
@@ -218,6 +221,7 @@ fun StealthCalculatorScreen(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxSize()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.Bottom
         ) {
@@ -227,7 +231,7 @@ fun StealthCalculatorScreen(
                 color = Color(0xFF94A3B8)
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.weight(1f, fill = true))
 
             Text(
                 text = expressionLine,

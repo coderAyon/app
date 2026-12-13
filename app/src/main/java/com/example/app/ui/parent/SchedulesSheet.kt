@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +57,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.example.app.data.local.ScheduleCodec
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.domain.model.ScheduleRule
@@ -72,20 +76,26 @@ import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
+private val ScheduleListSaver = Saver<List<ScheduleRule>, String>(
+    save = { ScheduleCodec.encode(it) },
+    restore = { ScheduleCodec.decode(it) }
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SchedulesSheet(
     schedules: List<ScheduleRule>,
     prayerReminders: PrayerReminderSettings,
     onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    childDeviceId: String = ""
 ) {
-    var draftRules by remember(schedules) { mutableStateOf(schedules) }
-    var draftPrayerReminders by rememberSaveable(prayerReminders, stateSaver = PrayerSettingsSaver) {
+    var draftRules by rememberSaveable(childDeviceId, stateSaver = ScheduleListSaver) { mutableStateOf(schedules) }
+    var draftPrayerReminders by rememberSaveable(childDeviceId, stateSaver = PrayerSettingsSaver) {
         mutableStateOf(prayerReminders)
     }
-    var editingIndex by rememberSaveable { mutableIntStateOf(-1) }
-    var editingIsStart by rememberSaveable { mutableStateOf(true) }
+    var editingIndex by rememberSaveable(childDeviceId) { mutableIntStateOf(-1) }
+    var editingIsStart by rememberSaveable(childDeviceId) { mutableStateOf(true) }
     var showAddSchedulePicker by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -301,16 +311,20 @@ fun SchedulesSheet(
                 }
             }
 
+            val hasSameTimeConflict = draftRules.any {
+                it.enabled && it.startHour == it.endHour && it.startMinute == it.endMinute
+            }
+            if (hasSameTimeConflict) {
+                Text(
+                    text = "Fix matching Start and End times on enabled schedules before saving.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrimsonAlert
+                )
+            }
             Button(
+                enabled = !hasSameTimeConflict,
                 onClick = {
-                    val sanitized = draftRules.map { rule ->
-                        if (rule.startHour == rule.endHour && rule.startMinute == rule.endMinute) {
-                            rule.copy(enabled = false)
-                        } else {
-                            rule
-                        }
-                    }
-                    onSaveSchedules(sanitized, draftPrayerReminders)
+                    onSaveSchedules(draftRules, draftPrayerReminders)
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
@@ -423,6 +437,10 @@ fun SchedulesSheet(
         )
         AlertDialog(
             onDismissRequest = { editingIndex = -1 },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 380.dp),
             containerColor = SlateCard,
             title = {
                 Text(

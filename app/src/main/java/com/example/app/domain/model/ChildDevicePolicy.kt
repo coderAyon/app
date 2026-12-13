@@ -398,7 +398,8 @@ data class ChildPresence(
     val batteryLevel: Int = -1,
     val isCharging: Boolean = false,
     val activeAppPackage: String = "",
-    val activeAppName: String = "Idle"
+    val activeAppName: String = "Idle",
+    val vpnReady: Boolean? = null
 ) {
     fun sanitizeForPolicy(policy: ChildDevicePolicy): ChildPresence {
         if (policy.isEffectiveProtectionOn()) return this
@@ -412,7 +413,8 @@ data class ChildPresence(
                 "Allow Permissions on Child"
             } else {
                 "Protection Paused"
-            }
+            },
+            vpnReady = vpnReady
         )
     }
 }

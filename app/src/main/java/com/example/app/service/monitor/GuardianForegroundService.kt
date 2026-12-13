@@ -103,7 +103,7 @@ class GuardianForegroundService : Service() {
                     }
                 }
                 Intent.ACTION_SCREEN_OFF -> {
-                    GuardianAccessibilityService.clearLiveForeground()
+                    GuardianAccessibilityService.clearLiveForeground(resetToIdle = false)
                     if (!container.preferences.isPersonalUse() && isActiveTelemetryAllowed()) {
                         container.presenceManager.updateChildLiveTelemetry(
                             childDeviceId = container.preferences.getOrCreateChildDeviceId(),
@@ -275,17 +275,19 @@ class GuardianForegroundService : Service() {
     private fun startLocalEnforcementObserver() {
         localEnforcementJob?.cancel()
         localEnforcementJob = serviceScope.launch {
-            combine(
-                container.policyDao.observePolicy(),
-                currentDateKeyFlow.flatMapLatest { dateKey ->
-                    container.dailyUsageDao.observeByDate(dateKey)
+            container.preferences.roleFlow.flatMapLatest {
+                combine(
+                    container.policyDao.observePolicy(),
+                    currentDateKeyFlow.flatMapLatest { dateKey ->
+                        container.dailyUsageDao.observeByDate(dateKey)
+                    }
+                ) { policyEntity, usageEntity ->
+                    Triple(
+                        policyEntity?.toDomain(),
+                        usageEntity?.dailyReelsCount ?: 0,
+                        usageEntity?.perAppReelsMap().orEmpty()
+                    )
                 }
-            ) { policyEntity, usageEntity ->
-                Triple(
-                    policyEntity?.toDomain(),
-                    usageEntity?.dailyReelsCount ?: 0,
-                    usageEntity?.perAppReelsMap().orEmpty()
-                )
             }.collectLatest { (policy, reelsCount, perAppReels) ->
                 if (policy != null && container.preferences.isLocalProtectionDevice()) {
                     container.policyEnforcementCoordinator.applyPolicy(policy, reelsCount, perAppReels)
@@ -403,6 +405,12 @@ class GuardianForegroundService : Service() {
         telemetryLoopJob?.cancel()
         container.presenceManager.stopChildPresence()
         container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+        installedInventory = null
+        syncedInstalledAppsRevision = -1L
+        lastInstalledAppsRefreshElapsedMs = 0L
+        lastSelfHealActivationElapsedMs = 0L
+        lastPrunedDateKey = ""
+        com.example.app.service.vpn.SmartControlVpnService.stop(this)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         clearAllAppNotifications(this)
         stopSelf()
@@ -530,6 +538,7 @@ class GuardianForegroundService : Service() {
         }
         val installed = installedAppsToSync ?: installedInventory
         val syncedDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: latestDailyEntity
+        val vpnReady = runCatching { android.net.VpnService.prepare(this) == null }.getOrDefault(false)
         val result = container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,
             dateKey = dateKey,
@@ -543,7 +552,8 @@ class GuardianForegroundService : Service() {
             extraAppUsageMs = installed?.let { inventory -> screenSnapshot.packageUsageMs.filterKeys { it in inventory.apps } }
                 ?: screenSnapshot.packageUsageMs,
             installedApps = installedAppsToSync,
-            includeAppUsageMaps = true
+            includeAppUsageMaps = true,
+            vpnReady = vpnReady
         )
         if (result.getOrDefault(false) && installedAppsToSync != null) {
             installedInventory = installedAppsToSync
@@ -773,6 +783,27 @@ class GuardianForegroundService : Service() {
             val currentInstance = synchronized(bindLock) { activeInstance }
             if (currentInstance != null) {
                 currentInstance.syncMonitoringMode()
+            } else {
+                start(appCtx)
+            }
+        }
+
+        fun notifyVpnPermissionChanged(context: Context) {
+            val appCtx = context.applicationContext
+            val currentInstance = synchronized(bindLock) { activeInstance }
+            if (currentInstance != null) {
+                currentInstance.serviceScope.launch {
+                    val policy = currentInstance.container.policyDao.getPolicy()?.toDomain()
+                    if (policy != null) {
+                        val today = currentInstance.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
+                        currentInstance.container.policyEnforcementCoordinator.applyPolicy(
+                            policy,
+                            today?.dailyReelsCount ?: 0,
+                            today?.perAppReelsMap().orEmpty()
+                        )
+                    }
+                    runCatching { currentInstance.collectAndSyncTelemetryOnce() }
+                }
             } else {
                 start(appCtx)
             }

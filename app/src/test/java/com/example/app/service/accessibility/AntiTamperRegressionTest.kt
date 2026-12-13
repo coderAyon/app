@@ -287,4 +287,51 @@ class AntiTamperRegressionTest {
             )
         )
     }
+
+    @Test
+    fun postPinPackageInstallerRequiresOurAppMentionAndRecognizesStealthAlias() {
+        assertFalse(
+            "Uninstalling unrelated app in PackageInstaller during 20s sticky window must NOT trigger unlink",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("OK"),
+                screenTexts = listOf("WhatsApp", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 15_000L,
+                includeStealthAlias = true
+            )
+        )
+        assertTrue(
+            "Uninstalling ShieldGuard in PackageInstaller triggers post-PIN removal confirmation",
+            AntiTamperDetector.isPostPinRemovalConfirmation(
+                packageName = "com.google.android.packageinstaller",
+                clickedTexts = listOf("OK"),
+                screenTexts = listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isTamperBypassActive = true,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 15_000L
+            )
+        )
+        assertTrue(
+            "Stealth Calculator alias is recognized when stealth mode is active",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("App info", "Calculator", "Uninstall", "Force stop"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                includeStealthAlias = true
+            )
+        )
+        assertFalse(
+            "Calculator word does NOT false-trigger when stealth mode is inactive",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("App info", "Calculator", "Uninstall", "Force stop"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                includeStealthAlias = false
+            )
+        )
+    }
 }

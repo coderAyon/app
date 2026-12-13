@@ -375,7 +375,8 @@ fun OverviewTab(
             todayReelsFallback = child.dailyReelsCount,
             todayScreenTimeFallback = child.totalScreenTimeMs,
             todayDateKey = todayDateKey,
-            includeTodayFallback = syncedToday || child.dailyReelsCount > 0 || child.totalScreenTimeMs > 0L
+            includeTodayFallback = syncedToday || child.dailyReelsCount > 0 || child.totalScreenTimeMs > 0L,
+            childDeviceId = child.policy.childDeviceId
         )
 
         Spacer(modifier = Modifier.height(10.dp))
