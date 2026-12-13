@@ -125,6 +125,8 @@ fun ControlsTab(
     onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
+    isVpnReady: Boolean = true,
+    onRequestVpnPermission: () -> Unit = {},
     isParentTamperGuardReady: Boolean = false,
     onOpenParentTamperGuard: () -> Unit = {},
     onOpenSchedules: () -> Unit,
@@ -217,15 +219,17 @@ fun ControlsTab(
                 title = "Safe Browsing",
                 subtitle = when {
                     !policy.dnsFilterEnabled -> "Off"
+                    safeBrowsingOn && !isVpnReady -> "Allow VPN to force SafeSearch"
                     policy.blockSocialWeb -> "Safe + Social"
-                    safeBrowsingOn -> "On"
+                    safeBrowsingOn -> "Strict SafeSearch On"
                     else -> "Off"
                 },
                 icon = Icons.Rounded.Search,
                 checked = safeBrowsingOn,
-                activeColor = EmeraldSafe,
-                iconContainerBg = EmeraldBg,
-                iconTintOverride = EmeraldText,
+                activeColor = if (safeBrowsingOn && !isVpnReady) AmberWarn else EmeraldSafe,
+                iconContainerBg = if (safeBrowsingOn && !isVpnReady) AmberBg else EmeraldBg,
+                iconTintOverride = if (safeBrowsingOn && !isVpnReady) AmberWarn else EmeraldText,
+                onRowClick = if (safeBrowsingOn && !isVpnReady) onRequestVpnPermission else null,
                 onCheckedChange = onToggleSafeBrowsing
             )
 

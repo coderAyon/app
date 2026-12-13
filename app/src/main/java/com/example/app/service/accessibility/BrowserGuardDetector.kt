@@ -108,6 +108,8 @@ object BrowserGuardDetector {
             packageName.lowercase().contains("browser")
     }
 
+    fun isSearchOnlyPackage(packageName: String?): Boolean = packageName in EXTRA_SEARCH_APPS
+
     fun isIncognitoContext(uiContext: ScreenUiContext): Boolean {
         val textMatch = uiContext.textsAndDescriptions.any { text ->
             val lower = text.lowercase()
@@ -126,7 +128,8 @@ object BrowserGuardDetector {
         policy: ChildDevicePolicy,
         dailyReelsCount: Int,
         nowMs: Long = System.currentTimeMillis(),
-        perAppReelsCount: Map<String, Int> = emptyMap()
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        isActivelyTyping: Boolean = false
     ): BrowserBlockDecision {
         if (!isBrowserOrSearchPackage(packageName)) {
             return BrowserBlockDecision(blocked = false)
@@ -315,16 +318,22 @@ object BrowserGuardDetector {
             if (adultFilteringActive && (rawText in inputSet || isQueryOrTitle || isCompactHeader)) {
                 val hasSearchQuery = QUERY_PARAM_REGEX.containsMatchIn(rawText) ||
                     rawText.contains("search?", ignoreCase = true)
-                val isDirectArticleUrl = isInputOrUrl && !hasSearchQuery && !rawText.trim().contains(' ')
+                val looksLikeWebUrl = (!isBreadcrumb && looksLikeUrlString(rawText)) || rawText.trim().contains('.')
+                val isDirectArticleUrl = looksLikeWebUrl && !hasSearchQuery && !rawText.trim().contains(' ')
                 val isSearchTitleOrQuery = SEARCH_TAB_TITLE_REGEX.containsMatchIn(rawText) ||
                     QUERY_PARAM_REGEX.containsMatchIn(rawText)
                 val lineHosts = if (isInputOrUrl || isBreadcrumb) extractNormalizedHosts(rawText) else emptyList()
                 val lineTrustedHost = lineHosts.any { AdultContentClassifier.isTrustedReferenceHost(it) }
+                val allowContextual = if (isActivelyTyping) {
+                    false
+                } else {
+                    (rawText in inputSet && !isDirectArticleUrl) ||
+                        isSearchTitleOrQuery ||
+                        (isSearchSurface && !isDirectArticleUrl && !isBreadcrumb && !lineTrustedHost)
+                }
                 val directTerm = AdultContentClassifier.findBlockedTerm(
                     text = rawText,
-                    allowContextualNsfw = (rawText in inputSet && !isDirectArticleUrl) ||
-                        isSearchTitleOrQuery ||
-                        (isSearchSurface && !isDirectArticleUrl && !isBreadcrumb && !lineTrustedHost),
+                    allowContextualNsfw = allowContextual,
                     hostIsTrustedReference = activeUrlIsTrustedReference || (isDirectArticleUrl && lineTrustedHost)
                 )
                 if (directTerm != null) {

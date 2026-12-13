@@ -229,4 +229,52 @@ class DnsPacketFilterTest {
         assertEquals(6, parsed!!.ipVersion)
         assertEquals("tiktok.com", parsed.queriedDomain)
     }
+
+    @Test
+    fun `builds SafeSearch A response, empty HTTPS NOERROR, and resets IPv6 DoH probes`() {
+        val questionBytes = encodeDnsQuestion("www.google.com")
+        val dnsPayload = ByteArray(12 + questionBytes.size).apply {
+            this[0] = 0x55
+            this[1] = 0x66
+            this[2] = 0x01
+            this[5] = 0x01
+            System.arraycopy(questionBytes, 0, this, 12, questionBytes.size)
+        }
+        assertEquals(DnsPacketFilter.DNS_TYPE_A, DnsPacketFilter.extractQuestionType(dnsPayload))
+
+        val safeIp = byteArrayOf(216.toByte(), 239.toByte(), 38.toByte(), 120.toByte())
+        val rewritten = DnsPacketFilter.buildAddressDnsPayload(dnsPayload, DnsPacketFilter.DNS_TYPE_A, listOf(safeIp))!!
+        assertEquals(0x55, rewritten[0].toInt() and 0xFF)
+        assertEquals(0x66, rewritten[1].toInt() and 0xFF)
+        assertEquals(1, rewritten[7].toInt() and 0xFF) // ANCOUNT = 1
+        assertEquals(0, rewritten[3].toInt() and 0x0F) // RCODE = NOERROR
+        assertEquals(safeIp.toList(), rewritten.takeLast(4))
+
+        val emptyHttps = DnsPacketFilter.buildEmptyNoErrorDnsPayload(dnsPayload)
+        assertEquals(0, emptyHttps[7].toInt() and 0xFF) // ANCOUNT = 0
+        assertEquals(0, emptyHttps[3].toInt() and 0x0F) // NOERROR
+
+        // IPv6 TCP SYN to port 443 -> IPv6 TCP RST+ACK
+        val synPacket = ByteArray(60).apply {
+            this[0] = 0x60.toByte()
+            this[5] = 20
+            this[6] = 6 // TCP
+            this[7] = 64
+            this[23] = 1
+            this[39] = 2
+            this[40] = 0xC0.toByte()
+            this[41] = 0x10
+            this[42] = 0x01
+            this[43] = 0xBB.toByte() // dstPort 443
+            this[53] = 0x02 // SYN
+        }
+        val rst = DnsPacketFilter.buildTcpResetForBlockedProbe(
+            packet = synPacket,
+            length = synPacket.size,
+            targetPorts = setOf(53, 443, 853)
+        )
+        assertNotNull(rst)
+        assertEquals(0x14, rst!![53].toInt() and 0xFF) // RST + ACK
+        assertEquals(443, ((rst[40].toInt() and 0xFF) shl 8) or (rst[41].toInt() and 0xFF))
+    }
 }

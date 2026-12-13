@@ -85,6 +85,13 @@ class SmartControlVpnService : VpnService() {
         val expiresAtElapsedMs: Long
     )
 
+    private data class CachedIpList(
+        val addresses: List<ByteArray>,
+        val expiresAtElapsedMs: Long
+    )
+
+    private val safeSearchIpCache = ConcurrentHashMap<String, CachedIpList>()
+
     inner class LocalBinder : Binder() {
         fun getService(): SmartControlVpnService = this@SmartControlVpnService
     }
@@ -307,14 +314,23 @@ class SmartControlVpnService : VpnService() {
         requestedDomains: Set<String>,
         blockAdultHeuristics: Boolean
     ) {
-        // Route ONLY virtual IPv4 DNS (10.111.222.2/32) through TUN so all app video/TCP/QUIC traffic
-        // flows directly over Wi-Fi/Mobile at full native speed without IPv6 unrouted tunnel stalls.
+        // Route IPv4 + IPv6 virtual DNS AND known public DNS/DoH resolvers through TUN so Chrome Secure DNS
+        // and carrier IPv6 DNS cannot bypass ShieldGuard SafeSearch and adult domain filtering.
         val builder = Builder()
             .setSession("ShieldGuard DNS & Web Shield")
             .setMtu(1500)
             .addAddress("10.111.222.1", 30)
             .addDnsServer(VIRTUAL_DNS_IP)
             .addRoute(VIRTUAL_DNS_IP, 32)
+            .addAddress(VIRTUAL_IPV6_CLIENT, 64)
+            .addDnsServer(VIRTUAL_DNS_IPV6)
+            .addRoute(VIRTUAL_DNS_IPV6, 128)
+        for (ip in BYPASS_RESOLVER_IPV4) {
+            runCatching { builder.addRoute(ip, 32) }
+        }
+        for (ip6 in BYPASS_RESOLVER_IPV6) {
+            runCatching { builder.addRoute(ip6, 128) }
+        }
 
         runCatching { builder.addDisallowedApplication(packageName) }
 
@@ -363,14 +379,21 @@ class SmartControlVpnService : VpnService() {
                     if (readBytes < 0) break
                     if (readBytes == 0) continue
 
-                    val tcpRst = DnsPacketFilter.buildTcpResetForBlockedProbe(buffer, readBytes)
+                    val tcpRst = DnsPacketFilter.buildTcpResetForBlockedProbe(
+                        packet = buffer,
+                        length = readBytes,
+                        targetPorts = setOf(53, 443, 853)
+                    )
                     if (tcpRst != null) {
                         writeToTun(tun, output, tcpRst)
                         continue
                     }
 
                     val parsed = DnsPacketFilter.parseUdpDnsQuery(buffer, readBytes) ?: continue
-                    if (DnsPacketFilter.matchesBlockedDomain(
+                    val normalizedHost = parsed.queriedDomain.trim().lowercase(Locale.ROOT).trimEnd('.')
+                    val blockedByDynamic = currentBlockAdultHeuristics &&
+                        dynamicBlockedDomains.any { d -> normalizedHost == d || normalizedHost.endsWith(".$d") }
+                    if (blockedByDynamic || DnsPacketFilter.matchesBlockedDomain(
                             queriedDomain = parsed.queriedDomain,
                             blockedDomains = currentBlockedDomains,
                             blockAdultHeuristics = currentBlockAdultHeuristics
@@ -406,6 +429,9 @@ class SmartControlVpnService : VpnService() {
     }
 
     private fun resolveDnsFast(parsed: ParsedDnsPacket): ByteArray? {
+        if (currentBlockAdultHeuristics) {
+            resolveSafeSearchOverride(parsed)?.let { return it }
+        }
         val nowElapsed = SystemClock.elapsedRealtime()
         val cacheKey = buildDnsCacheKey(parsed)
         if (cacheKey != null) {
@@ -513,18 +539,22 @@ class SmartControlVpnService : VpnService() {
         val ipv6LinkDns = linkDns.filterNot { it is Inet4Address || isVirtualOrLoopbackAddress(it) }
 
         if (currentBlockAdultHeuristics) {
-            // Route through family/SafeSearch upstream resolvers first when Safe Browsing is active
-            // so adult websites and explicit Google/Bing/DuckDuckGo results are blocked at the DNS layer.
+            // Route through SafeSearch-enforcing & adult-blocking family resolvers first when Safe Browsing is ON
+            // and never fall back to unfiltered carrier/public DNS that would leak adult results or images.
             if (ipv4LinkDns.isNotEmpty() || ipv6LinkDns.isEmpty()) {
-                runCatching { resolvers.add(InetAddress.getByName("1.1.1.3")) }
+                runCatching { resolvers.add(InetAddress.getByName("185.228.168.10")) } // CleanBrowsing Adult Filter
+                runCatching { resolvers.add(InetAddress.getByName("94.140.14.15")) }   // AdGuard Family
+                runCatching { resolvers.add(InetAddress.getByName("208.67.222.123")) } // OpenDNS FamilyShield
+                runCatching { resolvers.add(InetAddress.getByName("185.228.169.11")) }
+                runCatching { resolvers.add(InetAddress.getByName("1.1.1.3")) }        // Cloudflare Family
                 runCatching { resolvers.add(InetAddress.getByName("1.0.0.3")) }
-                runCatching { resolvers.add(InetAddress.getByName("94.140.14.15")) }
-                runCatching { resolvers.add(InetAddress.getByName("185.228.168.168")) }
             }
             if (ipv6LinkDns.isNotEmpty()) {
+                runCatching { resolvers.add(InetAddress.getByName("2a0d:2a00:1::2")) }
                 runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1113")) }
                 runCatching { resolvers.add(InetAddress.getByName("2606:4700:4700::1003")) }
             }
+            return resolvers.toList()
         }
 
         if (ipv4LinkDns.isNotEmpty()) {
@@ -557,6 +587,120 @@ class SmartControlVpnService : VpnService() {
             host == VIRTUAL_DNS_IPV6 ||
             host.startsWith("10.111.222.") ||
             host.startsWith("fd00:1:fd00:1:")
+    }
+
+    private fun resolveSafeSearchOverride(parsed: ParsedDnsPacket): ByteArray? {
+        val domain = parsed.queriedDomain.trim().lowercase(Locale.ROOT).trimEnd('.')
+        val safeTargetHost = when {
+            GOOGLE_SEARCH_DOMAIN_REGEX.matches(domain) -> "forcesafesearch.google.com"
+            BING_SEARCH_DOMAIN_REGEX.matches(domain) -> "strict.bing.com"
+            DUCKDUCKGO_DOMAIN_REGEX.matches(domain) -> "safe.duckduckgo.com"
+            YANDEX_SEARCH_DOMAIN_REGEX.matches(domain) -> "familysearch.yandex.com"
+            else -> return null
+        }
+        val qType = DnsPacketFilter.extractQuestionType(parsed.dnsPayload)
+        if (qType == DnsPacketFilter.DNS_TYPE_HTTPS || qType == DnsPacketFilter.DNS_TYPE_SVCB) {
+            // Force Chrome/browsers to use the rewritten A/AAAA SafeSearch VIP instead of HTTP/3 HTTPS hints.
+            return DnsPacketFilter.buildEmptyNoErrorDnsPayload(parsed.dnsPayload)
+        }
+        if (qType != DnsPacketFilter.DNS_TYPE_A && qType != DnsPacketFilter.DNS_TYPE_AAAA) {
+            return null
+        }
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val cacheKey = "safesearch:$safeTargetHost:$qType"
+        val cachedAddrs = safeSearchIpCache[cacheKey]?.takeIf { nowElapsed <= it.expiresAtElapsedMs }?.addresses
+        val resolvedAddrs = cachedAddrs ?: querySafeSearchTargetAddresses(safeTargetHost, qType).also { found ->
+            if (found.isNotEmpty()) {
+                safeSearchIpCache[cacheKey] = CachedIpList(found, nowElapsed + 300_000L)
+            }
+        }
+        if (resolvedAddrs.isNotEmpty()) {
+            DnsPacketFilter.buildAddressDnsPayload(parsed.dnsPayload, qType, resolvedAddrs)?.let { return it }
+        }
+        if (qType == DnsPacketFilter.DNS_TYPE_AAAA) {
+            // Avoid unfiltered IPv6 fallback if SafeSearch target only resolves on IPv4 on this network.
+            return DnsPacketFilter.buildEmptyNoErrorDnsPayload(parsed.dnsPayload)
+        }
+        return null
+    }
+
+    private fun querySafeSearchTargetAddresses(host: String, qType: Int): List<ByteArray> {
+        val wantIpv6 = qType == DnsPacketFilter.DNS_TYPE_AAAA
+        val queried = buildSingleQuestionDnsQuery(host, qType) ?: return emptyList()
+        val reply = forwardDnsUpstream(queried)
+        val parsedAddresses = if (reply != null) parseAnswerAddressesFromDns(reply, wantIpv6) else emptyList()
+        if (parsedAddresses.isNotEmpty()) return parsedAddresses
+        if (!wantIpv6 && host == "forcesafesearch.google.com") {
+            return listOf(byteArrayOf(216.toByte(), 239.toByte(), 38.toByte(), 120.toByte()))
+        }
+        return emptyList()
+    }
+
+    private fun buildSingleQuestionDnsQuery(domain: String, qType: Int): ByteArray? {
+        val labels = domain.split('.').filter { it.isNotBlank() }
+        if (labels.isEmpty()) return null
+        val qBytesLen = labels.sumOf { 1 + it.length } + 1 + 4
+        val packet = ByteArray(12 + qBytesLen)
+        packet[0] = 0x13
+        packet[1] = 0x37
+        packet[2] = 0x01 // RD=1
+        packet[5] = 0x01 // QDCOUNT=1
+        var idx = 12
+        for (label in labels) {
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            if (bytes.size > 63 || idx + 1 + bytes.size >= packet.size) return null
+            packet[idx++] = bytes.size.toByte()
+            System.arraycopy(bytes, 0, packet, idx, bytes.size)
+            idx += bytes.size
+        }
+        packet[idx++] = 0
+        packet[idx++] = ((qType ushr 8) and 0xFF).toByte()
+        packet[idx++] = (qType and 0xFF).toByte()
+        packet[idx++] = 0x00
+        packet[idx] = 0x01 // CLASS IN
+        return packet
+    }
+
+    private fun parseAnswerAddressesFromDns(dns: ByteArray, wantIpv6: Boolean): List<ByteArray> {
+        if (dns.size < 12) return emptyList()
+        val anCount = ((dns[6].toInt() and 0xFF) shl 8) or (dns[7].toInt() and 0xFF)
+        if (anCount <= 0) return emptyList()
+        var idx = skipDnsName(dns, 12)
+        if (idx < 0 || idx + 4 > dns.size) return emptyList()
+        idx += 4 // QTYPE + QCLASS
+
+        val targetType = if (wantIpv6) DnsPacketFilter.DNS_TYPE_AAAA else DnsPacketFilter.DNS_TYPE_A
+        val targetLen = if (wantIpv6) 16 else 4
+        val result = ArrayList<ByteArray>(2)
+        var parsed = 0
+        while (parsed < anCount && idx < dns.size) {
+            parsed++
+            idx = skipDnsName(dns, idx)
+            if (idx < 0 || idx + 10 > dns.size) break
+            val rrType = ((dns[idx].toInt() and 0xFF) shl 8) or (dns[idx + 1].toInt() and 0xFF)
+            val rdLen = ((dns[idx + 8].toInt() and 0xFF) shl 8) or (dns[idx + 9].toInt() and 0xFF)
+            idx += 10
+            if (idx + rdLen > dns.size) break
+            if (rrType == targetType && rdLen == targetLen) {
+                result.add(dns.copyOfRange(idx, idx + rdLen))
+            }
+            idx += rdLen
+        }
+        return result
+    }
+
+    private fun skipDnsName(dns: ByteArray, startIdx: Int): Int {
+        var idx = startIdx
+        var steps = 0
+        while (idx < dns.size && steps < 64) {
+            steps++
+            val len = dns[idx].toInt() and 0xFF
+            if (len == 0) return idx + 1
+            if ((len and 0xC0) != 0) return if (idx + 2 <= dns.size) idx + 2 else -1
+            idx += 1 + len
+        }
+        return -1
     }
 
     private fun forwardDnsUpstream(dnsQuery: ByteArray): ByteArray? {
@@ -619,6 +763,7 @@ class SmartControlVpnService : VpnService() {
         dnsChannel?.close()
         dnsChannel = null
         dnsResponseCache.clear()
+        safeSearchIpCache.clear()
         synchronized(activeUpstreamSockets) {
             activeUpstreamSockets.forEach { sock -> runCatching { sock.close() } }
             activeUpstreamSockets.clear()
@@ -710,7 +855,39 @@ class SmartControlVpnService : VpnService() {
         private const val ACTION_LOCAL_BIND = "com.example.app.vpn.LOCAL_BIND"
 
         private const val VIRTUAL_DNS_IP = "10.111.222.2"
+        private const val VIRTUAL_IPV6_CLIENT = "fd00:1:fd00:1::1"
         private const val VIRTUAL_DNS_IPV6 = "fd00:1:fd00:1::2"
+        private val BYPASS_RESOLVER_IPV4 = listOf(
+            "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112"
+        )
+        private val BYPASS_RESOLVER_IPV6 = listOf(
+            "2001:4860:4860::8888", "2001:4860:4860::8844",
+            "2606:4700:4700::1111", "2606:4700:4700::1001",
+            "2620:fe::fe", "2620:fe::9"
+        )
+        private val GOOGLE_SEARCH_DOMAIN_REGEX =
+            Regex("""^(?:(?:www|images|video|encrypted|m)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$""")
+        private val BING_SEARCH_DOMAIN_REGEX =
+            Regex("""^(?:(?:www|cn|m)\.)?bing\.com$""")
+        private val DUCKDUCKGO_DOMAIN_REGEX =
+            Regex("""^(?:(?:www|html|lite|m)\.)?duckduckgo\.com$""")
+        private val YANDEX_SEARCH_DOMAIN_REGEX =
+            Regex("""^(?:(?:www|m)\.)?yandex\.(?:com|ru)$""")
+        private val dynamicBlockedDomains = Collections.synchronizedSet(HashSet<String>())
+
+        fun blockAdultHostDynamically(host: String) {
+            val clean = com.example.app.domain.model.BlockedDomainsCatalog.normalizeDomain(host)
+            if (clean.isBlank()) return
+            dynamicBlockedDomains.add(clean)
+            activeServiceInstance?.let { service ->
+                service.dnsResponseCache.keys
+                    .filter { key ->
+                        val domainPart = key.substringBefore(':')
+                        domainPart == clean || domainPart.endsWith(".$clean")
+                    }
+                    .forEach { service.dnsResponseCache.remove(it) }
+            }
+        }
         private val LEGACY_CHANNEL_IDS = listOf(
             "shieldguard_vpn_channel",
             "system_net_sync_v2"

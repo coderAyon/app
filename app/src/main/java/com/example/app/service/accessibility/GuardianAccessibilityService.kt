@@ -152,6 +152,12 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastPipDismissElapsedMs: Long = 0L
 
+    @Volatile
+    private var lastSafeRedirectElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastSafeRedirectPkg: String = ""
+
     private val reelsAlertLock = Any()
 
     private val lastBrowserAlertAt = ConcurrentHashMap<String, Long>()
@@ -588,7 +594,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         lastBrowserScanElapsedMs = nowElapsed
                         val targetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
-                        checkBrowserGuardAsync(targetPkg, uiContext)
+                        checkBrowserGuardAsync(targetPkg, uiContext, isActivelyTyping = true)
                     }
                 }
             }
@@ -900,7 +906,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun checkBrowserGuardAsync(pkg: String, uiContext: ScreenUiContext) {
+    private fun checkBrowserGuardAsync(
+        pkg: String,
+        uiContext: ScreenUiContext,
+        isActivelyTyping: Boolean = false
+    ) {
         serviceScope.launch {
             val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
             if (!policy.protectionEnabled) return@launch
@@ -909,7 +919,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             val todayUsage = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val currentReels = todayUsage?.dailyReelsCount ?: 0
             val perAppCounts = todayUsage?.perAppReelsMap().orEmpty()
-            evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, perAppCounts, now)
+            evaluateBrowserPolicyAndBlock(pkg, uiContext, policy, currentReels, perAppCounts, now, isActivelyTyping)
         }
     }
 
@@ -919,7 +929,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         policy: com.example.app.domain.model.ChildDevicePolicy,
         currentReels: Int,
         perAppReelsCount: Map<String, Int>,
-        now: Long
+        now: Long,
+        isActivelyTyping: Boolean = false
     ) {
         val decision = BrowserGuardDetector.evaluate(
             packageName = pkg,
@@ -927,28 +938,68 @@ class GuardianAccessibilityService : AccessibilityService() {
             policy = policy,
             dailyReelsCount = currentReels,
             nowMs = now,
-            perAppReelsCount = perAppReelsCount
+            perAppReelsCount = perAppReelsCount,
+            isActivelyTyping = isActivelyTyping
         )
         if (!decision.blocked) return
 
-        mainHandler.post {
-            if (!container.preferences.isProtectionEnabled() ||
-                container.preferences.isContentOverrideActive() ||
-                container.policyEnforcementCoordinator.overlayLockManager.isShowing() ||
-                !isPackageInForegroundOrWindow(pkg)
-            ) {
-                return@post
+        if (decision.isAdultContent) {
+            if (!decision.matchedTarget.startsWith("search:", ignoreCase = true)) {
+                com.example.app.service.vpn.SmartControlVpnService.blockAdultHostDynamically(decision.matchedTarget)
             }
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
-                blockedTarget = decision.matchedTarget,
-                isAdultContent = decision.isAdultContent,
-                onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
-                onParentOverride = {
-                    container.policyEnforcementCoordinator.grantShortOverrideBypass()
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val withinCooldown = lastSafeRedirectPkg == pkg && (nowElapsed - lastSafeRedirectElapsedMs) < 1_400L
+            if (!withinCooldown) {
+                lastSafeRedirectPkg = pkg
+                lastSafeRedirectElapsedMs = nowElapsed
+                mainHandler.post {
+                    if (!container.preferences.isProtectionEnabled() ||
+                        container.preferences.isContentOverrideActive() ||
+                        !isPackageInForegroundOrWindow(pkg)
+                    ) {
+                        return@post
+                    }
+                    if (BrowserGuardDetector.isSearchOnlyPackage(pkg)) {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    } else {
+                        val safeIntent = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://www.google.com/?safe=active")
+                        ).apply {
+                            setPackage(pkg)
+                            putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, pkg)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        runCatching { startActivity(safeIntent) }
+                            .onFailure { performGlobalAction(GLOBAL_ACTION_BACK) }
+                    }
+                    Toast.makeText(
+                        applicationContext,
+                        "Blocked by Safe Browsing",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-            )
+            }
+        } else {
+            mainHandler.post {
+                if (!container.preferences.isProtectionEnabled() ||
+                    container.preferences.isContentOverrideActive() ||
+                    container.policyEnforcementCoordinator.overlayLockManager.isShowing() ||
+                    !isPackageInForegroundOrWindow(pkg)
+                ) {
+                    return@post
+                }
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
+                    blockedTarget = decision.matchedTarget,
+                    isAdultContent = decision.isAdultContent,
+                    onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                    onParentOverride = {
+                        container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                    }
+                )
+            }
         }
 
         val sanitizedTarget = if (decision.matchedTarget.startsWith("search:", ignoreCase = true)) {

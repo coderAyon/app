@@ -247,6 +247,19 @@ class BrowserGuardDetectorTest {
 
         // Unfamiliar multi-signal adult domain / page classification without hardcoding the brand
         assertTrue(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("free-desi-sex-videos.com"))
+        assertTrue(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("banglachoti.com"))
+        assertTrue(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("redgifs.com"))
+        assertTrue(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("literotica.com"))
         assertFalse(com.example.app.domain.model.BlockedDomainsCatalog.isAdultDomainHost("sussex.ac.uk"))
+
+        // While actively typing "breast", wait so "breast cancer" can be typed, whereas explicit "porn" blocks right away
+        val typingBreast = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar"),
+            textsAndDescriptions = listOf("breast"),
+            classNames = listOf("android.widget.EditText"),
+            inputOrUrlTexts = listOf("breast")
+        )
+        assertFalse(BrowserGuardDetector.evaluate("com.android.chrome", typingBreast, defaultPolicy, 0, isActivelyTyping = true).blocked)
+        assertTrue(BrowserGuardDetector.evaluate("com.android.chrome", typingBreast, defaultPolicy, 0, isActivelyTyping = false).blocked)
     }
 }

@@ -17,7 +17,13 @@ object DnsPacketFilter {
     private const val PROTOCOL_TCP = 6
     private const val PROTOCOL_UDP = 17
     private const val DNS_PORT = 53
+    private const val HTTPS_PORT = 443
     private const val DOT_PORT = 853
+
+    const val DNS_TYPE_A = 1
+    const val DNS_TYPE_AAAA = 28
+    const val DNS_TYPE_SVCB = 64
+    const val DNS_TYPE_HTTPS = 65
 
     fun parseUdpDnsQuery(packet: ByteArray, length: Int): ParsedDnsPacket? {
         if (length < 1) return null
@@ -189,6 +195,73 @@ object DnsPacketFilter {
         }
 
         return wrapDnsResponseInIpUdp(request, dnsResp)
+    }
+
+    fun extractQuestionType(dnsPayload: ByteArray): Int {
+        if (dnsPayload.size < 17) return 0
+        val qEnd = findQuestionSectionEnd(dnsPayload)
+        if (qEnd < 16 || qEnd > dnsPayload.size) return 0
+        val typeOffset = qEnd - 4
+        return ((dnsPayload[typeOffset].toInt() and 0xFF) shl 8) or (dnsPayload[typeOffset + 1].toInt() and 0xFF)
+    }
+
+    fun buildEmptyNoErrorDnsPayload(reqDns: ByteArray): ByteArray {
+        val qEnd = findQuestionSectionEnd(reqDns)
+        val dnsResp = ByteArray(qEnd.coerceAtLeast(12))
+        System.arraycopy(reqDns, 0, dnsResp, 0, dnsResp.size)
+        // QR=1, AA=0, RD copied, RA=1, RCODE=0 (NOERROR)
+        dnsResp[2] = (0x80 or (reqDns.getOrElse(2) { 0 }.toInt() and 0x01)).toByte()
+        dnsResp[3] = 0x80.toByte()
+        for (i in 6 until 12) {
+            dnsResp[i] = 0
+        }
+        return dnsResp
+    }
+
+    fun buildAddressDnsPayload(
+        reqDns: ByteArray,
+        qType: Int,
+        addresses: List<ByteArray>,
+        ttlSeconds: Int = 120
+    ): ByteArray? {
+        val expectedAddrLen = when (qType) {
+            DNS_TYPE_A -> 4
+            DNS_TYPE_AAAA -> 16
+            else -> return null
+        }
+        val validAddresses = addresses.filter { it.size == expectedAddrLen }
+        if (validAddresses.isEmpty()) return null
+        val qEnd = findQuestionSectionEnd(reqDns)
+        if (qEnd < 16) return null
+
+        val recordLen = 12 + expectedAddrLen
+        val out = ByteArray(qEnd + validAddresses.size * recordLen)
+        System.arraycopy(reqDns, 0, out, 0, qEnd)
+        out[2] = (0x80 or (reqDns[2].toInt() and 0x01)).toByte()
+        out[3] = 0x80.toByte()
+        out[4] = 0x00
+        out[5] = 0x01
+        out[6] = ((validAddresses.size ushr 8) and 0xFF).toByte()
+        out[7] = (validAddresses.size and 0xFF).toByte()
+        out[8] = 0x00
+        out[9] = 0x00
+        out[10] = 0x00
+        out[11] = 0x00
+
+        var cursor = qEnd
+        val buf = ByteBuffer.wrap(out)
+        buf.position(cursor)
+        for (addr in validAddresses) {
+            // Pointer to QNAME at offset 12 (0xC00C)
+            buf.putShort(0xC00C.toShort())
+            buf.putShort(qType.toShort())
+            buf.putShort(1.toShort()) // CLASS IN
+            buf.putInt(ttlSeconds)
+            buf.putShort(expectedAddrLen.toShort())
+            buf.put(addr)
+            cursor += recordLen
+        }
+        return out
     }
 
     fun wrapDnsResponseInIpUdp(request: ParsedDnsPacket, dnsResponse: ByteArray): ByteArray {
@@ -369,8 +442,18 @@ object DnsPacketFilter {
         targetPorts: Set<Int> = setOf(DNS_PORT, DOT_PORT)
     ): ByteArray? {
         if (length < 40) return null
-        val version = (packet[0].toInt() ushr 4) and 0x0F
-        if (version != 4) return null
+        return when ((packet[0].toInt() ushr 4) and 0x0F) {
+            4 -> buildIpv4TcpReset(packet, length, targetPorts)
+            6 -> buildIpv6TcpReset(packet, length, targetPorts)
+            else -> null
+        }
+    }
+
+    private fun buildIpv4TcpReset(
+        packet: ByteArray,
+        length: Int,
+        targetPorts: Set<Int>
+    ): ByteArray? {
         val ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
         if (ipHeaderLen < 20 || length < ipHeaderLen + 20) return null
         if ((packet[9].toInt() and 0xFF) != PROTOCOL_TCP) return null
@@ -414,18 +497,80 @@ object DnsPacketFilter {
         out[outTcp + 1] = (dstPort and 0xFF).toByte()
         out[outTcp + 2] = ((srcPort ushr 8) and 0xFF).toByte()
         out[outTcp + 3] = (srcPort and 0xFF).toByte()
-        // Seq = 0
         out[outTcp + 8] = ((ackNum ushr 24) and 0xFF).toByte()
         out[outTcp + 9] = ((ackNum ushr 16) and 0xFF).toByte()
         out[outTcp + 10] = ((ackNum ushr 8) and 0xFF).toByte()
         out[outTcp + 11] = (ackNum and 0xFF).toByte()
-        out[outTcp + 12] = 0x50.toByte() // data offset 5 words
-        out[outTcp + 13] = 0x14.toByte() // RST + ACK
+        out[outTcp + 12] = 0x50.toByte()
+        out[outTcp + 13] = 0x14.toByte()
         out[outTcp + 14] = 0x00
         out[outTcp + 15] = 0x00
 
         val srcIp = out.copyOfRange(12, 16)
         val dstIp = out.copyOfRange(16, 20)
+        val tcpSum = computeTransportChecksum(
+            protocol = PROTOCOL_TCP,
+            srcIp = srcIp,
+            dstIp = dstIp,
+            segment = out,
+            offset = outTcp,
+            length = 20,
+            checksumFieldOffset = 16
+        )
+        out[outTcp + 16] = ((tcpSum ushr 8) and 0xFF).toByte()
+        out[outTcp + 17] = (tcpSum and 0xFF).toByte()
+        return out
+    }
+
+    private fun buildIpv6TcpReset(
+        packet: ByteArray,
+        length: Int,
+        targetPorts: Set<Int>
+    ): ByteArray? {
+        if (length < 60) return null
+        if ((packet[6].toInt() and 0xFF) != PROTOCOL_TCP) return null
+
+        val tcpStart = 40
+        val flags = packet[tcpStart + 13].toInt() and 0xFF
+        val isSynOnly = (flags and 0x02) != 0 && (flags and 0x10) == 0 && (flags and 0x04) == 0
+        if (!isSynOnly) return null
+
+        val srcPort = ((packet[tcpStart].toInt() and 0xFF) shl 8) or (packet[tcpStart + 1].toInt() and 0xFF)
+        val dstPort = ((packet[tcpStart + 2].toInt() and 0xFF) shl 8) or (packet[tcpStart + 3].toInt() and 0xFF)
+        if (dstPort !in targetPorts) return null
+
+        val seqNum = ((packet[tcpStart + 4].toLong() and 0xFF) shl 24) or
+            ((packet[tcpStart + 5].toLong() and 0xFF) shl 16) or
+            ((packet[tcpStart + 6].toLong() and 0xFF) shl 8) or
+            (packet[tcpStart + 7].toLong() and 0xFF)
+        val ackNum = (seqNum + 1L) and 0xFFFF_FFFFL
+
+        val out = ByteArray(60)
+        val buf = ByteBuffer.wrap(out)
+        buf.put(0x60.toByte())
+        buf.put(0x00.toByte())
+        buf.putShort(0.toShort())
+        buf.putShort(20.toShort()) // TCP length
+        buf.put(PROTOCOL_TCP.toByte())
+        buf.put(64.toByte())
+        // Swapped src & dst 16-byte addresses
+        System.arraycopy(packet, 24, out, 8, 16)
+        System.arraycopy(packet, 8, out, 24, 16)
+
+        val outTcp = 40
+        out[outTcp] = ((dstPort ushr 8) and 0xFF).toByte()
+        out[outTcp + 1] = (dstPort and 0xFF).toByte()
+        out[outTcp + 2] = ((srcPort ushr 8) and 0xFF).toByte()
+        out[outTcp + 3] = (srcPort and 0xFF).toByte()
+        out[outTcp + 8] = ((ackNum ushr 24) and 0xFF).toByte()
+        out[outTcp + 9] = ((ackNum ushr 16) and 0xFF).toByte()
+        out[outTcp + 10] = ((ackNum ushr 8) and 0xFF).toByte()
+        out[outTcp + 11] = (ackNum and 0xFF).toByte()
+        out[outTcp + 12] = 0x50.toByte()
+        out[outTcp + 13] = 0x14.toByte()
+
+        val srcIp = out.copyOfRange(8, 24)
+        val dstIp = out.copyOfRange(24, 40)
         val tcpSum = computeTransportChecksum(
             protocol = PROTOCOL_TCP,
             srcIp = srcIp,

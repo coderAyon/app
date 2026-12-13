@@ -116,13 +116,13 @@ object AdultContentClassifier {
     private val SIGNAL_WEIGHTS: List<Pair<Regex, Int>> = listOf(
         Regex("""\b(?:hot|sexy|nude|naked|uncensored|leaked|mms|scandal|viral|private)\b""", RegexOption.IGNORE_CASE) to 35,
         Regex("""\b(?:sex|sexual|erotic|sensual|intimate|fetish|kinky|horny|adult)\b""", RegexOption.IGNORE_CASE) to 45,
-        Regex("""\b(?:girls?|women|bhabi|desi|stepmom|stepsis|milf|teen|teens)\b""", RegexOption.IGNORE_CASE) to 30,
-        Regex("""\b(?:videos?|clip|clips|pics|photos|images|gallery|webcam|cam|live|stream)\b""", RegexOption.IGNORE_CASE) to 25,
+        Regex("""\b(?:girls?|women|bhabi|desi|stepmom|stepsis|milf|teen|teens|story|stories|choti|comics?|manga)\b""", RegexOption.IGNORE_CASE) to 30,
+        Regex("""\b(?:videos?|clip|clips|pics|photos|images|gallery|webcam|cam|live|stream|links?)\b""", RegexOption.IGNORE_CASE) to 25,
         Regex("""\b(?:18\+|nsfw|xxx|r18|uncut|full\s+video|watch\s+free|free\s+hd)\b""", RegexOption.IGNORE_CASE) to 55
     )
 
     private val HIGH_ANCHOR_SIGNAL_REGEX = Regex(
-        """\b(?:sex|sexual|erotic|fetish|kinky|horny|adult|nude|naked|uncensored|nsfw|xxx|leaked|scandal)\b|\b18\+(?!\d)""",
+        """\b(?:sex|sexual|erotic|fetish|kinky|horny|adult|nude|naked|uncensored|nsfw|xxx|leaked|scandal|choti)\b|\b18\+(?!\d)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -130,7 +130,9 @@ object AdultContentClassifier {
         "sex", "sexy", "adult", "nude", "naked", "nsfw", "erotic", "fetish", "bdsm",
         "milf", "boob", "boobs", "tits", "pussy", "vagina", "penis", "clit", "clits",
         "dick", "cock", "camgirl", "cams", "webcam", "escort", "hentai", "choti",
-        "porno", "porn", "xxx", "xnxx", "xvideos", "xhamster", "onlyfans"
+        "porno", "porn", "xxx", "xnxx", "xvideos", "xhamster", "onlyfans",
+        "redgifs", "imagefap", "gelbooru", "danbooru", "e621", "coomer", "kemono",
+        "bunkr", "simpcity", "thothub", "literotica", "antarvasna", "kamukatha"
     )
 
     private val DOMAIN_STRONG_SUBSTRINGS = listOf(
@@ -138,7 +140,9 @@ object AdultContentClassifier {
         "chaturbate", "stripchat", "onlyfans", "fansly", "hentai", "rule34", "nhentai",
         "brazzers", "bangbros", "erome", "fapello", "hanime", "missav", "javhd",
         "vagina", "penis", "clitoris", "boobs", "fetish", "bdsm", "nsfw", "blowjob",
-        "handjob", "creampie", "camgirl", "striptease"
+        "handjob", "creampie", "camgirl", "striptease", "redgifs", "imagefap",
+        "gelbooru", "danbooru", "literotica", "antarvasna", "banglachoti", "choti",
+        "sexstor", "pornstory", "eroticstor", "kamukatha", "thothub", "simpcity"
     )
 
     private val SPACED_LETTERS_REGEX = Regex("""\b([a-z])(?:[\s._-]+([a-z])){2,7}\b""", RegexOption.IGNORE_CASE)

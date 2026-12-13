@@ -245,10 +245,10 @@ internal fun PersonalProtectionScreen(
             }
             item {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = SlateBorder)
-                Text("Optional permissions", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
+                Text("Recommended for Safe Search & Web", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
             }
             item {
-                PermissionOption("DNS Shield VPN", "Filters websites when DNS Shield is on.", Icons.Rounded.VpnLock, vpnReady, onVpn)
+                PermissionOption("DNS Shield VPN", "Enforces Safe Search & blocks adult websites/images.", Icons.Rounded.VpnLock, vpnReady, onVpn)
             }
             if (prayerReminders) item { PrayerReminderSetup() }
         }

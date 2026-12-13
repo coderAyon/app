@@ -493,6 +493,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             else change { it.copy(requirePinAfterBoot = enabled) }
                         },
                         onToggleBlockPowerMenu = { enabled -> change { it.copy(blockPowerMenu = enabled) } },
+                        isVpnReady = vpnReady,
+                        onRequestVpnPermission = { VpnService.prepare(context)?.let(::openSettings) },
                         onOpenParentTamperGuard = { settingsOpen = true },
                         onOpenSchedules = { schedulesOpen = true },
                         bottomContentPadding = bottomPadding
