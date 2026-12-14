@@ -257,4 +257,34 @@ class BrowserGuardRegressionTest {
         )
         assertFalse("StackOverflow technical 'xxx' placeholder must not trigger adult block", stackOverflowDecision.blocked)
     }
+
+    @Test
+    fun adultSearchQueryTriggersBlockWithoutBlockingCleanGooglePage() {
+        val adultSearchDecision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("porn videos - Google Search"),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf("https://www.google.com/search?q=porn+videos")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertTrue(adultSearchDecision.blocked)
+        assertTrue(adultSearchDecision.isAdultContent)
+
+        val cleanGoogleHome = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf("Google"),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf("https://www.google.com/")
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse(cleanGoogleHome.blocked)
+    }
 }

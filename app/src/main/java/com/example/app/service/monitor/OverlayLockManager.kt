@@ -92,7 +92,7 @@ class OverlayLockManager(
     var onPinBruteForceAttempt: ((Int) -> Unit)? = null
 
     fun isShowing(): Boolean = synchronized(stateLock) {
-        rootOverlayView != null || pendingMode != null
+        rootOverlayView?.isAttachedToWindow == true || pendingMode != null
     }
 
     fun currentMode(): LockOverlayMode? = synchronized(stateLock) {
@@ -285,24 +285,37 @@ class OverlayLockManager(
     fun showBrowserBlocked(
         blockedTarget: String,
         isAdultContent: Boolean,
+        navigateHome: Boolean = !isAdultContent,
         onReturnHome: () -> Unit,
         onParentOverride: () -> Unit
     ) {
         val cleanTarget = blockedTarget.take(64)
+        val isSearchTarget = blockedTarget.startsWith("search:", ignoreCase = true)
+        val subtitleText = when {
+            isAdultContent && isSearchTarget ->
+                "Search results for restricted content cannot be loaded while Safe Browsing is enabled."
+            isAdultContent ->
+                "\"$cleanTarget\" could not be loaded (Error 404) while Safe Browsing is enabled."
+            preferences.isPersonalUse() ->
+                "\"$cleanTarget\" is restricted under your Safe Web settings."
+            else ->
+                "\"$cleanTarget\" is restricted under your parent's web rules."
+        }
         showInternal(
             mode = LockOverlayMode.BROWSER_BLOCKED,
             targetKey = "BROWSER:$cleanTarget",
-            badgeText = if (isAdultContent) "SAFE BROWSING" else "WEBSITE RESTRICTED",
-            headline = if (isAdultContent) "Site Restricted" else "Site Blocked by Parent",
-            subtitle = if (isAdultContent) {
-                "Safe Browsing restricted \"$cleanTarget\". Ask your parent if you need help."
-            } else {
-                "\"$cleanTarget\" is restricted under your parent's web rules."
+            badgeText = if (isAdultContent) "ERROR 404 • SAFE BROWSING" else "WEBSITE RESTRICTED",
+            headline = when {
+                isAdultContent -> "404 · Page Unavailable"
+                preferences.isPersonalUse() -> "Site Blocked"
+                else -> "Site Blocked by Parent"
             },
+            subtitle = subtitleText,
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             expandPinByDefault = false,
-            returnHomeLabel = "Close & Return Home",
+            returnHomeLabel = if (isAdultContent && !navigateHome) "Go Back" else "Close & Return Home",
+            navigateHomeOnReturn = navigateHome,
             onReturnHome = onReturnHome,
             onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onParentOverride
@@ -389,6 +402,7 @@ class OverlayLockManager(
         bonusUnitIsMinutes: Boolean = false,
         expandPinByDefault: Boolean = false,
         returnHomeLabel: String = "Return to Home",
+        navigateHomeOnReturn: Boolean = true,
         targetKey: String = mode.name,
         onReturnHome: () -> Unit,
         onRequestBonusReels: (Int, String) -> Unit,
@@ -493,7 +507,9 @@ class OverlayLockManager(
                     onReturnHome = {
                         hideOverlay()
                         onReturnHome()
-                        navigateHomeFallback()
+                        if (navigateHomeOnReturn) {
+                            navigateHomeFallback()
+                        }
                     },
                     onRequestBonusReels = onRequestBonusReels,
                     onPinUnlocked = {

@@ -374,14 +374,23 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
 
             else -> {
                 val activePolicy = policy ?: return@AnimatedContent
+                val protectionActive = activePolicy.isEffectiveProtectionOn()
+                LaunchedEffect(activePolicy.childSetupComplete) {
+                    if (activePolicy.childSetupComplete && prefs.isPersonalUse() && !prefs.isChildSetupComplete()) {
+                        prefs.setChildSetupComplete(true)
+                    }
+                }
                 val nav = rememberDashboardPagerController()
                 val activeTab = nav.selectedTab
 
     var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var activeApp by remember { mutableStateOf("Idle") }
+    var activeApp by remember { mutableStateOf(if (protectionActive) "Idle" else "Protection Paused") }
     var batteryStatus by remember(context) {
-        mutableStateOf(GuardianForegroundService.readDeviceBatteryStatus(context))
+        mutableStateOf(
+            if (protectionActive) GuardianForegroundService.readDeviceBatteryStatus(context)
+            else -1 to false
+        )
     }
     var protectionNotice by remember { mutableStateOf<String?>(null) }
     var network by remember { mutableStateOf<List<AppNetworkStats>>(emptyList()) }
@@ -411,7 +420,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
         onPauseOrDispose { }
     }
-    DisposableEffect(context) {
+    DisposableEffect(context, protectionActive) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 intent.data?.schemeSpecificPart?.let(::invalidateLocalAppIcon)
@@ -425,20 +434,26 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        val batteryReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                batteryStatus = GuardianForegroundService.readDeviceBatteryStatus(context, intent)
+        val batteryReceiver = if (protectionActive) {
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    batteryStatus = GuardianForegroundService.readDeviceBatteryStatus(context, intent)
+                }
+            }.also { registered ->
+                ContextCompat.registerReceiver(
+                    context,
+                    registered,
+                    IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                    ContextCompat.RECEIVER_EXPORTED
+                )
             }
+        } else {
+            batteryStatus = -1 to false
+            null
         }
-        ContextCompat.registerReceiver(
-            context,
-            batteryReceiver,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-            ContextCompat.RECEIVER_EXPORTED
-        )
         onDispose {
             context.unregisterReceiver(receiver)
-            runCatching { context.unregisterReceiver(batteryReceiver) }
+            batteryReceiver?.let { registered -> runCatching { context.unregisterReceiver(registered) } }
         }
     }
     LaunchedEffect(db, inventoryRevision) {
@@ -447,7 +462,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             runCatching { container.usageStatsCollector.readInstalledAppInventory(forLocalDisplay = true) }
         }.getOrNull()?.let { inventory = it }
     }
-    LaunchedEffect(db) {
+    LaunchedEffect(db, protectionActive) {
+        todayKey = AppPreferences.todayDateKey()
+        if (!protectionActive) {
+            batteryStatus = -1 to false
+            activeApp = "Protection Paused"
+            return@LaunchedEffect
+        }
         while (true) {
             todayKey = AppPreferences.todayDateKey()
             batteryStatus = GuardianForegroundService.readDeviceBatteryStatus(context)
@@ -460,8 +481,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             delay(5_000)
         }
     }
-    LaunchedEffect(db, activeTab) {
-        if (activeTab != 3) return@LaunchedEffect
+    LaunchedEffect(db, activeTab, protectionActive) {
+        if (activeTab != 3 || !protectionActive) return@LaunchedEffect
         while (true) {
             withContext(Dispatchers.IO) {
                 runCatching { container.networkUsageCollector.collectTodayNetworkUsage() }
@@ -480,7 +501,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 batteryLevel = batteryStatus.first,
                 isCharging = batteryStatus.second,
                 activeAppName = activeApp
-            ),
+            ).sanitizeForPolicy(activePolicy),
             dailyReelsCount = daily?.dailyReelsCount ?: 0,
             perAppReelsCount = daily?.perAppReelsMap().orEmpty(),
             installedApps = inventory.apps, installedGamePackages = inventory.gamePackages, installedAppIcons = inventory.icons,
@@ -624,11 +645,19 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             saveReelsLimit(limit != null) { it.copy(perAppReelsLimits = it.perAppReelsLimits.withLimit(pkg, limit)) }
                         },
                         { pkg, limit ->
-                            if (limit != null) warnIfProtectionPaused("App Limit")
+                            if (limit != null) {
+                                warnIfProtectionPaused("App Limit")
+                                if (!accessibilityReady || !usageAccessReady || !overlayReady) {
+                                    settingsOpen = true
+                                }
+                            }
                             change { it.copy(perAppTimeLimitsMinutes = it.perAppTimeLimitsMinutes.withLimit(pkg, limit)) }
                         },
                         { pkg, blocked ->
-                            if (blocked) warnIfProtectionPaused("App Lock")
+                            if (blocked) {
+                                warnIfProtectionPaused("App Lock")
+                                if (!accessibilityReady || !overlayReady) settingsOpen = true
+                            }
                             change { it.copy(blockedPackages = it.blockedPackages.withItem(pkg, blocked)) }
                         },
                         bottomContentPadding = bottomPadding,

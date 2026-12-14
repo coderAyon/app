@@ -153,6 +153,21 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastPipDismissElapsedMs: Long = 0L
 
     @Volatile
+    private var lastReelsLimitCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastBrowserBackElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastBrowserBackPkg: String = ""
+
+    @Volatile
+    private var browserDismissSettleUntilElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastDismissedBrowserTarget: String = ""
+
+    @Volatile
     private var lastSafeRedirectElapsedMs: Long = 0L
 
     @Volatile
@@ -242,6 +257,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         val remaining = watch.limit.remainingMs(used)
                         if (remaining <= 0L) {
                             showAppTimeLimit(watch, canonical, AppPreferences.todayDateKey(now))
+                            waitMs = 1_500L
                         } else {
                             waitMs = remaining.coerceIn(1_000L, waitMs)
                         }
@@ -256,11 +272,22 @@ class GuardianAccessibilityService : AccessibilityService() {
         val appName = container.usageStatsCollector.resolveAppLabel(watch.packageName)
         val coordinator = container.policyEnforcementCoordinator
         withContext(Dispatchers.Main) {
-            if (foregroundPackage.value != watch.packageName || coordinator.overlayLockManager.isShowing()) return@withContext
-            val rootPkg = rootInActiveWindow?.packageName?.toString()
-            if (rootPkg != null && SocialAppCatalog.canonicalPackageFor(rootPkg) != canonical) return@withContext
-            stopMediaAndExitToHome(targetPackage = watch.packageName, sendBackFirst = true)
-            coordinator.overlayLockManager.showAppTimeLimitReached(
+            val lockManager = coordinator.overlayLockManager
+            if (lockManager.isMandatoryLockActive()) return@withContext
+            val fgCanonical = foregroundPackage.value.takeIf { it.isNotBlank() }
+                ?.let(SocialAppCatalog::canonicalPackageFor)
+                .orEmpty()
+            if (fgCanonical != canonical && !isPackageInForegroundOrWindow(watch.packageName)) {
+                return@withContext
+            }
+            val expectedKey = "$canonical:${watch.limit.minutes}:$dateKey"
+            val alreadyShowingThisTimeLock = lockManager.isOverlayAttached() &&
+                lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.APP_TIME_LIMIT_REACHED &&
+                lockManager.currentTargetKey() == expectedKey
+            if (!alreadyShowingThisTimeLock) {
+                stopMediaAndExitToHome(targetPackage = canonical, sendBackFirst = true)
+            }
+            lockManager.showAppTimeLimitReached(
                 appName = appName,
                 packageName = canonical,
                 limitMinutes = watch.limit.minutes,
@@ -362,7 +389,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             currentForegroundPackage = ""
             lastLivePresencePackage = ""
             lastLivePresenceName = ""
-            clearLiveForeground()
+            clearLiveForeground(resetToIdle = false)
             val currentOverlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
             if (currentOverlayMode != null &&
                 currentOverlayMode != com.example.app.service.monitor.LockOverlayMode.TAMPER_PIN_PROMPT
@@ -637,7 +664,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
 
                 val browserTargetPkg = if (BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)) eventPkg else activePkg
-                val reelsTargetPkg = eventPkg
+                val reelsTargetPkg = if (isReelsTrackingPackage(eventPkg)) eventPkg else activePkg
                 if (BrowserGuardDetector.isBrowserOrSearchPackage(browserTargetPkg)) {
                     if (nowElapsed - lastBrowserScanElapsedMs >= BROWSER_SCAN_THROTTLE_MS) {
                         lastBrowserScanElapsedMs = nowElapsed
@@ -645,6 +672,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         checkBrowserGuardAsync(browserTargetPkg, uiContext)
                     }
                 } else if (isReelsTrackingPackage(reelsTargetPkg)) {
+                    if (currentForegroundPackage.isBlank() && isPackageInForegroundOrWindow(reelsTargetPkg)) {
+                        currentForegroundPackage = reelsTargetPkg
+                    }
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
                         val eventSource = runCatching { event.source }.getOrNull()
@@ -665,8 +695,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
                                 nowElapsedMs = nowElapsed
-                            )
+                            ) || (reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed) &&
+                                nowElapsed - lastReelsLimitCheckElapsedMs >= 450L)
                         ) {
+                            lastReelsLimitCheckElapsedMs = nowElapsed
                             checkReelsLimitReachedAsync(reelsTargetPkg)
                         }
                     }
@@ -677,6 +709,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (protectionPaused) return
                 val activePkg = eventPkg
                 if (!isReelsTrackingPackage(activePkg)) return
+                if (currentForegroundPackage.isBlank() && isPackageInForegroundOrWindow(activePkg)) {
+                    currentForegroundPackage = activePkg
+                }
                 val personalUse = prefs.isPersonalUse()
                 if (personalUse && (
                     SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) != SocialAppCatalog.canonicalPackageFor(activePkg) ||
@@ -708,6 +743,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                 )
                 if (shouldCount) {
                     recordReelWatchedAndEnforce(activePkg, nowElapsed)
+                } else if (reelsDetector.isRecentlyInShortFormContext(activePkg, nowElapsed) &&
+                    nowElapsed - lastReelsLimitCheckElapsedMs >= 350L
+                ) {
+                    lastReelsLimitCheckElapsedMs = nowElapsed
+                    checkReelsLimitReachedAsync(activePkg)
                 }
             }
 
@@ -778,16 +818,16 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
-            if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
+            if ((pkg in blockedSet || canonicalPkg in blockedSet) && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
-                    val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-                    if (currentForegroundPackage != pkg && activeRootPkg != pkg) return@post
+                    if (!isPackageInForegroundOrWindow(pkg)) return@post
                     if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
                     stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
-                        targetPackage = SocialAppCatalog.canonicalPackageFor(pkg),
+                        targetPackage = canonicalPkg,
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                         onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
                         onRequestBonusReels = { customAmount, customReason ->
@@ -809,6 +849,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             if (isSettingsOrPlay) return@launch
+
+            if (enforceExceededTimeLimitIfNeeded(policy, pkg, now)) return@launch
 
             if (BrowserGuardDetector.isBrowserOrSearchPackage(pkg) &&
                 !container.preferences.isContentOverrideActive()
@@ -859,7 +901,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
             val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
-            if (pkg in blockedSet && !container.preferences.isContentOverrideActive()) {
+            val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
+            if ((pkg in blockedSet || canonicalPkg in blockedSet) && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
                 mainHandler.post {
                     if (!isPackageInForegroundOrWindow(pkg)) return@post
@@ -867,7 +910,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
                     container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
                         appName = appName,
-                        targetPackage = SocialAppCatalog.canonicalPackageFor(pkg),
+                        targetPackage = canonicalPkg,
                         studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
                         onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
                         onRequestBonusReels = { customAmount, customReason ->
@@ -887,15 +930,57 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 return@launch
             }
+            if (!AntiTamperDetector.isSettingsOrInstallerPackage(pkg) &&
+                !AntiTamperDetector.isPlayStorePackage(pkg)
+            ) {
+                if (enforceExceededTimeLimitIfNeeded(policy, pkg, now)) return@launch
+                if (isReelsTrackingPackage(pkg) &&
+                    !container.preferences.isContentOverrideActive() &&
+                    reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime())
+                ) {
+                    val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+                    val totalReels = today?.dailyReelsCount ?: 0
+                    val perAppMap = today?.perAppReelsMap().orEmpty()
+                    if (policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap)) {
+                        val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
+                        val effectiveCount = policy.currentReelsCountForApp(pkg, totalReels, perAppMap)
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
+                        return@launch
+                    }
+                }
+            }
             evictBlockedPipIfOpen(policy, now)
         }
     }
 
+    private suspend fun enforceExceededTimeLimitIfNeeded(
+        policy: com.example.app.domain.model.ChildDevicePolicy,
+        pkg: String,
+        now: Long
+    ): Boolean {
+        val prefs = container.preferences
+        if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive()) return false
+        val limit = policy.dailyAppTimeLimit(pkg) ?: return false
+        if (!limit.appliesAt(now)) return false
+        val collector = container.usageStatsCollector
+        if (!collector.hasUsageAccessPermission()) return false
+        val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+        val used = collector.collectTodayScreenTime(now).packageUsageMs[canonical] ?: 0L
+        if (limit.remainingMs(used) > 0L) return false
+        showAppTimeLimit(AppTimeWatch(policy.childDeviceId, pkg, limit), canonical, AppPreferences.todayDateKey(now))
+        return true
+    }
+
     private fun isPackageInForegroundOrWindow(targetPkg: String): Boolean {
         if (targetPkg.isBlank()) return false
-        if (currentForegroundPackage == targetPkg) return true
+        val targetCanonical = SocialAppCatalog.canonicalPackageFor(targetPkg)
+        fun matchesPackage(candidate: String): Boolean {
+            if (candidate.isBlank()) return false
+            return candidate == targetPkg || SocialAppCatalog.canonicalPackageFor(candidate) == targetCanonical
+        }
+        if (matchesPackage(currentForegroundPackage)) return true
         val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
-        if (activeRootPkg == targetPkg) return true
+        if (matchesPackage(activeRootPkg)) return true
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val appWindows = runCatching { windows }.getOrNull().orEmpty()
         for (win in appWindows) {
@@ -905,7 +990,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 @Suppress("DEPRECATION")
                 runCatching { root.recycle() }
             }
-            if (winPkg == targetPkg) return true
+            if (matchesPackage(winPkg)) return true
         }
         return false
     }
@@ -951,40 +1036,40 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!decision.blocked) return
 
         if (decision.isAdultContent) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed < browserDismissSettleUntilElapsedMs && decision.matchedTarget == lastDismissedBrowserTarget) {
+                return
+            }
             if (!decision.matchedTarget.startsWith("search:", ignoreCase = true)) {
                 com.example.app.service.vpn.SmartControlVpnService.blockAdultHostDynamically(decision.matchedTarget)
             }
-            val nowElapsed = SystemClock.elapsedRealtime()
-            val withinCooldown = lastSafeRedirectPkg == pkg && (nowElapsed - lastSafeRedirectElapsedMs) < 1_400L
-            if (!withinCooldown) {
-                lastSafeRedirectPkg = pkg
-                lastSafeRedirectElapsedMs = nowElapsed
-                mainHandler.post {
-                    if (!container.preferences.isProtectionEnabled() ||
-                        container.preferences.isContentOverrideActive() ||
-                        !isPackageInForegroundOrWindow(pkg)
-                    ) {
-                        return@post
-                    }
-                    if (BrowserGuardDetector.isSearchOnlyPackage(pkg)) {
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    } else {
-                        val safeIntent = android.content.Intent(
-                            android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://www.google.com/?safe=active")
-                        ).apply {
-                            setPackage(pkg)
-                            putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, pkg)
-                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            mainHandler.post {
+                if (!container.preferences.isProtectionEnabled() ||
+                    container.preferences.isContentOverrideActive() ||
+                    !isPackageInForegroundOrWindow(pkg)
+                ) {
+                    return@post
+                }
+                if (!isActivelyTyping && (lastBrowserBackPkg != pkg || nowElapsed - lastBrowserBackElapsedMs >= 1_200L)) {
+                    lastBrowserBackPkg = pkg
+                    lastBrowserBackElapsedMs = nowElapsed
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+                val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+                if (!lockManager.isShowing() || lockManager.currentMode() != com.example.app.service.monitor.LockOverlayMode.BROWSER_BLOCKED) {
+                    lockManager.showBrowserBlocked(
+                        blockedTarget = decision.matchedTarget,
+                        isAdultContent = true,
+                        navigateHome = false,
+                        onReturnHome = {
+                            lastDismissedBrowserTarget = decision.matchedTarget
+                            browserDismissSettleUntilElapsedMs = SystemClock.elapsedRealtime() + 900L
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        },
+                        onParentOverride = {
+                            container.policyEnforcementCoordinator.grantShortOverrideBypass()
                         }
-                        runCatching { startActivity(safeIntent) }
-                            .onFailure { performGlobalAction(GLOBAL_ACTION_BACK) }
-                    }
-                    Toast.makeText(
-                        applicationContext,
-                        "Blocked by Safe Browsing",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    )
                 }
             }
         } else {
@@ -1464,7 +1549,17 @@ class GuardianAccessibilityService : AccessibilityService() {
             if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
-            if (sourcePkg.isNotBlank() && currentForegroundPackage.isNotBlank() && currentForegroundPackage != sourcePkg) {
+            val canonicalSource = sourcePkg.takeIf { it.isNotBlank() }
+                ?.let(SocialAppCatalog::canonicalPackageFor)
+                .orEmpty()
+            val canonicalFg = currentForegroundPackage.takeIf { it.isNotBlank() }
+                ?.let(SocialAppCatalog::canonicalPackageFor)
+                .orEmpty()
+            if (canonicalSource.isNotBlank() &&
+                canonicalFg.isNotBlank() &&
+                canonicalFg != canonicalSource &&
+                !isPackageInForegroundOrWindow(sourcePkg)
+            ) {
                 return@launch
             }
 
@@ -1675,11 +1770,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             ""
         }
         mainHandler.post {
-            val activeRootPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-            val canActivelyEvict = canonicalPkg.isNotBlank() &&
-                (currentForegroundPackage == canonicalPkg ||
-                    SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) == canonicalPkg ||
-                    SocialAppCatalog.canonicalPackageFor(activeRootPkg) == canonicalPkg)
+            val canActivelyEvict = canonicalPkg.isNotBlank() && isPackageInForegroundOrWindow(canonicalPkg)
             if (canActivelyEvict) {
                 stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
             }

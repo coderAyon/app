@@ -169,7 +169,11 @@ class GuardianForegroundService : Service() {
             val policy = container.policyDao.getPolicy()?.toDomain()
             val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey())
             if (policy != null) {
-                container.policyEnforcementCoordinator.applyPolicy(policy, today?.dailyReelsCount ?: 0)
+                container.policyEnforcementCoordinator.applyPolicy(
+                    policy,
+                    today?.dailyReelsCount ?: 0,
+                    today?.perAppReelsMap().orEmpty()
+                )
             } else {
                 container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
             }
@@ -265,7 +269,7 @@ class GuardianForegroundService : Service() {
         }
         unregisterScreenReceiver()
         unregisterPackageChangeReceiver()
-        GuardianAccessibilityService.clearLiveForeground()
+        GuardianAccessibilityService.clearLiveForeground(resetToIdle = false)
         if (childId.isNotBlank() && !container.preferences.isPersonalUse()) {
             container.presenceManager.setProtectionPausedOffline(childId)
         }

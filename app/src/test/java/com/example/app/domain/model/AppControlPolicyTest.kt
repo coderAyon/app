@@ -151,4 +151,29 @@ class AppControlPolicyTest {
         assertTrue(ig in allSocialPolicy.effectiveInternetBlockedPackages())
         assertTrue("instagram.com" in allSocialPolicy.effectiveBlockedDomains())
     }
+
+    @Test
+    fun personalAndRemoteAppLimitsEnforceReelsAndMinuteCapsOnAliases() {
+        val ig = "com.instagram.android"
+        val fb = "com.facebook.katana"
+        val messenger = "com.facebook.orca"
+        val policy = ChildDevicePolicy(
+            parentId = "personal",
+            childSetupComplete = true,
+            protectionEnabled = true,
+            reelsLimit = 30,
+            perAppReelsLimits = mapOf(ig to 10),
+            perAppTimeLimitsMinutes = mapOf(messenger to 5)
+        )
+
+        assertTrue(policy.isReelsLimitExceededForApp("com.instagram.lite", 10, mapOf(ig to 10)))
+        assertFalse(policy.isReelsLimitExceededForApp("com.facebook.lite", 10, mapOf(ig to 10, fb to 6)))
+        assertTrue(policy.isReelsLimitExceededForApp("com.facebook.lite", 30, mapOf(fb to 12)))
+
+        val timeLimit = requireNotNull(policy.dailyAppTimeLimit("com.facebook.mlite"))
+        assertEquals(0L, timeLimit.remainingMs(5 * 60_000L))
+        assertEquals(-60_000L, timeLimit.remainingMs(6 * 60_000L))
+        assertTrue(timeLimit.remainingMs(6 * 60_000L) <= 0L)
+        assertTrue(timeLimit.appliesAt(System.currentTimeMillis()))
+    }
 }

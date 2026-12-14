@@ -107,4 +107,28 @@ class ProtectionPausedTelemetryTest {
         assertTrue(activePresence.isCharging)
         assertEquals("YouTube", activePresence.activeAppName)
     }
+
+    @Test
+    fun personalPolicyPresenceSanitizationClearsBatteryEvenWhenDeviceActive() {
+        val livePresence = ChildPresence(
+            online = true,
+            lastSeen = 999_000L,
+            batteryLevel = 44,
+            isCharging = true,
+            activeAppPackage = "com.instagram.android",
+            activeAppName = "Instagram"
+        )
+        val personalPaused = ChildDevicePolicy(
+            childDeviceId = "PERSONAL-1",
+            parentId = "personal",
+            childSetupComplete = true,
+            protectionEnabled = false
+        )
+        val sanitized = livePresence.sanitizeForPolicy(personalPaused)
+        assertFalse(sanitized.online)
+        assertEquals(-1, sanitized.batteryLevel)
+        assertFalse(sanitized.isCharging)
+        assertEquals("", sanitized.activeAppPackage)
+        assertEquals("Protection Paused", sanitized.activeAppName)
+    }
 }
