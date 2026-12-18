@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -60,14 +61,11 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var seenSessionResetSeq: Long = sessionResetSeq.get()
 
     private val foregroundPackage = MutableStateFlow("")
-    @Volatile
-    private var foregroundChangedAt = 0L
     private var currentForegroundPackage: String
         get() = foregroundPackage.value
         set(value) {
             if (foregroundPackage.value != value) {
                 reelsDetector.clearContextIfPackageChanged(value.ifBlank { packageName })
-                foregroundChangedAt = SystemClock.elapsedRealtime()
                 foregroundPackage.value = value
             }
         }
@@ -87,7 +85,11 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var pendingTamperRescanRunnable: Runnable? = null
 
+    @Volatile
+    private var pendingReelsRescanRunnable: Runnable? = null
+
     private var timeLimitWatchJob: Job? = null
+    private var reelsPolicyWatchJob: Job? = null
     private var personalUsageCounterJob: Job? = null
     private var personalUsageCounter: PersonalUsageCounter? = null
 
@@ -188,6 +190,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         startAppTimeLimitWatch()
+        startReelsPolicyWatch()
         if (personalUsageCounterJob?.isActive != true) {
             val counter = PersonalUsageCounter(this, container)
             personalUsageCounter = counter
@@ -196,8 +199,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
         val prefs = container.preferences
-        if (prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value && prefs.isProtectionEnabled()) {
-            refreshPersonalCounterForeground()
+        if (prefs.isLocalProtectionDevice() && prefs.isChildSetupComplete() && prefs.isProtectionEnabled()) {
+            refreshForegroundPackageFromWindows()
         }
         com.example.app.service.monitor.GuardianForegroundService.clearAllAppNotifications(applicationContext)
         if (prefs.isLocalProtectionDevice()) {
@@ -216,6 +219,108 @@ class GuardianAccessibilityService : AccessibilityService() {
                     runCatching { com.example.app.service.monitor.GuardianForegroundService.start(applicationContext) }
                     if (container.policyEnforcementCoordinator.isBootPinLockPending()) {
                         container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeededWithoutPolicy()
+                    }
+                }
+            }
+        }
+    }
+
+    private data class ActivePolicySnapshot(
+        val policy: com.example.app.domain.model.ChildDevicePolicy,
+        val role: AppRole,
+        val usageDao: com.example.app.data.local.DailyUsageDao
+    )
+
+    private suspend fun loadActiveLocalPolicySnapshot(): ActivePolicySnapshot? {
+        val prefs = container.preferences
+        val role = prefs.getRole()
+        val db = container.database
+        if (!prefs.isLocalProtectionDevice() || !prefs.isChildSetupComplete() || !prefs.isProtectionEnabled()) {
+            return null
+        }
+        val expectedParentId = if (role == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+        val policy = db.policyDao().getPolicy()?.toDomain() ?: return null
+        if (prefs.getRole() != role || policy.parentId != expectedParentId || !policy.isEffectiveProtectionOn()) {
+            return null
+        }
+        return ActivePolicySnapshot(
+            policy = policy,
+            role = role,
+            usageDao = db.dailyUsageDao()
+        )
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun startReelsPolicyWatch() {
+        reelsPolicyWatchJob?.cancel()
+        reelsPolicyWatchJob = serviceScope.launch {
+            val prefs = container.preferences
+            val todayKeyFlow = flow {
+                var current = AppPreferences.todayDateKey()
+                emit(current)
+                while (true) {
+                    delay(30_000L)
+                    val next = AppPreferences.todayDateKey()
+                    if (next != current) {
+                        current = next
+                        emit(next)
+                    }
+                }
+            }
+            combine(prefs.roleFlow, prefs.childPairedFlow) { role, paired ->
+                role to paired
+            }.distinctUntilChanged().flatMapLatest { (role, paired) ->
+                val db = container.database
+                combine(
+                    db.policyDao().observePolicy(),
+                    todayKeyFlow.flatMapLatest { dateKey -> db.dailyUsageDao().observeByDate(dateKey) }
+                ) { entity, usage ->
+                    Triple(role, paired, entity?.toDomain() to usage)
+                }
+            }.collectLatest { (role, paired, policyAndUsage) ->
+                val (policy, todayUsage) = policyAndUsage
+                if (policy == null) return@collectLatest
+                val expectedParentId = if (role == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+                val localReady = when (role) {
+                    AppRole.PERSONAL -> prefs.isChildSetupComplete() && prefs.isProtectionEnabled()
+                    AppRole.CHILD -> paired && prefs.isChildSetupComplete() && prefs.isProtectionEnabled()
+                    else -> false
+                }
+                if (!localReady || prefs.getRole() != role || policy.parentId != expectedParentId) {
+                    return@collectLatest
+                }
+                if (!policy.isEffectiveProtectionOn() || prefs.isContentOverrideActive()) {
+                    return@collectLatest
+                }
+                val totalCount = todayUsage?.dailyReelsCount ?: 0
+                val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
+                withContext(Dispatchers.Main) {
+                    val targetPkg = currentForegroundPackage.ifBlank {
+                        refreshForegroundPackageFromWindows().orEmpty()
+                    }
+                    if (targetPkg.isBlank() || !isReelsTrackingPackage(targetPkg)) return@withContext
+                    if (!isPackageInForegroundOrWindow(targetPkg)) return@withContext
+                    if (!policy.isReelsLimitExceededForApp(targetPkg, totalCount, perAppMap)) return@withContext
+
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val confirmedShortForm = if (reelsDetector.isRecentlyInShortFormContext(targetPkg, nowElapsed)) {
+                        true
+                    } else {
+                        val root = runCatching { rootInActiveWindow }.getOrNull()
+                        try {
+                            val uiContext = extractReelsUiContext(targetPkg = targetPkg, root = root)
+                            reelsDetector.updateConfirmedContext(targetPkg, uiContext, nowElapsed)
+                        } finally {
+                            if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                @Suppress("DEPRECATION")
+                                runCatching { root.recycle() }
+                            }
+                        }
+                    }
+                    if (confirmedShortForm) {
+                        val effectiveLimit = policy.effectiveReelsLimitForPackage(targetPkg)
+                        val effectiveCount = policy.currentReelsCountForApp(targetPkg, totalCount, perAppMap)
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, targetPkg)
                     }
                 }
             }
@@ -323,11 +428,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (!isChildMonitoringRole && !isTamperProtected) return
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            prefs.isPersonalUse() && prefs.isProtectionEnabled() &&
+            isChildMonitoringRole &&
+            prefs.isProtectionEnabled() &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
-                event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0)
+                event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0) &&
+            !container.policyEnforcementCoordinator.overlayLockManager.isShowing()
         ) {
-            refreshPersonalCounterForeground()
+            val focusedPkg = refreshForegroundPackageFromWindows()
+            if (focusedPkg != null && !prefs.isContentOverrideActive() && isReelsTrackingPackage(focusedPkg)) {
+                scheduleDelayedReelsRescan(focusedPkg, 180L)
+            }
         }
         val fallbackRoot = if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             event.packageName.isNullOrBlank()
@@ -386,6 +496,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             pendingIdlePresenceJob = null
             trailingReelSyncJob?.cancel()
             trailingReelSyncJob = null
+            pendingReelsRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingReelsRescanRunnable = null
             currentForegroundPackage = ""
             lastLivePresencePackage = ""
             lastLivePresenceName = ""
@@ -478,26 +590,32 @@ class GuardianAccessibilityService : AccessibilityService() {
                         lastShieldGuardContextElapsedMs = 0L
                     }
                 }
-                val uiContext = extractCombinedUiContext(
-                    event = event,
-                    includeAllWindows = true,
-                    isBrowserContext = BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg),
-                    isTamperSurface = isTamperSurface
-                )
-                val reelsUiContext = if (isReelsTrackingPackage(eventPkg)) {
-                    extractReelsUiContext(
-                        targetPkg = eventPkg,
-                        root = rootInActiveWindow,
-                        eventSource = runCatching { event.source }.getOrNull(),
-                        eventClassName = event.className?.toString()
-                    )
+                val isBrowser = BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
+                val isReelsPkg = isReelsTrackingPackage(eventPkg)
+                if (isReelsPkg) {
+                    lastReelsScanElapsedMs = 0L
+                }
+                val reelsUiContext = if (isReelsPkg) {
+                    extractReelsUiContextForEvent(eventPkg, event)
                 } else {
-                    uiContext
+                    null
+                }
+                val uiContext = if (reelsUiContext != null && !isTamperSurface && !isBrowser) {
+                    reelsUiContext
+                } else {
+                    extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = true,
+                        isBrowserContext = isBrowser,
+                        isTamperSurface = isTamperSurface
+                    )
                 }
                 trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
-                handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed, reelsUiContext)
+                handleWindowOrContentCheck(eventPkg, uiContext, nowElapsed, reelsUiContext ?: uiContext)
                 if (isTamperSurface && !isLauncher) {
                     scheduleDelayedTamperRescan(eventPkg)
+                } else if (isReelsPkg && !prefs.isContentOverrideActive()) {
+                    scheduleDelayedReelsRescan(eventPkg, 280L)
                 }
             }
 
@@ -606,9 +724,19 @@ class GuardianAccessibilityService : AccessibilityService() {
                         val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isBrowserContext = true)
                         checkBrowserGuardAsync(activePkg, uiContext)
                     }
-                } else if (!protectionPaused && SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
-                    // Catch taps on PiP mini-window Next/Pause/Play controls for blocked or limit-exceeded apps
-                    handlePipControlInteractionAsync(nowElapsed, eventPkg)
+                } else if (!protectionPaused) {
+                    if (SocialAppCatalog.isShortFormCapablePackage(eventPkg)) {
+                        // Catch taps on PiP mini-window Next/Pause/Play controls for blocked or limit-exceeded apps
+                        handlePipControlInteractionAsync(nowElapsed, eventPkg)
+                    }
+                    val clickTargetPkg = when {
+                        isReelsTrackingPackage(eventPkg) -> eventPkg
+                        isReelsTrackingPackage(activePkg) -> activePkg
+                        else -> ""
+                    }
+                    if (clickTargetPkg.isNotBlank() && !prefs.isContentOverrideActive()) {
+                        scheduleDelayedReelsRescan(clickTargetPkg, 320L)
+                    }
                 }
             }
 
@@ -672,35 +800,34 @@ class GuardianAccessibilityService : AccessibilityService() {
                         checkBrowserGuardAsync(browserTargetPkg, uiContext)
                     }
                 } else if (isReelsTrackingPackage(reelsTargetPkg)) {
-                    if (currentForegroundPackage.isBlank() && isPackageInForegroundOrWindow(reelsTargetPkg)) {
+                    if ((currentForegroundPackage.isBlank() ||
+                            SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) != SocialAppCatalog.canonicalPackageFor(reelsTargetPkg)) &&
+                        isFocusedApplicationWindow(reelsTargetPkg)
+                    ) {
                         currentForegroundPackage = reelsTargetPkg
                     }
                     if (nowElapsed - lastReelsScanElapsedMs >= CONTENT_SCAN_THROTTLE_MS) {
                         lastReelsScanElapsedMs = nowElapsed
-                        val eventSource = runCatching { event.source }.getOrNull()
-                        val uiContext = extractReelsUiContext(
-                            targetPkg = reelsTargetPkg,
-                            root = rootInActiveWindow,
-                            eventSource = eventSource,
-                            eventClassName = event.className?.toString()
-                        )
-                        if (!prefs.isPersonalUse() && reelsDetector.checkContentAdvanceAndShouldCount(
+                        val uiContext = extractReelsUiContextForEvent(reelsTargetPkg, event)
+                        val wasRecentlyShort = reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
+                        if (reelsDetector.checkContentAdvanceAndShouldCount(
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
                                 nowElapsedMs = nowElapsed
                             )
                         ) {
                             recordReelWatchedAndEnforce(reelsTargetPkg, nowElapsed)
-                        } else if (reelsDetector.updateConfirmedContext(
-                                packageName = reelsTargetPkg,
-                                uiContext = uiContext,
-                                nowElapsedMs = nowElapsed
-                            ) || (reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed) &&
-                                nowElapsed - lastReelsLimitCheckElapsedMs >= 450L)
-                        ) {
-                            lastReelsLimitCheckElapsedMs = nowElapsed
-                            checkReelsLimitReachedAsync(reelsTargetPkg)
+                        } else {
+                            val isNowShort = reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
+                            if (isNowShort && (!wasRecentlyShort || nowElapsed - lastReelsLimitCheckElapsedMs >= 350L)) {
+                                lastReelsLimitCheckElapsedMs = nowElapsed
+                                checkReelsLimitReachedAsync(reelsTargetPkg)
+                            }
                         }
+                    } else if (!prefs.isContentOverrideActive() &&
+                        !reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
+                    ) {
+                        scheduleDelayedReelsRescan(reelsTargetPkg, 240L)
                     }
                 }
             }
@@ -709,23 +836,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (protectionPaused) return
                 val activePkg = eventPkg
                 if (!isReelsTrackingPackage(activePkg)) return
-                if (currentForegroundPackage.isBlank() && isPackageInForegroundOrWindow(activePkg)) {
+                if ((currentForegroundPackage.isBlank() ||
+                        SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) != SocialAppCatalog.canonicalPackageFor(activePkg)) &&
+                    isFocusedApplicationWindow(activePkg)
+                ) {
                     currentForegroundPackage = activePkg
                 }
                 val personalUse = prefs.isPersonalUse()
-                if (personalUse && (
-                    SocialAppCatalog.canonicalPackageFor(currentForegroundPackage) != SocialAppCatalog.canonicalPackageFor(activePkg) ||
-                        nowElapsed - foregroundChangedAt < PERSONAL_REELS_OPEN_SETTLE_MS
-                    )
-                ) return
-
-                val eventSource = runCatching { event.source }.getOrNull()
-                val uiContext = extractReelsUiContext(
-                    targetPkg = activePkg,
-                    root = rootInActiveWindow,
-                    eventSource = eventSource,
-                    eventClassName = event.className?.toString()
-                )
+                val uiContext = extractReelsUiContextForEvent(activePkg, event)
                 val scrollDeltaX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
                 val scrollDeltaY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
                 val shouldCount = reelsDetector.shouldCountReelScroll(
@@ -755,31 +873,105 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun refreshPersonalCounterForeground() {
+    private fun refreshForegroundPackageFromWindows(): String? {
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         var focusedPkg: String? = null
         runCatching {
             windows?.forEach { win ->
-                val root = win.root
-                if (focusedPkg == null &&
-                    win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                    win.isFocused
-                ) {
-                    focusedPkg = root?.packageName?.toString()
+                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || !win.isFocused) return@forEach
+                if (isMiniFloatingPipWindow(win)) return@forEach
+                val root = win.root ?: return@forEach
+                val pkg = root.packageName?.toString()
+                if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
                 }
-                if (shouldRecycle && root != null) {
+                if (!pkg.isNullOrBlank() && focusedPkg == null) {
+                    focusedPkg = pkg
+                }
+            }
+        }
+        val pkg = focusedPkg ?: return null
+        if (isSystemOverlayOrInputPackage(pkg)) return null
+        if (pkg == packageName) {
+            currentForegroundPackage = ""
+            return null
+        }
+        currentForegroundPackage = pkg
+        return pkg
+    }
+
+    private fun isFocusedApplicationWindow(targetPkg: String): Boolean {
+        if (targetPkg.isBlank()) return false
+        val targetCanonical = SocialAppCatalog.canonicalPackageFor(targetPkg)
+        fun matches(candidate: String): Boolean =
+            candidate.isNotBlank() &&
+                (candidate == targetPkg || SocialAppCatalog.canonicalPackageFor(candidate) == targetCanonical)
+
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        var sawAnyFocusedAppWindow = false
+        var focusedMatchesTarget = false
+        runCatching {
+            windows?.forEach { win ->
+                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || !win.isFocused) return@forEach
+                if (isMiniFloatingPipWindow(win)) return@forEach
+                val root = win.root ?: return@forEach
+                val winPkg = root.packageName?.toString().orEmpty()
+                if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                }
+                if (winPkg.isNotBlank()) {
+                    sawAnyFocusedAppWindow = true
+                    if (matches(winPkg)) {
+                        focusedMatchesTarget = true
+                    }
+                }
+            }
+        }
+        if (sawAnyFocusedAppWindow) return focusedMatchesTarget
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val activePkg = activeRoot?.packageName?.toString().orEmpty()
+        if (activeRoot != null && shouldRecycle) {
+            @Suppress("DEPRECATION")
+            runCatching { activeRoot.recycle() }
+        }
+        return matches(activePkg)
+    }
+
+    private fun scheduleDelayedReelsRescan(pkg: String, delayMs: Long) {
+        if (pkg.isBlank() || !isReelsTrackingPackage(pkg)) return
+        pendingReelsRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingReelsRescanRunnable = null
+            val prefs = container.preferences
+            val mandatoryLocked = container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
+            val protectionPaused = !prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || mandatoryLocked
+            if (protectionPaused || !prefs.isLocalProtectionDevice() || !prefs.isChildSetupComplete()) {
+                return@Runnable
+            }
+            if (!isPackageInForegroundOrWindow(pkg)) return@Runnable
+            val root = runCatching { rootInActiveWindow }.getOrNull()
+            val uiContext = try {
+                extractReelsUiContext(targetPkg = pkg, root = root)
+            } finally {
+                if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     @Suppress("DEPRECATION")
                     runCatching { root.recycle() }
                 }
             }
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val inShortForm = reelsDetector.updateConfirmedContext(
+                packageName = pkg,
+                uiContext = uiContext,
+                nowElapsedMs = nowElapsed
+            ) || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
+            if (inShortForm) {
+                checkReelsLimitReachedAsync(pkg)
+            }
         }
-        val pkg = focusedPkg ?: return
-        if (isSystemOverlayOrInputPackage(pkg)) return
-        if (pkg == packageName) {
-            currentForegroundPackage = ""
-        } else {
-            currentForegroundPackage = pkg
-        }
+        pendingReelsRescanRunnable = task
+        mainHandler.postDelayed(task, delayMs)
     }
 
     private fun handleWindowOrContentCheck(
@@ -795,7 +987,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
         serviceScope.launch {
-            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
+            val prefs = container.preferences
+            val role = prefs.getRole()
+            val db = container.database
+            val policy = db.policyDao().getPolicy()?.toDomain() ?: return@launch
+            if (prefs.getRole() != role) return@launch
             if (!policy.protectionEnabled) {
                 val overlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
                 if (overlayMode != null &&
@@ -805,9 +1001,18 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 return@launch
             }
+            val expectedParentId = if (role == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
+            if (!prefs.isLocalProtectionDevice() ||
+                !prefs.isChildSetupComplete() ||
+                !prefs.isProtectionEnabled() ||
+                policy.parentId != expectedParentId ||
+                !policy.isEffectiveProtectionOn()
+            ) {
+                return@launch
+            }
             val now = System.currentTimeMillis()
             val todayKey = AppPreferences.todayDateKey(now)
-            val todayUsage = container.dailyUsageDao.getByDate(todayKey)
+            val todayUsage = db.dailyUsageDao().getByDate(todayKey)
             val currentReels = todayUsage?.dailyReelsCount ?: 0
             val perAppCounts = todayUsage?.perAppReelsMap().orEmpty()
 
@@ -859,22 +1064,20 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             if (isReelsTrackingPackage(pkg) && !container.preferences.isContentOverrideActive()) {
-                if (policy.isMindfulBreakActive(now)) {
-                    enforceMindfulBreak(policy.mindfulBreakUntilMs)
-                    return@launch
-                }
                 val inShortForm = reelsDetector.updateConfirmedContext(
                     packageName = pkg,
                     uiContext = reelsUiContext,
                     nowElapsedMs = nowElapsed
                 )
-                if (inShortForm) {
-                    val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
-                    if (policy.isReelsLimitExceededForApp(pkg, currentReels, perAppMap)) {
-                        val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
-                        val effectiveCount = policy.currentReelsCountForApp(pkg, currentReels, perAppMap)
-                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
-                    }
+                if (inShortForm && policy.isReelsLimitExceededForApp(pkg, currentReels, perAppCounts)) {
+                    val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
+                    val effectiveCount = policy.currentReelsCountForApp(pkg, currentReels, perAppCounts)
+                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
+                    return@launch
+                }
+                if (policy.isMindfulBreakActive(now)) {
+                    enforceMindfulBreak(policy.mindfulBreakUntilMs)
+                    return@launch
                 }
             }
         }
@@ -886,13 +1089,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         val prefs = appObj.container.preferences
         if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive()) return
         serviceScope.launch {
-            val prefs = container.preferences
-            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            val currentRole = prefs.getRole()
-            val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
-            if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
+            val snapshot = loadActiveLocalPolicySnapshot() ?: return@launch
+            val policy = snapshot.policy
             val now = System.currentTimeMillis()
-            if (prefs.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)) {
+            if (container.preferences.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)) {
                 return@launch
             }
             val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
@@ -938,7 +1138,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     !container.preferences.isContentOverrideActive() &&
                     reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime())
                 ) {
-                    val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+                    val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
                     val totalReels = today?.dailyReelsCount ?: 0
                     val perAppMap = today?.perAppReelsMap().orEmpty()
                     if (policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap)) {
@@ -1542,11 +1742,8 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun checkReelsLimitReachedAsync(sourcePkg: String = "") {
         serviceScope.launch {
-            val prefs = container.preferences
-            val policy = container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            val currentRole = prefs.getRole()
-            val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
-            if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
+            val snapshot = loadActiveLocalPolicySnapshot() ?: return@launch
+            val policy = snapshot.policy
             val now = System.currentTimeMillis()
             if (container.preferences.isContentOverrideActive()) return@launch
             val canonicalSource = sourcePkg.takeIf { it.isNotBlank() }
@@ -1563,12 +1760,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
-            if (policy.isMindfulBreakActive(now)) {
-                enforceMindfulBreak(policy.mindfulBreakUntilMs)
-                return@launch
-            }
-
-            val today = container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
+            val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
             val totalCount = today?.dailyReelsCount ?: 0
             val perAppMap = today?.perAppReelsMap().orEmpty()
             val checkPkg = sourcePkg.ifBlank { currentForegroundPackage }
@@ -1576,6 +1768,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val effectiveLimit = policy.effectiveReelsLimitForPackage(checkPkg)
                 val effectiveCount = policy.currentReelsCountForApp(checkPkg, totalCount, perAppMap)
                 enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, checkPkg)
+                return@launch
+            }
+
+            if (policy.isMindfulBreakActive(now)) {
+                enforceMindfulBreak(policy.mindfulBreakUntilMs)
             }
         }
     }
@@ -1639,27 +1836,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     val effectiveCount = policy.currentReelsCountForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
                     val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
 
-                    if (policy.doomscrollGuardEnabled &&
-                        reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed, policy.doomscrollReelsThreshold)
-                    ) {
-                        forceRemoteSync = true
-                        val breakUntil = now + MINDFUL_BREAK_DURATION_MS
-                        policyDao.updateMindfulBreak(breakUntil, now)
-                        updated = usageDao.incrementDoomscrollBursts(dateKey, now)
-                        if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
-                        enforceMindfulBreak(breakUntil)
-                        if (container.preferences.isLocalProtectionDevice()) {
-                            container.firebaseRepository.pushSecurityAlert(
-                                childDeviceId = childId,
-                                alert = SecurityAlert(
-                                    type = SecurityAlertType.DOOMSCROLL_BURST,
-                                    title = "Doomscrolling Cool-Down",
-                                    detail = "Triggered a 5-minute break after ${policy.doomscrollReelsThreshold} Reels in 10 minutes",
-                                    timestamp = now
-                                )
-                            )
-                        }
-                    } else if (exceeded) {
+                    if (exceeded) {
                         forceRemoteSync = true
                         val displayCount = if (effectiveLimit > 0) effectiveCount.coerceAtMost(effectiveLimit) else effectiveCount
                         enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, displayCount, canonicalPkg)
@@ -1683,6 +1860,26 @@ class GuardianAccessibilityService : AccessibilityService() {
                                     } else {
                                         "Reached daily allowance of $effectiveLimit Reels"
                                     },
+                                    timestamp = now
+                                )
+                            )
+                        }
+                    } else if (policy.doomscrollGuardEnabled &&
+                        reelsDetector.checkAndTriggerDoomscrollBurst(nowElapsed, policy.doomscrollReelsThreshold)
+                    ) {
+                        forceRemoteSync = true
+                        val breakUntil = now + MINDFUL_BREAK_DURATION_MS
+                        policyDao.updateMindfulBreak(breakUntil, now)
+                        updated = usageDao.incrementDoomscrollBursts(dateKey, now)
+                        if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
+                        enforceMindfulBreak(breakUntil)
+                        if (container.preferences.isLocalProtectionDevice()) {
+                            container.firebaseRepository.pushSecurityAlert(
+                                childDeviceId = childId,
+                                alert = SecurityAlert(
+                                    type = SecurityAlertType.DOOMSCROLL_BURST,
+                                    title = "Doomscrolling Cool-Down",
+                                    detail = "Triggered a 5-minute break after ${policy.doomscrollReelsThreshold} Reels in 10 minutes",
                                     timestamp = now
                                 )
                             )
@@ -1769,16 +1966,43 @@ class GuardianAccessibilityService : AccessibilityService() {
         } else {
             ""
         }
+        val expectedKey = canonicalPkg.ifBlank {
+            com.example.app.service.monitor.LockOverlayMode.REELS_LIMIT_REACHED.name
+        }
         mainHandler.post {
+            val prefs = container.preferences
+            val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+            if (!prefs.isProtectionEnabled() ||
+                prefs.isContentOverrideActive() ||
+                lockManager.isMandatoryLockActive()
+            ) {
+                return@post
+            }
+            val alreadyShowingThisReelsLock = lockManager.isShowing() &&
+                lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.REELS_LIMIT_REACHED &&
+                lockManager.currentTargetKey() == expectedKey
             val canActivelyEvict = canonicalPkg.isNotBlank() && isPackageInForegroundOrWindow(canonicalPkg)
+            if (!canActivelyEvict && !alreadyShowingThisReelsLock) {
+                return@post
+            }
+            if (alreadyShowingThisReelsLock) {
+                return@post
+            }
             if (canActivelyEvict) {
                 stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
             }
-            container.policyEnforcementCoordinator.overlayLockManager.showReelsLimitReached(
+            lockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,
                 targetPackage = canonicalPkg,
-                onReturnHome = { stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = false) },
+                onReturnHome = {
+                    lastEvictionElapsedMs = 0L
+                    stopMediaAndExitToHome(
+                        targetPackage = canonicalPkg,
+                        sendBackFirst = false,
+                        bypassCooldown = true
+                    )
+                },
                 onRequestBonusReels = { customAmount, customReason ->
                     container.policyEnforcementCoordinator.requestCustomExtension(
                         childDeviceId = childDeviceId,
@@ -1867,18 +2091,25 @@ class GuardianAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed(abandonRunnable, 900L)
     }
 
-    private fun stopMediaAndExitToHome(targetPackage: String, sendBackFirst: Boolean) {
+    private fun stopMediaAndExitToHome(
+        targetPackage: String,
+        sendBackFirst: Boolean,
+        bypassCooldown: Boolean = false
+    ) {
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (targetPackage.isNotBlank() &&
+        if (!bypassCooldown &&
+            targetPackage.isNotBlank() &&
             lastEvictedPkg == targetPackage &&
             nowElapsed - lastEvictionElapsedMs < 1_000L
         ) {
             return
         }
-        lastEvictedPkg = targetPackage
-        lastEvictionElapsedMs = nowElapsed
+        if (!bypassCooldown) {
+            lastEvictedPkg = targetPackage
+            lastEvictionElapsedMs = nowElapsed
+        }
         stopActiveMediaPlayback()
-        mainHandler.post {
+        val executeExit = {
             if (sendBackFirst) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
             }
@@ -1892,6 +2123,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                     mainHandler.post { dismissPipWindowsForPackages(setOf(targetPackage)) }
                 }
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            executeExit()
+        } else {
+            mainHandler.post { executeExit() }
         }
     }
 
@@ -2326,6 +2562,34 @@ class GuardianAccessibilityService : AccessibilityService() {
         return ScreenUiContext(viewIds, texts, classes, inputs)
     }
 
+    private fun extractReelsUiContextForEvent(
+        targetPkg: String,
+        event: AccessibilityEvent
+    ): ScreenUiContext {
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        val eventSource = runCatching { event.source }.getOrNull()
+        val eventClassName = event.className?.toString()
+        return try {
+            extractReelsUiContext(
+                targetPkg = targetPkg,
+                root = root,
+                eventSource = eventSource,
+                eventClassName = eventClassName
+            )
+        } finally {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                if (root != null) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                }
+                if (eventSource != null && eventSource !== root) {
+                    @Suppress("DEPRECATION")
+                    runCatching { eventSource.recycle() }
+                }
+            }
+        }
+    }
+
     private fun extractReelsUiContext(
         targetPkg: String,
         root: AccessibilityNodeInfo?,
@@ -2340,17 +2604,21 @@ class GuardianAccessibilityService : AccessibilityService() {
         eventClassName?.trim()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
 
         val matchingWindowRoot = findTargetAppWindowRoot(targetPkg, root)
-        if (eventSource != null && eventSource !== matchingWindowRoot && eventSource !== root) {
+        val shouldInspectEventSource = eventSource != null &&
+            eventSource != matchingWindowRoot &&
+            eventSource != root &&
+            runCatching { eventSource.isVisibleToUser }.getOrDefault(true)
+        if (shouldInspectEventSource) {
             collectTree(
                 root = eventSource,
                 viewIds = viewIds,
                 texts = texts,
                 classes = classes,
                 inputs = inputs,
-                maxNodes = 120,
-                maxDepth = 20,
-                recycleRoot = true,
-                skipInvisible = false
+                maxNodes = 220,
+                maxDepth = 36,
+                recycleRoot = false,
+                skipInvisible = true
             )
         }
 
@@ -2361,10 +2629,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                 texts = texts,
                 classes = classes,
                 inputs = inputs,
-                maxNodes = 360,
-                maxDepth = 28,
+                maxNodes = 520,
+                maxDepth = 40,
                 recycleRoot = matchingWindowRoot !== root,
-                skipInvisible = true
+                skipInvisible = true,
+                skipSubtree = if (shouldInspectEventSource) eventSource else null
             )
         }
         return ScreenUiContext(viewIds, texts, classes, inputs)
@@ -2374,33 +2643,48 @@ class GuardianAccessibilityService : AccessibilityService() {
         targetPkg: String,
         activeRoot: AccessibilityNodeInfo?
     ): AccessibilityNodeInfo? {
-        if (activeRoot != null) {
-            val activePkg = activeRoot.packageName?.toString().orEmpty()
-            if (targetPkg.isBlank() || SocialAppCatalog.canonicalPackageFor(activePkg) == SocialAppCatalog.canonicalPackageFor(targetPkg)) {
-                return activeRoot
-            }
-        }
         val canonicalTarget = SocialAppCatalog.canonicalPackageFor(targetPkg)
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        var matchedRoot: AccessibilityNodeInfo? = null
+        val activePkg = activeRoot?.packageName?.toString().orEmpty()
+        val activeMatches = activeRoot != null &&
+            (targetPkg.isBlank() || SocialAppCatalog.canonicalPackageFor(activePkg) == canonicalTarget)
+
+        var bestWindowRoot: AccessibilityNodeInfo? = null
+        var bestScore = Int.MIN_VALUE
         runCatching {
             windows?.forEach { win ->
                 if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@forEach
                 val winRoot = win.root ?: return@forEach
                 val winPkg = winRoot.packageName?.toString().orEmpty()
-                if (SocialAppCatalog.canonicalPackageFor(winPkg) == canonicalTarget) {
-                    if (matchedRoot == null) {
-                        matchedRoot = winRoot
-                        return@forEach
+                val matches = targetPkg.isBlank() || SocialAppCatalog.canonicalPackageFor(winPkg) == canonicalTarget
+                if (!matches) {
+                    if (shouldRecycle && winRoot !== activeRoot) {
+                        @Suppress("DEPRECATION")
+                        runCatching { winRoot.recycle() }
                     }
+                    return@forEach
                 }
-                if (shouldRecycle && winRoot !== activeRoot) {
+                val isPip = isMiniFloatingPipWindow(win)
+                val score = (if (!isPip) 8 else 0) +
+                    (if (win.isFocused) 4 else 0) +
+                    (if (win.isActive) 2 else 0)
+                if (score > bestScore) {
+                    if (bestWindowRoot != null && shouldRecycle && bestWindowRoot !== activeRoot) {
+                        @Suppress("DEPRECATION")
+                        runCatching { bestWindowRoot?.recycle() }
+                    }
+                    bestWindowRoot = winRoot
+                    bestScore = score
+                } else if (shouldRecycle && winRoot !== activeRoot) {
                     @Suppress("DEPRECATION")
                     runCatching { winRoot.recycle() }
                 }
             }
         }
-        return matchedRoot ?: activeRoot
+        if (bestWindowRoot != null) {
+            return bestWindowRoot
+        }
+        return if (activeMatches) activeRoot else null
     }
 
     private fun collectTree(
@@ -2412,7 +2696,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         maxNodes: Int = MAX_INSPECTED_NODES,
         maxDepth: Int = MAX_INSPECTED_DEPTH,
         recycleRoot: Boolean = false,
-        skipInvisible: Boolean = false
+        skipInvisible: Boolean = false,
+        skipSubtree: AccessibilityNodeInfo? = null
     ) {
         if (root == null) return
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
@@ -2424,6 +2709,14 @@ class GuardianAccessibilityService : AccessibilityService() {
             val (node, depth) = queue.removeFirst()
             visited++
             val isRootNode = node === root
+
+            if (skipSubtree != null && depth > 0 && node == skipSubtree) {
+                if (shouldRecycle && (!isRootNode || recycleRoot)) {
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+                continue
+            }
 
             if (skipInvisible && depth > 0) {
                 val visibleToUser = runCatching { node.isVisibleToUser }.getOrDefault(true)
@@ -2613,6 +2906,13 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         abandonPendingAudioFocus()
+        pendingTamperRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTamperRescanRunnable = null
+        pendingReelsRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingReelsRescanRunnable = null
+        timeLimitWatchJob?.cancel()
+        reelsPolicyWatchJob?.cancel()
+        personalUsageCounterJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         personalUsageCounter?.hide()
@@ -2620,7 +2920,6 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val PERSONAL_REELS_OPEN_SETTLE_MS = 700L
         private const val MAX_INSPECTED_NODES = 140
 
         @Volatile

@@ -433,11 +433,15 @@ class GuardianForegroundService : Service() {
     }
 
     private suspend fun enforceLocalPolicySnapshot() {
-        if (!container.preferences.isLocalProtectionDevice()) return
+        val prefs = container.preferences
+        if (!prefs.isLocalProtectionDevice()) return
+        val role = prefs.getRole()
+        val db = container.database
         val todayKey = AppPreferences.todayDateKey()
         currentDateKeyFlow.value = todayKey
-        val policy = container.policyDao.getPolicy()?.toDomain() ?: return
-        val today = container.dailyUsageDao.getByDate(todayKey)
+        val policy = db.policyDao().getPolicy()?.toDomain() ?: return
+        val today = db.dailyUsageDao().getByDate(todayKey)
+        if (prefs.getRole() != role) return
         container.policyEnforcementCoordinator.applyPolicy(
             policy,
             today?.dailyReelsCount ?: 0,
@@ -446,9 +450,17 @@ class GuardianForegroundService : Service() {
     }
 
     private suspend fun collectAndSyncTelemetryOnce() = telemetryMutex.withLock {
-        if (!container.preferences.isLocalProtectionDevice()) return@withLock
-        val childId = container.preferences.getOrCreateChildDeviceId()
-        val prePolicy = container.policyDao.getPolicy()?.toDomain()
+        val prefs = container.preferences
+        if (!prefs.isLocalProtectionDevice()) return@withLock
+        val role = prefs.getRole()
+        val isPersonal = role == AppRole.PERSONAL
+        val db = container.database
+        val policyDao = db.policyDao()
+        val usageDao = db.dailyUsageDao()
+        val netUsageDao = db.appNetworkUsageDao()
+        val childId = prefs.getOrCreateChildDeviceId()
+        val prePolicy = policyDao.getPolicy()?.toDomain()
+        if (prefs.getRole() != role) return@withLock
         if (!isActiveTelemetryAllowed(prePolicy)) {
             pauseTelemetryAndPresence(childId)
             return@withLock
@@ -461,19 +473,20 @@ class GuardianForegroundService : Service() {
             lastPrunedDateKey = dateKey
             val cutoffKey = AppPreferences.todayDateKey(now - 7L * 24L * 3_600_000L)
             runCatching {
-                container.appNetworkUsageDao.deleteOlderThan(cutoffKey)
-                container.dailyUsageDao.deleteOlderThan(cutoffKey)
+                netUsageDao.deleteOlderThan(cutoffKey)
+                usageDao.deleteOlderThan(cutoffKey)
             }
         }
 
         val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
         val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
+        if (prefs.getRole() != role) return@withLock
         if (!isActiveTelemetryAllowed()) {
             pauseTelemetryAndPresence(childId)
             return@withLock
         }
 
-        val dailyEntity: DailyUsageEntity = container.dailyUsageDao.updateScreenTimeMetrics(
+        val dailyEntity: DailyUsageEntity = usageDao.updateScreenTimeMetrics(
             date = dateKey,
             totalScreenTimeMs = screenSnapshot.totalScreenTimeMs,
             facebookTimeMs = screenSnapshot.facebookTimeMs,
@@ -483,7 +496,7 @@ class GuardianForegroundService : Service() {
             nowMs = now
         )
 
-        if (networkStats.isNotEmpty() && isActiveTelemetryAllowed()) {
+        if (networkStats.isNotEmpty() && isActiveTelemetryAllowed() && prefs.getRole() == role) {
             val entities = networkStats.map { item ->
                 AppNetworkUsageEntity(
                     date = dateKey,
@@ -496,17 +509,18 @@ class GuardianForegroundService : Service() {
                     syncedToRemote = false
                 )
             }
-            container.appNetworkUsageDao.upsertPreservingMax(entities)
+            netUsageDao.upsertPreservingMax(entities)
         }
 
-        val policy = container.policyDao.getPolicy()?.toDomain()
+        val policy = policyDao.getPolicy()?.toDomain()
+        if (prefs.getRole() != role) return@withLock
         if (!isActiveTelemetryAllowed(policy)) {
             pauseTelemetryAndPresence(childId)
             return@withLock
         }
-        if (container.preferences.isPersonalUse()) return@withLock
+        if (isPersonal || prefs.isPersonalUse()) return@withLock
         val (batteryLevel, isCharging) = readBatteryStatus()
-        val latestDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: dailyEntity
+        val latestDailyEntity = usageDao.getByDate(dateKey) ?: dailyEntity
         val liveA11yForeground = GuardianAccessibilityService.getLiveForegroundAppIfRecent(maxAgeMs = 120_000L)
         val effectivePkg = liveA11yForeground?.first ?: screenSnapshot.currentForegroundPackage
         val effectiveAppName = liveA11yForeground?.second ?: screenSnapshot.currentForegroundName
@@ -518,7 +532,7 @@ class GuardianForegroundService : Service() {
             activeAppName = effectiveAppName
         )
 
-        if (policy != null && isActiveTelemetryAllowed(policy)) {
+        if (policy != null && isActiveTelemetryAllowed(policy) && prefs.getRole() == role) {
             container.policyEnforcementCoordinator.applyPolicy(
                 policy,
                 latestDailyEntity.dailyReelsCount,
@@ -526,7 +540,7 @@ class GuardianForegroundService : Service() {
             )
         }
 
-        if (!isActiveTelemetryAllowed(policy)) {
+        if (!isActiveTelemetryAllowed(policy) || prefs.getRole() != role) {
             pauseTelemetryAndPresence(childId)
             return@withLock
         }
@@ -541,7 +555,8 @@ class GuardianForegroundService : Service() {
             null
         }
         val installed = installedAppsToSync ?: installedInventory
-        val syncedDailyEntity = container.dailyUsageDao.getByDate(dateKey) ?: latestDailyEntity
+        val syncedDailyEntity = usageDao.getByDate(dateKey) ?: latestDailyEntity
+        if (prefs.getRole() != role) return@withLock
         val vpnReady = runCatching { android.net.VpnService.prepare(this) == null }.getOrDefault(false)
         val result = container.firebaseRepository.pushChildTelemetry(
             childDeviceId = childId,

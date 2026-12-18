@@ -233,6 +233,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     settingsOpen = false
                     prefs.markChildSetupCompletedOnce()
                     prefs.setChildSetupComplete(true)
+                    GuardianAccessibilityService.resetSessionState()
                 }
             } finally {
                 activating = false
@@ -887,6 +888,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         GuardianForegroundService.stop(context)
                         SmartControlVpnService.stop(context)
                         container.overlayLockManager.hideOverlay()
+                        GuardianAccessibilityService.resetSessionState()
                         prefs.setRole(AppRole.UNASSIGNED)
                     }
                     true
@@ -983,8 +985,11 @@ private fun PersonalMenuItem(label: String, icon: ImageVector, detail: String? =
     )
 }
 
-private fun Map<String, Int>.withLimit(pkg: String, limit: Int?): Map<String, Int> =
-    if (limit == null) this - pkg else this + (pkg to limit)
+private fun Map<String, Int>.withLimit(pkg: String, limit: Int?): Map<String, Int> {
+    val canonical = SocialAppCatalog.canonicalPackageFor(pkg)
+    val otherLimits = filterKeys { SocialAppCatalog.canonicalPackageFor(it) != canonical }
+    return if (limit == null) otherLimits else otherLimits + (canonical to limit)
+}
 
 private fun Set<String>.withItem(item: String, add: Boolean): Set<String> {
     val canonical = SocialAppCatalog.canonicalPackageFor(item)

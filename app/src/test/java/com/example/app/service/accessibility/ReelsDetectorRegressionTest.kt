@@ -231,4 +231,86 @@ class ReelsDetectorRegressionTest {
             )
         )
     }
+
+    @Test
+    fun acceptsYouTubeShortsWithChromeAndSearchLabelsWhileRejectingWatch() {
+        val ytShortsWithChrome = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf(
+                "Search YouTube",
+                "Action menu",
+                "Go to channel @creator_daily",
+                "Like",
+                "Dislike",
+                "Comment",
+                "Share",
+                "Remix",
+                "Home",
+                "Shorts",
+                "Subscriptions",
+                "You"
+            ),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView", "android.view.SurfaceView")
+        )
+        assertTrue(
+            "YouTube Shorts with Search/Action menu/Go to channel and engagement rail must be detected",
+            detector.isShortFormFeed(SocialApp.YOUTUBE, ytShortsWithChrome)
+        )
+
+        val ytRegularWatch = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/watch_player"),
+            textsAndDescriptions = listOf("Up next", "Autoplay", "Comments", "Share"),
+            classNames = listOf("android.view.SurfaceView")
+        )
+        assertFalse(
+            "Regular YouTube watch_player must remain rejected",
+            detector.isShortFormFeed(SocialApp.YOUTUBE, ytRegularWatch)
+        )
+    }
+
+    @Test
+    fun acceptsFacebookReelsSeeMoreSponsoredAndFullScreenWithoutReelsLabel() {
+        val fbSponsoredReels = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("See more", "Sponsored", "Original audio", "Like", "Comment", "Share", "@brand_reel"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
+        )
+        assertTrue(
+            "Facebook Reels with See more / Sponsored must still be detected",
+            detector.isShortFormFeed(SocialApp.FACEBOOK, fbSponsoredReels)
+        )
+
+        val fbFullScreenNoReelsWord = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Like", "Comment", "Share", "Follow", "@street_food_vlog", "Morning street tour"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
+        )
+        assertTrue(
+            "Full-screen Facebook Reels without literal 'Reels' label must still be detected",
+            detector.isShortFormFeed(SocialApp.FACEBOOK, fbFullScreenNoReelsWord)
+        )
+    }
+
+    @Test
+    fun acceptsInstagramReelsTabWithoutClipsIdsAndTikTokObfuscatedIds() {
+        val igLiteReelsTab = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Home", "Search", "Create", "Reels", "Profile", "Like", "Comment", "Share", "@dance_crew"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2", "android.view.SurfaceView")
+        )
+        assertTrue(
+            "Instagram Reels tab with SurfaceView and bottom nav must be detected even without clips_ IDs",
+            detector.isShortFormFeed(SocialApp.INSTAGRAM, igLiteReelsTab)
+        )
+
+        val tikTokObfuscated = ScreenUiContext(
+            viewIds = listOf("com.zhiliaoapp.musically:id/a1b", "com.zhiliaoapp.musically:id/c2d"),
+            textsAndDescriptions = listOf("Following", "For You", "Like", "Comment", "Share", "@tiktok_creator"),
+            classNames = listOf("androidx.viewpager.widget.ViewPager", "android.view.SurfaceView")
+        )
+        assertTrue(
+            "TikTok with obfuscated resource IDs must still be detected",
+            detector.isShortFormFeed(SocialApp.TIKTOK, tikTokObfuscated)
+        )
+    }
 }

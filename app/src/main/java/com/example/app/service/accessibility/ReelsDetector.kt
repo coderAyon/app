@@ -53,6 +53,9 @@ class ReelsDetector(
     private var lastCountedScrollY = 0
     private var lastCountWasContentOnly = false
     private var pendingScrollContentUntil = 0L
+    private var pendingPersonalScrollPackage = ""
+    private var pendingPersonalScrollDeltaY = 0L
+    private var pendingPersonalScrollElapsedMs = 0L
 
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
@@ -96,6 +99,11 @@ class ReelsDetector(
                     lastScrollToIndex = -1
                     lastObservedScrollY = null
                 }
+                if (pendingPersonalScrollPackage == canonical) {
+                    pendingPersonalScrollPackage = ""
+                    pendingPersonalScrollDeltaY = 0L
+                    pendingPersonalScrollElapsedMs = 0L
+                }
                 if (lastContentPackage == canonical) {
                     lastContentPackage = ""
                     lastContentTokens = emptySet()
@@ -130,10 +138,15 @@ class ReelsDetector(
         }
     }
 
-    private fun isYouTubeHomeOrWatchChrome(ids: List<String>, texts: List<String>, hasExplicitShortsIds: Boolean): Boolean {
+    private fun isYouTubeHomeOrWatchChrome(
+        ids: List<String>,
+        texts: List<String>,
+        hasExplicitShortsIds: Boolean,
+        hasShortsPlayerRail: Boolean = false
+    ): Boolean {
         if (hasExplicitShortsIds) return false
-        return ids.any {
-            it.contains("watch_player") ||
+        val hasStrongNonShortsIds = ids.any {
+            (it.contains("watch_player") && !it.contains("reel_watch") && !it.contains("shorts_watch")) ||
                 it.contains("watch_panel") ||
                 it.contains("watch_list") ||
                 it.contains("search_edit_text") ||
@@ -142,18 +155,28 @@ class ReelsDetector(
                 it.contains("chip_cloud") ||
                 it.contains("home_tab") ||
                 it.contains("results")
-        } || texts.any {
+        }
+        val hasStrongNonShortsTexts = texts.any {
             it == "up next" ||
                 it.contains("watch later") ||
-                it.contains("save to playlist") ||
-                it.contains("search youtube") ||
                 it == "play video" ||
+                (it.contains("save to playlist") && !hasShortsPlayerRail)
+        }
+        val hasWeakNonShortsTexts = !hasShortsPlayerRail && texts.any {
+            it.contains("search youtube") ||
                 it == "action menu" ||
                 it.startsWith("go to channel")
         }
+        return hasStrongNonShortsIds || hasStrongNonShortsTexts || hasWeakNonShortsTexts
     }
 
-    private fun isFacebookNewsFeedChrome(ids: List<String>, texts: List<String>, hasExplicitReelsIds: Boolean): Boolean {
+    private fun isFacebookNewsFeedChrome(
+        ids: List<String>,
+        texts: List<String>,
+        hasExplicitReelsIds: Boolean,
+        hasVideoSurface: Boolean = false,
+        hasVerticalContainer: Boolean = false
+    ): Boolean {
         if (hasExplicitReelsIds) return false
         val hasFeedIds = ids.any {
             it.contains("feed_story") ||
@@ -176,8 +199,6 @@ class ReelsDetector(
                 it.contains("comment as ") ||
                 it.contains("people you may know") ||
                 it == "suggested for you" ||
-                it == "sponsored" ||
-                it == "see more" ||
                 it.contains("reels and short videos") ||
                 it.contains("shared a post") ||
                 it.contains("shared a photo") ||
@@ -191,6 +212,8 @@ class ReelsDetector(
             texts.count { it == "comment" || it == "comments" } > 1
         val hasFriendsOrMarketplaceNav = texts.any { it == "friends" || it == "marketplace" } &&
             texts.any { it == "home" || it == "notifications" || it == "menu" || it == "marketplace" }
+        val hasNavBarChrome = hasFriendsOrMarketplaceNav ||
+            (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })
         val hasStrongReelsPlayerPhrases = texts.any {
             it.contains("create reel") ||
                 it.contains("original audio") ||
@@ -198,18 +221,31 @@ class ReelsDetector(
                 it.contains("save reel") ||
                 it.contains("remix")
         }
+        val hasReelsTabMarker = texts.any { it == "reels" }
+        val hasSoftFeedTexts = !hasStrongReelsPlayerPhrases &&
+            !(hasVideoSurface && hasReelsTabMarker) &&
+            texts.any { it == "sponsored" || it == "see more" }
         val hasEngagementWithoutReelsMarkers = texts.any { it.contains("like") || it.contains("react") } &&
             texts.any { it.contains("comment") || it.contains("share") || it.contains("send") } &&
             !hasStrongReelsPlayerPhrases &&
-            texts.none { it == "reels" }
+            !hasReelsTabMarker &&
+            !(hasVideoSurface && hasVerticalContainer && !hasNavBarChrome)
         return hasFeedIds ||
             hasFeedTexts ||
+            hasSoftFeedTexts ||
             hasMultipleFeedCards ||
             hasEngagementWithoutReelsMarkers ||
             (hasFriendsOrMarketplaceNav && !hasStrongReelsPlayerPhrases)
     }
 
-    private fun isInstagramFeedChrome(ids: List<String>, texts: List<String>, clipsIdsPresent: Boolean): Boolean {
+    private fun isInstagramFeedChrome(
+        ids: List<String>,
+        texts: List<String>,
+        clipsIdsPresent: Boolean,
+        hasVideoSurface: Boolean = false,
+        hasVerticalContainer: Boolean = false,
+        hasViewPagerContainer: Boolean = false
+    ): Boolean {
         if (clipsIdsPresent) return false
         val hasFeedIds = ids.any {
             it.contains("reel_tray") ||
@@ -220,15 +256,13 @@ class ReelsDetector(
                 it.contains("feed_tab") ||
                 it.contains("carousel_media")
         }
-        val hasFeedTexts = texts.any {
+        val hasStrongFeedTexts = texts.any {
             it == "your story" ||
                 it.contains("send message") ||
                 it.contains("suggested for you") ||
                 it.contains("because you watched") ||
-                it == "sponsored" ||
                 it.startsWith("liked by") ||
                 it.startsWith("view all ") ||
-                it.contains("add a comment") ||
                 it.startsWith("photo by ") ||
                 it.contains("may be an image") ||
                 (it == "search and explore" && ids.none { id -> id.contains("clips_") || id.contains("reel_viewer") })
@@ -236,34 +270,50 @@ class ReelsDetector(
         val hasHomeFeedNav = texts.any { it == "home" } &&
             texts.any { it == "profile" || it == "your profile" || it == "search" || it == "search and explore" || it == "create" }
         val hasStrongReelsAudioOverlay = texts.any {
-            it.contains("original audio") || it.contains("remix")
+            it.contains("original audio") || it.contains("remix") || it.contains("use audio")
         }
+        val hasReelsTabOverlayWithVideo = hasVideoSurface &&
+            hasVerticalContainer &&
+            texts.any { it == "reels" } &&
+            texts.any { it.contains("like") } &&
+            texts.any { it.contains("comment") || it.contains("share") } &&
+            (hasViewPagerContainer || texts.any {
+                it == "follow" || it == "following" || it.contains("audio") ||
+                    it.contains("sound") || it.contains("mute") || it.contains("unmute") ||
+                    it.contains("remix")
+            })
+        val hasSoftFeedTexts = !hasStrongReelsAudioOverlay &&
+            !hasReelsTabOverlayWithVideo &&
+            texts.any { it == "sponsored" || it.contains("add a comment") }
         val hasMultiplePosts = texts.count { it == "like" } > 1 || texts.count { it == "comment" } > 1
         val hasFeedPostActionsOnly = texts.any { it.contains("like") } &&
             texts.any { it.contains("comment") || it.contains("share") } &&
             !hasStrongReelsAudioOverlay &&
+            !hasReelsTabOverlayWithVideo &&
             texts.none { it == "reels" }
         return hasFeedIds ||
-            hasFeedTexts ||
+            hasStrongFeedTexts ||
+            hasSoftFeedTexts ||
             hasMultiplePosts ||
             hasFeedPostActionsOnly ||
-            (hasHomeFeedNav && !hasStrongReelsAudioOverlay)
+            (hasHomeFeedNav && !hasStrongReelsAudioOverlay && !hasReelsTabOverlayWithVideo)
     }
 
     private fun isExplicitNonReelsScreen(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
         val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
+        val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
+        val hasVerticalContainer = hasVerticalContainerClass(classes)
+        val hasVideoSurface = hasVideoSurfaceClass(classes)
         return when (socialApp) {
             SocialApp.YOUTUBE -> {
-                val hasExplicitShortsIds = ids.any {
-                    it.contains("reel_watch_player") ||
-                        it.contains("reel_recycler") ||
-                        it.contains("shorts_player")
-                }
-                val hasShortsRail = !hasExplicitShortsIds &&
-                    texts.any { it.contains("like") } &&
+                val hasExplicitShortsIds = hasDedicatedYouTubeShortsIds(ids)
+                val hasShortsRail = texts.any { it.contains("like") } &&
                     texts.any { it.contains("dislike") || it.contains("comment") }
-                isYouTubeHomeOrWatchChrome(ids, texts, hasExplicitShortsIds) ||
+                val hasFullPlayerRail = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("dislike") } &&
+                    texts.any { it.contains("comment") || it.contains("share") || it.contains("subscribe") || it.contains("remix") }
+                isYouTubeHomeOrWatchChrome(ids, texts, hasExplicitShortsIds, hasShortsPlayerRail = hasFullPlayerRail) ||
                     (!hasExplicitShortsIds && !hasShortsRail &&
                         texts.any { it == "home" } && texts.any { it == "subscriptions" })
             }
@@ -271,13 +321,12 @@ class ReelsDetector(
                 val hasExplicitReelsIds = ids.any {
                     it.contains("fb_reels") || it.contains("reels_viewer") || it.contains("short_form_video")
                 }
-                isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds)
+                isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds, hasVideoSurface, hasVerticalContainer)
             }
             SocialApp.INSTAGRAM -> {
-                val clipsIdsPresent = ids.any {
-                    it.contains("clips_") || it.contains("reel_viewer")
-                }
-                isInstagramFeedChrome(ids, texts, clipsIdsPresent)
+                val clipsIdsPresent = hasInstagramClipsIds(ids)
+                val hasViewPager = classes.any { it.contains("viewpager") }
+                isInstagramFeedChrome(ids, texts, clipsIdsPresent, hasVideoSurface, hasVerticalContainer, hasViewPager)
             }
             SocialApp.TIKTOK -> texts.any {
                 it == "edit profile" ||
@@ -315,6 +364,11 @@ class ReelsDetector(
                 lastScrollFromIndex = -1
                 lastScrollToIndex = -1
                 lastObservedScrollY = null
+            }
+            if (pendingPersonalScrollPackage.isNotBlank() && pendingPersonalScrollPackage != canonicalNew) {
+                pendingPersonalScrollPackage = ""
+                pendingPersonalScrollDeltaY = 0L
+                pendingPersonalScrollElapsedMs = 0L
             }
             if (lastContentPackage.isNotBlank() && lastContentPackage != canonicalNew) {
                 lastContentPackage = ""
@@ -362,8 +416,18 @@ class ReelsDetector(
             }
 
             // Require actual item replacement (old text disappeared + new text appeared),
-            // ignoring additive overlays such as "Tap to unmute".
+            // ignoring additive overlays such as "Tap to unmute" or single UI button toggles.
             if (removedCount == 0 || addedCount == 0) {
+                lastContentTokens = tokens
+                return@synchronized false
+            }
+            val majorityReplaced = removedCount * 2 >= lastContentTokens.size && addedCount * 2 >= tokens.size
+            val significantReplacement = if (lastContentTokens.size >= 3) {
+                (removedCount >= 2 && addedCount >= 2) || majorityReplaced
+            } else {
+                majorityReplaced
+            }
+            if (!significantReplacement) {
                 lastContentTokens = tokens
                 return@synchronized false
             }
@@ -448,8 +512,10 @@ class ReelsDetector(
                 kotlin.math.abs(scrollY.toLong() - knownScrollY) >= MIN_PERSONAL_SCROLL_PX
             val settledPageChanged = canonical == lastScrollPackage && fromIndex >= 0 && fromIndex == toIndex &&
                 lastScrollFromIndex >= 0 && lastScrollFromIndex == lastScrollToIndex && fromIndex != lastScrollToIndex
-            val hasPersonalMovement = kotlin.math.abs(scrollDeltaY.toLong()) >= MIN_PERSONAL_SCROLL_PX ||
-                changedScrollY || settledPageChanged
+            val advancedPageBounds = canonical == lastScrollPackage &&
+                fromIndex >= 0 && toIndex >= 0 &&
+                lastScrollFromIndex >= 0 && lastScrollToIndex >= 0 &&
+                fromIndex != lastScrollFromIndex && toIndex != lastScrollToIndex
 
             val isValidPager = isVerticalReelPagerEvent(
                 eventClassName = eventClassName,
@@ -464,7 +530,19 @@ class ReelsDetector(
             )
 
             if (!isValidPager || !contextActive) return@synchronized false
-            if (fromIndex >= 0 || toIndex >= 0 || requireVerticalMovement && scrollY >= 0) {
+            if (pendingPersonalScrollPackage != canonical || (nowElapsedMs - pendingPersonalScrollElapsedMs) > 2_000L) {
+                pendingPersonalScrollPackage = canonical
+                pendingPersonalScrollDeltaY = 0L
+            }
+            if (scrollDeltaY != 0) {
+                pendingPersonalScrollDeltaY += scrollDeltaY.toLong()
+                pendingPersonalScrollElapsedMs = nowElapsedMs
+            }
+            val hasPersonalMovement = kotlin.math.abs(scrollDeltaY.toLong()) >= MIN_PERSONAL_SCROLL_PX ||
+                kotlin.math.abs(pendingPersonalScrollDeltaY) >= MIN_PERSONAL_SCROLL_PX ||
+                changedScrollY || settledPageChanged || advancedPageBounds
+
+            if (fromIndex >= 0 || toIndex >= 0 || (requireVerticalMovement && scrollY >= 0)) {
                 lastScrollPackage = canonical
                 lastScrollFromIndex = fromIndex
                 lastScrollToIndex = toIndex
@@ -479,10 +557,15 @@ class ReelsDetector(
                     lastCountedReelIndex = toIndex
                     lastCountedScrollY = scrollY
                     lastCountWasContentOnly = false
+                    pendingPersonalScrollDeltaY = 0L
                     return@synchronized false
                 }
-                val repeatedIndex = toIndex >= 0 && toIndex == lastCountedReelIndex
-                val repeatedOffset = toIndex < 0 && scrollDeltaY == 0 && scrollY == lastCountedScrollY
+                val hasFreshVerticalMove = kotlin.math.abs(scrollDeltaY.toLong()) >= MIN_PERSONAL_SCROLL_PX ||
+                    kotlin.math.abs(pendingPersonalScrollDeltaY) >= MIN_PERSONAL_SCROLL_PX ||
+                    (scrollY >= 0 && kotlin.math.abs(scrollY.toLong() - lastCountedScrollY.toLong()) >= MIN_PERSONAL_SCROLL_PX)
+                val repeatedIndex = toIndex >= 0 && toIndex == lastCountedReelIndex && !hasFreshVerticalMove
+                val repeatedOffset = toIndex < 0 && scrollDeltaY == 0 && scrollY == lastCountedScrollY &&
+                    kotlin.math.abs(pendingPersonalScrollDeltaY) < MIN_PERSONAL_SCROLL_PX
                 if ((repeatedIndex || repeatedOffset) && (!replacedContent || nowElapsedMs <= pendingScrollContentUntil)) {
                     if (replacedContent) {
                         lastContentTokens = tokens
@@ -501,6 +584,8 @@ class ReelsDetector(
             lastCountedReelIndex = toIndex
             lastCountedScrollY = scrollY
             lastCountWasContentOnly = false
+            pendingPersonalScrollDeltaY = 0L
+            pendingPersonalScrollElapsedMs = 0L
             pendingScrollContentUntil = if (replacedContent) 0L else nowElapsedMs + EVENT_PAIR_WINDOW_MS
             if (tokens.isNotEmpty()) {
                 lastContentPackage = canonical
@@ -551,6 +636,9 @@ class ReelsDetector(
             lastContentPackage = ""
             lastContentTokens = emptySet()
             lastContentChangeElapsedMs = 0L
+            pendingPersonalScrollPackage = ""
+            pendingPersonalScrollDeltaY = 0L
+            pendingPersonalScrollElapsedMs = 0L
             resetReelIdentity()
             recentScrollTimestamps.clear()
         }
@@ -564,24 +652,44 @@ class ReelsDetector(
         pendingScrollContentUntil = 0L
     }
 
+    private fun hasVerticalContainerClass(classes: List<String>): Boolean = classes.any {
+        it.contains("viewpager") ||
+            it.contains("recyclerview") ||
+            it.contains("verticalviewpager") ||
+            it.contains("pager") ||
+            it.contains("litho")
+    }
+
+    private fun hasVideoSurfaceClass(classes: List<String>): Boolean = classes.any {
+        it.contains("surfaceview") ||
+            it.contains("textureview") ||
+            it.contains("playerview") ||
+            it.contains("videoview")
+    }
+
+    private fun hasDedicatedYouTubeShortsIds(ids: List<String>): Boolean = ids.any { id ->
+        YOUTUBE_SHORTS_PLAYER_IDS.any { id.contains(it) }
+    }
+
+    private fun hasInstagramClipsIds(ids: List<String>): Boolean {
+        val hasStoryViewer = ids.any { it.contains("story_viewer") || it.contains("stories_tray") }
+        val hasExplicitClips = ids.any {
+            it.contains("clips_video_container") ||
+                it.contains("clips_viewer") ||
+                it.contains("clips_ufi") ||
+                it.contains("clips_")
+        }
+        if (hasExplicitClips) return true
+        return !hasStoryViewer && ids.any { it.contains("reel_viewer") }
+    }
+
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
         val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
         val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
 
-        val hasVerticalContainer = classes.any {
-            it.contains("viewpager") ||
-                it.contains("recyclerview") ||
-                it.contains("verticalviewpager") ||
-                it.contains("pager") ||
-                it.contains("litho")
-        }
-        val hasVideoSurface = classes.any {
-            it.contains("surfaceview") ||
-                it.contains("textureview") ||
-                it.contains("playerview") ||
-                it.contains("videoview")
-        }
+        val hasVerticalContainer = hasVerticalContainerClass(classes)
+        val hasVideoSurface = hasVideoSurfaceClass(classes)
 
         return when (socialApp) {
             SocialApp.TIKTOK -> {
@@ -597,28 +705,28 @@ class ReelsDetector(
                     it.contains("viewpager") || it.contains("video") || it.contains("feed") ||
                         it.contains("digg") || it.contains("comment") || it.contains("share")
                 }
+                val hasEngagementRail = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("comment") || it.contains("share") }
                 val textMatch = texts.any {
                     it.contains("for you") || it.contains("original sound") ||
                         (it.contains("comment") && texts.any { t -> t.contains("like") || t.contains("share") })
                 }
-                (hasVerticalContainer || hasVideoSurface) && idMatch && textMatch
+                (hasVerticalContainer || hasVideoSurface || idMatch) &&
+                    (idMatch || hasEngagementRail) &&
+                    textMatch
             }
 
             SocialApp.INSTAGRAM -> {
-                val clipsIdsPresent = ids.any {
-                    it.contains("clips_video_container") ||
-                        it.contains("clips_viewer") ||
-                        it.contains("clips_ufi") ||
-                        it.contains("clips_") ||
-                        it.contains("reel_viewer")
-                }
-                if (isInstagramFeedChrome(ids, texts, clipsIdsPresent)) return false
+                val clipsIdsPresent = hasInstagramClipsIds(ids)
+                val hasViewPager = classes.any { it.contains("viewpager") }
+                if (isInstagramFeedChrome(ids, texts, clipsIdsPresent, hasVideoSurface, hasVerticalContainer, hasViewPager)) return false
                 // Only match Instagram Reels when Clips IDs exist OR video player + real audio/Reels overlay exist
                 // without Home Feed navigation chrome. Plain bottom-bar "Reels" text alone must NOT match a post.
                 val hasStrongAudioOrReelsPlayer = texts.any {
-                    it.contains("original audio") || it.contains("remix")
+                    it.contains("original audio") || it.contains("remix") || it.contains("use audio")
                 } || (hasVideoSurface && texts.any {
-                    it == "reels" || it.contains("original audio") || it.contains("use audio") || it.contains("unmute")
+                    it == "reels" || it.contains("original audio") || it.contains("use audio") ||
+                        it.contains("audio") || it.contains("unmute") || it.contains("mute")
                 })
                 val hasActionCounts = texts.any { it.contains("like") } &&
                     texts.any { it.contains("comment") || it.contains("share") }
@@ -626,27 +734,14 @@ class ReelsDetector(
             }
 
             SocialApp.YOUTUBE -> {
-                val hasDedicatedShortsPlayerIds = ids.any {
-                    it.contains("reel_watch_player") ||
-                        it.contains("reel_recycler") ||
-                        it.contains("reel_player") ||
-                        it.contains("shorts_player") ||
-                        it.contains("reel_time_bar") ||
-                        it.contains("reel_multi_format") ||
-                        it.contains("shorts_video") ||
-                        it.contains("reel_progress") ||
-                        it.contains("reel_watch_fragment")
-                }
+                val hasDedicatedShortsPlayerIds = hasDedicatedYouTubeShortsIds(ids)
                 val idMatch = hasDedicatedShortsPlayerIds || ids.any {
                     it.contains("shorts_container") ||
                         it.contains("shorts_pivot")
                 }
-                if (isYouTubeHomeOrWatchChrome(ids, texts, hasDedicatedShortsPlayerIds)) return false
-                val hasShortsEngagementRail = texts.any { it.contains("like") } &&
-                    texts.any { it.contains("dislike") || it.contains("comment") }
-                val hasRegularBottomBarWithoutPlayer = !idMatch && !hasShortsEngagementRail &&
-                    texts.any { it == "home" } && texts.any { it == "subscriptions" }
-                if (hasRegularBottomBarWithoutPlayer) return false
+                val hasFullPlayerRail = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("dislike") } &&
+                    texts.any { it.contains("comment") || it.contains("share") || it.contains("subscribe") || it.contains("remix") }
                 val hasShortsAction = texts.any {
                     it.contains("remix") ||
                         it.contains("shorts_player") ||
@@ -654,12 +749,17 @@ class ReelsDetector(
                         it.contains("original sound") ||
                         it.contains("unmute")
                 }
-                val hasFullPlayerRail = texts.any { it.contains("like") } &&
-                    texts.any { it.contains("dislike") } &&
-                    texts.any { it.contains("comment") || it.contains("share") || it.contains("subscribe") }
                 val hasShortsLabelWithEngagement = hasShortsAction &&
                     texts.any { it.contains("like") } &&
                     texts.any { it.contains("dislike") || it.contains("comment") || it.contains("share") || it.contains("subscribe") }
+                if (isYouTubeHomeOrWatchChrome(ids, texts, hasDedicatedShortsPlayerIds, hasShortsPlayerRail = hasFullPlayerRail || hasShortsLabelWithEngagement)) {
+                    return false
+                }
+                val hasShortsEngagementRail = texts.any { it.contains("like") } &&
+                    texts.any { it.contains("dislike") || it.contains("comment") }
+                val hasRegularBottomBarWithoutPlayer = !idMatch && !hasShortsEngagementRail &&
+                    texts.any { it == "home" } && texts.any { it == "subscriptions" }
+                if (hasRegularBottomBarWithoutPlayer) return false
                 idMatch || ((hasVerticalContainer || hasVideoSurface) && (hasFullPlayerRail || hasShortsLabelWithEngagement))
             }
 
@@ -670,7 +770,7 @@ class ReelsDetector(
                         it.contains("short_form_video") ||
                         it.contains("reels_viewer")
                 }
-                if (!idMatch && isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds = false)) return false
+                if (!idMatch && isFacebookNewsFeedChrome(ids, texts, hasExplicitReelsIds = false, hasVideoSurface, hasVerticalContainer)) return false
                 val hasNavBarChrome = (texts.any { it == "friends" } && texts.any { it == "notifications" || it == "marketplace" || it == "menu" }) ||
                     (texts.any { it == "home" } && texts.any { it == "menu" || it == "notifications" })
                 val hasStrongReelsPlayerPhrases = texts.any {
@@ -685,7 +785,7 @@ class ReelsDetector(
                 // Do not treat generic "Follow" / "Mute" / "Audio" on News Feed posts as Reels without an explicit Reels signal.
                 val hasExplicitReelsSignal = hasStrongReelsPlayerPhrases ||
                     hasReelsTabSurface ||
-                    (!hasNavBarChrome && texts.any { it == "reels" })
+                    (!hasNavBarChrome && (texts.any { it == "reels" } || (hasVideoSurface && hasVerticalContainer)))
                 val hasEngagement = texts.any { it.contains("like") || it.contains("react") } &&
                     texts.any { it.contains("comment") || it.contains("share") || it.contains("send") }
                 idMatch || ((hasVerticalContainer || hasVideoSurface) && hasExplicitReelsSignal && hasEngagement)
@@ -765,6 +865,7 @@ class ReelsDetector(
             if (normalized.length < 3) continue
             if (normalized in IGNORED_CHROME_LABELS) continue
             if (PURE_TIME_OR_NUMBER_REGEX.matches(normalized)) continue
+            if (TRANSIENT_ACTION_LABEL_REGEX.matches(normalized)) continue
             if (!normalized.any { it.isLetter() }) continue
             result.add(normalized)
             if (result.size >= 24) break
@@ -830,15 +931,31 @@ class ReelsDetector(
         const val DEFAULT_BURST_THRESHOLD = 20
         const val DEFAULT_BURST_COOLDOWN_MS = 15 * 60_000L
 
+        private val YOUTUBE_SHORTS_PLAYER_IDS = setOf(
+            "reel_watch_player", "reel_recycler", "reel_player", "shorts_player",
+            "reel_time_bar", "reel_multi_format", "shorts_video", "reel_progress",
+            "reel_watch_fragment", "reel_watch_container", "reel_player_overlay",
+            "shorts_watch_player", "shorts_video_player"
+        )
         private val WHITESPACE_REGEX = Regex("\\s+")
-        private val PURE_TIME_OR_NUMBER_REGEX = Regex("^(?:\\d+:\\d+(?::\\d+)?(?:\\s*/\\s*\\d+:\\d+(?::\\d+)?)?|[\\d,._%\\s]+[kmb]?\\s*(?:likes?|comments?|views?|shares?|reposts?)?)$")
+        private val PURE_TIME_OR_NUMBER_REGEX = Regex("^(?:\\d+:\\d+(?::\\d+)?(?:\\s*/\\s*\\d+:\\d+(?::\\d+)?)?|[\\d,._%\\s]+[kmb]?\\s*(?:likes?|dislikes?|comments?|views?|shares?|reposts?|saves?|bookmarks?|followers?|subscribers?|s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?|d|days?|w|wk|wks|weeks?)?)$")
+        private val TRANSIENT_ACTION_LABEL_REGEX = Regex("^(?:view(?: all)?\\s+[\\d,.]+[kmb]?\\s+comments?|like this video.*|dislike this video.*|skip ad.*|\\d+\\s+of\\s+\\d+|go to channel)$")
         private val IGNORED_CHROME_LABELS = setOf(
-            "like", "dislike", "unlike", "comment", "comments", "share", "remix",
+            "like", "dislike", "unlike", "remove like", "remove dislike",
+            "comment", "comments", "add a comment", "add comment", "share", "remix",
             "subscribe", "subscribed", "follow", "following", "home", "shorts",
             "reels", "subscriptions", "you", "notifications", "menu", "friends",
-            "search", "more", "more options", "loading", "buffering", "pause",
-            "play", "mute", "unmute", "tap to mute", "tap to unmute", "tap to pause",
-            "sponsored"
+            "search", "search youtube", "explore", "create", "profile", "your profile",
+            "inbox", "live", "shop", "for you", "more", "more options", "action menu",
+            "loading", "buffering", "pause", "play", "pause video", "play video",
+            "tap to play", "mute", "unmute", "tap to mute", "tap to unmute",
+            "tap to pause", "mute audio", "unmute audio", "audio is muted",
+            "audio", "original audio", "original sound", "use audio",
+            "save", "saved", "save reel", "save to playlist", "add to favorites",
+            "remove from favorites", "bookmark", "repost", "see more", "see less",
+            "show more", "show less", "close", "back", "next", "previous",
+            "watch again", "replay", "skip", "skip ad", "learn more", "shop now",
+            "install now", "download", "send message", "sponsored"
         )
     }
 }

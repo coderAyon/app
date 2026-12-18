@@ -74,6 +74,9 @@ class OverlayLockManager(
     private var activeOverlayTargetKey: String = ""
 
     @Volatile
+    private var activeOverlayAttachedOrAdding: Boolean = false
+
+    @Volatile
     private var failedPinAttempts: Int = 0
 
     @Volatile
@@ -92,7 +95,7 @@ class OverlayLockManager(
     var onPinBruteForceAttempt: ((Int) -> Unit)? = null
 
     fun isShowing(): Boolean = synchronized(stateLock) {
-        rootOverlayView?.isAttachedToWindow == true || pendingMode != null
+        activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true || pendingMode != null
     }
 
     fun currentMode(): LockOverlayMode? = synchronized(stateLock) {
@@ -104,7 +107,7 @@ class OverlayLockManager(
     }
 
     fun isOverlayAttached(): Boolean = synchronized(stateLock) {
-        rootOverlayView?.isAttachedToWindow == true
+        activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true
     }
 
     private val pinLabel: String get() = if (preferences.isPersonalUse()) "Personal PIN" else "Parent PIN"
@@ -374,21 +377,27 @@ class OverlayLockManager(
             pendingMode = null
             overlaySeq
         }
-        mainHandler.post {
+        val cleanup = cleanup@{
             var existingToHide: View? = null
             synchronized(stateLock) {
-                if (overlaySeq != capturedSeq) return@post
+                if (overlaySeq != capturedSeq) return@cleanup
                 existingToHide = rootOverlayView
                 rootOverlayView = null
                 activeMode = null
                 pendingMode = null
                 activeOverlayTargetKey = ""
+                activeOverlayAttachedOrAdding = false
                 bonusStatusLabel = null
                 bonusActionBtn = null
             }
-            val view = existingToHide ?: return@post
+            val view = existingToHide ?: return@cleanup
             hideSoftKeyboard(view)
             runCatching { windowManager.removeViewImmediate(view) }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post { cleanup() }
         }
     }
 
@@ -446,7 +455,9 @@ class OverlayLockManager(
                     ) {
                         true
                     } else {
-                        rootOverlayView?.isAttachedToWindow == true && cur == mode && activeOverlayTargetKey == targetKey
+                        (activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true) &&
+                            cur == mode &&
+                            activeOverlayTargetKey == targetKey
                     }
                 }
             }
@@ -467,6 +478,7 @@ class OverlayLockManager(
                     activeMode = null
                     activeOverlayTargetKey = ""
                 }
+                activeOverlayAttachedOrAdding = false
                 bonusStatusLabel = null
                 bonusActionBtn = null
             }
@@ -517,12 +529,33 @@ class OverlayLockManager(
                         onPinUnlocked()
                     }
                 )
+                view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        synchronized(stateLock) {
+                            if (rootOverlayView === v) {
+                                activeOverlayAttachedOrAdding = true
+                            }
+                        }
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        synchronized(stateLock) {
+                            if (rootOverlayView === v) {
+                                activeOverlayAttachedOrAdding = false
+                                rootOverlayView = null
+                                activeMode = null
+                                activeOverlayTargetKey = ""
+                            }
+                        }
+                    }
+                })
                 windowManager.addView(view, params)
                 synchronized(stateLock) {
                     rootOverlayView = view
                     activeMode = mode
                     pendingMode = null
                     activeOverlayTargetKey = targetKey
+                    activeOverlayAttachedOrAdding = true
                 }
             }.onFailure {
                 synchronized(stateLock) {
@@ -530,6 +563,7 @@ class OverlayLockManager(
                         pendingMode = null
                         activeMode = null
                         activeOverlayTargetKey = ""
+                        activeOverlayAttachedOrAdding = false
                     }
                     bonusStatusLabel = null
                     bonusActionBtn = null

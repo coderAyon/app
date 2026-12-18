@@ -663,4 +663,204 @@ class ReelsDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `personal mode accumulates 120hz small deltas and counts ViewPager index advances`() {
+        val igRecyclerReel = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@creator_alpha", "Morning workout"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        val pkg = "com.instagram.android"
+
+        // Restored initial position with zero delta establishes baseline without counting
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = pkg,
+                uiContext = igRecyclerReel,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 1_000L,
+                scrollDeltaY = 0,
+                requireVerticalMovement = true
+            )
+        )
+
+        // Multiple small 120Hz frame deltas (< 24px each) accumulate past the threshold
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = pkg,
+                uiContext = igRecyclerReel,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 2_800L,
+                scrollDeltaY = 10,
+                requireVerticalMovement = true
+            )
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = pkg,
+                uiContext = igRecyclerReel,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 2_816L,
+                scrollDeltaY = 10,
+                requireVerticalMovement = true
+            )
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = pkg,
+                uiContext = igRecyclerReel,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 2_832L,
+                scrollDeltaY = 10,
+                requireVerticalMovement = true
+            )
+        )
+
+        // ViewPager2 transitions with scrollY = 0 and scrollDeltaY = 0 also count cleanly after debounce
+        val vpDetector = ReelsDetector(debounceMs = 1_500L)
+        val ytPagerShorts = ScreenUiContext(
+            viewIds = listOf("com.google.android.youtube:id/reel_watch_player"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Comment", "Share"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        assertFalse(
+            vpDetector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = ytPagerShorts,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 10_000L,
+                scrollDeltaY = 0,
+                requireVerticalMovement = true
+            )
+        )
+        assertTrue(
+            vpDetector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = ytPagerShorts,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 1,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 12_000L,
+                scrollDeltaY = 0,
+                requireVerticalMovement = true
+            )
+        )
+        assertTrue(
+            vpDetector.shouldCountReelScroll(
+                packageName = "com.google.android.youtube",
+                uiContext = ytPagerShorts,
+                eventClassName = "androidx.viewpager2.widget.ViewPager2",
+                fromIndex = 2,
+                toIndex = 3,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 14_000L,
+                scrollDeltaY = 0,
+                requireVerticalMovement = true
+            )
+        )
+    }
+
+    @Test
+    fun `virtualized toIndex zero swipe counts with fresh vertical delta after debounce`() {
+        val fbReels = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf("Reels", "Like", "Comment", "Share", "@fb_creator"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbReels,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 0,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 1_000L,
+                scrollDeltaY = 180,
+                requireVerticalMovement = true
+            )
+        )
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbReels,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 0,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 3_000L,
+                scrollDeltaY = 220,
+                requireVerticalMovement = true
+            )
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(
+                packageName = "com.facebook.katana",
+                uiContext = fbReels,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 0,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 5_000L,
+                scrollDeltaY = 4,
+                requireVerticalMovement = true
+            )
+        )
+    }
+
+    @Test
+    fun `content advance ignores single button or ad label toggles on same reel`() {
+        val reelOne = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@creator_one", "Morning coffee walk", "Like", "Comment", "Share", "Mute"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val reelOneToggled = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@creator_one", "Morning coffee walk", "Liked by you", "Comment", "Share", "Unmute", "Sponsored"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+        val reelTwo = ScreenUiContext(
+            viewIds = listOf("com.instagram.android:id/clips_video_container"),
+            textsAndDescriptions = listOf("Reels", "@creator_two", "Sunset timelapse at beach", "Like", "Comment", "Share", "Mute"),
+            classNames = listOf("androidx.viewpager2.widget.ViewPager2")
+        )
+
+        assertFalse(
+            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelOne, 1_000L)
+        )
+        assertFalse(
+            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelOneToggled, 2_800L)
+        )
+        assertTrue(
+            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelTwo, 4_600L)
+        )
+    }
 }
