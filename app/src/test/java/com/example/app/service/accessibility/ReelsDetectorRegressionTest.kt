@@ -313,4 +313,156 @@ class ReelsDetectorRegressionTest {
             detector.isShortFormFeed(SocialApp.TIKTOK, tikTokObfuscated)
         )
     }
+
+    @Test
+    fun rejectsFacebookNewsFeedInlineSponsoredAdAndYouTubeWatchWithCachedShorts() {
+        val fbInlineAd = ScreenUiContext(
+            viewIds = listOf("android:id/list"),
+            textsAndDescriptions = listOf(
+                "Like button. Double-tap and hold to react to the comment.",
+                "Comment, 13 comments",
+                "Share button. Double-tap to share the post.",
+                "Save post",
+                "Comment publicly as user",
+                "Ad•Shared with: Public",
+                "More options for Circle Network's post",
+                "Hide Ad",
+                "Reel",
+                "Mute sound",
+                "Shared link: MESSENGER",
+                "Send message"
+            ),
+            classNames = listOf("androidx.viewpager.widget.ViewPager", "androidx.recyclerview.widget.RecyclerView")
+        )
+        assertFalse(
+            "Facebook News Feed inline sponsored Reel ad must NOT be counted as Reels",
+            detector.isShortFormFeed(SocialApp.FACEBOOK, fbInlineAd)
+        )
+
+        val fbRealReels = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf(
+                "Reels",
+                "Create reel",
+                "Open your library",
+                "View Creator's reels",
+                "Like button. Double-tap and hold to react.",
+                "119K reactions",
+                "622 comments",
+                "Share, 2.4k shares",
+                "Save, 2.9k saves",
+                "Reels, tab 2 of 6"
+            ),
+            classNames = listOf("androidx.viewpager.widget.ViewPager", "androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(
+            "Real Facebook Reels viewer must continue to be detected",
+            detector.isShortFormFeed(SocialApp.FACEBOOK, fbRealReels)
+        )
+
+        val ytWatchWithCachedReel = ScreenUiContext(
+            viewIds = listOf(
+                "com.google.android.youtube:id/watch_player",
+                "com.google.android.youtube:id/video_metadata_layout",
+                "com.google.android.youtube:id/watch_list",
+                "com.google.android.youtube:id/reel_watch_player"
+            ),
+            textsAndDescriptions = listOf("Like", "Dislike", "Comments", "Share", "Subscribe"),
+            classNames = listOf("android.view.SurfaceView", "android.support.v7.widget.RecyclerView")
+        )
+        assertFalse(
+            "Regular YouTube Watch page with cached Shorts fragment must NOT count as Shorts",
+            detector.isShortFormFeed(SocialApp.YOUTUBE, ytWatchWithCachedReel)
+        )
+    }
+
+    @Test
+    fun countsModernFacebookReelsWithInlineAddACommentBarButRejectsOpenCommentDrawer() {
+        val fbReelInlineComposer = ScreenUiContext(
+            viewIds = listOf("com.facebook.katana:id/(name removed)"),
+            textsAndDescriptions = listOf(
+                "Reel",
+                "Video",
+                "View Vicky Chauhan's reels",
+                "Vicky Chauhan · Original audio",
+                "Vicky Chauhan, privacy setting Public. View profile",
+                "Follow",
+                "Chatgpt in 2099 #cybersecurity #coding #ai",
+                "Like button. Double-tap and hold to react.",
+                "46K reactions",
+                "441 comments",
+                "Share, 1.2k shares",
+                "Save, 4.4k saves",
+                "More options",
+                "Add a Comment",
+                "Add a comment",
+                "Mention",
+                "FbShortsComposerAttachmentComponentSpec_STICKER",
+                "Add a GIF"
+            ),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView", "android.view.ViewGroup")
+        )
+        val fbReelInlineComposerNext = fbReelInlineComposer.copy(
+            textsAndDescriptions = fbReelInlineComposer.textsAndDescriptions.map {
+                when {
+                    it.contains("Vicky Chauhan") -> it.replace("Vicky Chauhan", "Farhan")
+                    it.contains("Chatgpt") -> "Narayanganj street tour #reels"
+                    else -> it
+                }
+            }
+        )
+        assertTrue(
+            "Modern Facebook Reel with inline 'Add a comment' bar must be detected",
+            detector.isShortFormFeed(SocialApp.FACEBOOK, fbReelInlineComposer)
+        )
+        assertTrue(
+            "First real Facebook Reel swipe with inline composer bar must count",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = fbReelInlineComposer,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 0,
+                toIndex = 1,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 40_000L,
+                scrollDeltaY = 1_200,
+                requireVerticalMovement = false
+            )
+        )
+        assertTrue(
+            "Second real Facebook Reel swipe with inline composer bar must count",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = fbReelInlineComposerNext,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 1,
+                toIndex = 2,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 43_000L,
+                scrollDeltaY = 1_200,
+                requireVerticalMovement = false
+            )
+        )
+
+        val fbOpenCommentDrawer = fbReelInlineComposer.copy(
+            textsAndDescriptions = fbReelInlineComposer.textsAndDescriptions + listOf("Most relevant", "All comments")
+        )
+        assertFalse(
+            "Scrolling inside an open Facebook comment drawer must NOT count as a new Reel",
+            detector.shouldCountReelScroll(
+                packageName = SocialApp.FACEBOOK.primaryPackage,
+                uiContext = fbOpenCommentDrawer,
+                eventClassName = "androidx.recyclerview.widget.RecyclerView",
+                fromIndex = 2,
+                toIndex = 3,
+                scrollX = 0,
+                scrollY = 0,
+                nowElapsedMs = 46_000L,
+                scrollDeltaY = 900,
+                requireVerticalMovement = false
+            )
+        )
+    }
 }

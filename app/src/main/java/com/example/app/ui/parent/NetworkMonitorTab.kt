@@ -260,7 +260,10 @@ fun NetworkMonitorTab(
                 else -> buildList {
                     if (policy.blockAdultDomains) add("Safe filter on")
                     if (policy.blockSocialWeb) add("Social web blocked")
-                    if (policy.blockedDomains.isNotEmpty()) add("${policy.blockedDomains.size} custom site(s)")
+                    if (policy.blockedDomains.isNotEmpty()) {
+                        val n = policy.blockedDomains.size
+                        add(if (n == 1) "1 custom site" else "$n custom sites")
+                    }
                 }.joinToString(" • ").ifBlank { "Active" }
             }
 

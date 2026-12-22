@@ -25,7 +25,7 @@ internal object StudyVocabulary {
         "yaqeen institute", "onepath network", "nak", "nouman ali khan",
         "mufti menk", "zakir naik", "mizanur rahman azhari", "ahmadullah",
         "geeksforgeeks", "w3schools", "tutorialspoint", "programiz", "javatpoint", "sumit saha",
-        "shaykh ahmadullah", "as-sunnah"
+        "shaykh ahmadullah", "as-sunnah", "adda247", "physics wallah", "unacademy"
     )
 
     val STUDY_STRONG_PHRASES = listOf(
@@ -52,6 +52,10 @@ internal object StudyVocabulary {
         "organic chemistry", "chemical bonding", "periodic table", "cell division",
         "study with me", "past paper", "board question", "model test",
         "exam preparation", "job preparation", "medical admission", "engineering admission",
+        "bank exams", "previous year question", "previous year questions",
+        "virtual memory", "cpu scheduling", "hash table", "segment tree",
+        "greedy algorithm", "divide and conquer", "gradient descent",
+        "reinforcement learning", "load balancing", "raspberry pi",
         "varsity admission", "english grammar", "spoken english", "bangla tutorial",
         "bangla class", "solved problem", "math solution", "higher math",
         "physics class", "physics 1st", "physics 2nd", "chemistry class",
@@ -115,6 +119,9 @@ internal object StudyVocabulary {
         "sociology", "psychology", "philosophy", "grammar", "vocabulary",
         "pronunciation", "writing", "reading", "listening", "speaking",
         "ielts", "toefl", "gre", "gmat", "sat", "bcs", "ssc", "hsc", "ict",
+        "pyq", "pyqs", "reasoning", "aptitude", "quantitative", "ibps",
+        "projectile", "binomial", "mensuration", "paging", "segmentation",
+        "trie", "backpropagation", "eigenvalue", "microservices", "esp32", "embedded",
         "admission", "varsity", "buet", "cuet", "kuet", "ruet", "sust",
         "exam", "exams", "midterm", "revision", "revise", "mcq", "cq",
         "chapter", "lesson", "unit", "module", "syllabus", "assignment",
@@ -181,6 +188,7 @@ internal object StudyVocabulary {
         "world cup", "viral video", "funny moments", "comedy show", "stand up comedy",
         "prank video", "reaction video", "bangla gaan", "new song", "hit song",
         "dj remix", "dance video", "anime episode", "movie trailer", "teaser trailer",
+        "breaking news", "today news", "আজকের খবর", "ব্রেকিং নিউজ",
         "full episode", "new episode", "roast video", "24 hours challenge",
         "বাংলা নাটক", "নতুন নাটক", "ঈদ নাটক", "বাংলা গান", "নতুন গান",
         "মিউজিক ভিডিও", "ফ্রি ফায়ার", "ফ্রি ফায়ার", "খেলা হাইলাইটস",
@@ -198,6 +206,8 @@ internal object StudyVocabulary {
         "highlights", "ipl", "bpl", "celebrity", "compilation", "fails", "cartoon",
         "anime", "gaan", "gan", "addabazi", "khela", "entertainment", "showbiz",
         "picnic", "party", "speedrun", "playthrough", "concert", "celebs", "mukbang",
+        "recipe", "recipes", "cooking", "biryani", "makeup", "hairstyle", "mehendi", "mehndi", "asmr",
+        "রান্না", "রেসিপি", "বিরিয়ানি", "বিরিয়ানি", "মেকআপ", "খবর", "নিউজ",
         "scandal", "gossiping", "নাটক", "সিনেমা", "মুভি", "গান", "কমেডি", "ফানি",
         "ব্লগ", "ভ্লগ", "প্র্যাংক", "রোস্ট", "খেলা", "হাইলাইটস", "কার্টুন", "গেমপ্লে",
         "পাবজি", "হাসির", "আড্ডা"

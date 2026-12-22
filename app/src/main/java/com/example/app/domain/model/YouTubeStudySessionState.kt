@@ -36,6 +36,9 @@ class YouTubeStudySessionState {
         private set
 
     @Volatile
+    private var sawPausedAfterDismiss: Boolean = false
+
+    @Volatile
     var pendingNonStudyVideoKey: String = ""
         private set
     private var pendingSinceMs = 0L
@@ -66,7 +69,10 @@ class YouTubeStudySessionState {
         latestScan.incrementAndGet()
         val key = StudyContentClassifier.UNTITLED_SHORT_KEY
         allowedVideoKeys.remove(key)
-        if (dismissedVideoKey == key) dismissedVideoKey = ""
+        if (dismissedVideoKey == key) {
+            dismissedVideoKey = ""
+            sawPausedAfterDismiss = false
+        }
         pendingNonStudyVideoKey = ""
     }
 
@@ -75,6 +81,7 @@ class YouTubeStudySessionState {
         allowedVideoKeys.remove(StudyContentClassifier.UNTITLED_SHORT_KEY)
         dismissedVideoKey = ""
         lastDismissedElapsedMs = 0L
+        sawPausedAfterDismiss = false
         pendingNonStudyVideoKey = ""
         lastPausedVideoKey = ""
         lastPauseActionElapsedMs = 0L
@@ -100,6 +107,7 @@ class YouTubeStudySessionState {
     fun onDismissToScroll(videoKey: String, nowElapsedMs: Long) {
         dismissedVideoKey = videoKey
         lastDismissedElapsedMs = nowElapsedMs
+        sawPausedAfterDismiss = false
         pendingNonStudyVideoKey = ""
         holdStudyAudioFocus = true
     }
@@ -110,6 +118,7 @@ class YouTubeStudySessionState {
         }
         if (dismissedVideoKey == videoKey) {
             dismissedVideoKey = ""
+            sawPausedAfterDismiss = false
         }
         lastPausedVideoKey = ""
         pendingNonStudyVideoKey = ""
@@ -146,6 +155,7 @@ class YouTubeStudySessionState {
         when (decision.verdict) {
             ContentVerdict.STUDY -> {
                 dismissedVideoKey = ""
+                sawPausedAfterDismiss = false
                 lastPausedVideoKey = ""
                 pendingNonStudyVideoKey = ""
                 holdStudyAudioFocus = false
@@ -176,15 +186,20 @@ class YouTubeStudySessionState {
                     if (msSinceDismiss < CLICK_BLEED_GUARD_MS) {
                         return StudySessionOutcome.NoOp
                     }
-                    if (audioCurrentlyPlaying && msSinceDismiss < DISMISS_PLAY_GRACE_MS && !fromPlayOrTap) {
-                        return StudySessionOutcome.SilentRePauseOnly
-                    }
-                    val attemptedPlay = fromPlayOrTap || (audioCurrentlyPlaying && msSinceDismiss >= DISMISS_PLAY_GRACE_MS)
-                    if (!attemptedPlay) {
-                        return StudySessionOutcome.NoOp
+                    // After "Close & Scroll", ignore lingering YouTube "Pause video" accessibility
+                    // labels; only real OS audio resuming after an observed pause, an explicit
+                    // Play tap, or audio focus theft (handled via onAudioFocusStolen) should re-pop.
+                    if (!audioCurrentlyPlaying) {
+                        sawPausedAfterDismiss = true
+                        if (!fromPlayOrTap) return StudySessionOutcome.NoOp
+                    } else if (!fromPlayOrTap) {
+                        if (msSinceDismiss < DISMISS_PLAY_GRACE_MS || !sawPausedAfterDismiss) {
+                            return StudySessionOutcome.SilentRePauseOnly
+                        }
                     }
                 } else if (dismissedVideoKey.isNotBlank() && dismissedVideoKey != key) {
                     dismissedVideoKey = ""
+                    sawPausedAfterDismiss = false
                 }
 
                 // A generic title can arrive before its channel or description. Give it

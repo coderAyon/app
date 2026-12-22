@@ -624,10 +624,14 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 VpnService.prepare(context)?.let(::openSettings)
                             }
                             change {
+                                val stillNeedsVpn = it.blockAdultDomains ||
+                                    it.blockSocialWeb ||
+                                    it.internetBlockedPackages.isNotEmpty() ||
+                                    it.blockedDomains.isNotEmpty()
                                 it.copy(
                                     cutAllSocialInternet = enabled,
                                     cutSocialInternetPackages = apps ?: it.cutSocialInternetPackages,
-                                    dnsFilterEnabled = if (enabled) true else it.dnsFilterEnabled
+                                    dnsFilterEnabled = if (enabled) true else stillNeedsVpn
                                 )
                             }
                         },
@@ -636,7 +640,16 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 warnIfProtectionPaused("Safe Browsing")
                                 VpnService.prepare(context)?.let(::openSettings)
                             }
-                            change { it.copy(dnsFilterEnabled = enabled, blockAdultDomains = enabled) }
+                            change {
+                                val stillNeedsVpn = it.cutAllSocialInternet ||
+                                    it.internetBlockedPackages.isNotEmpty() ||
+                                    it.blockSocialWeb ||
+                                    it.blockedDomains.isNotEmpty()
+                                it.copy(
+                                    dnsFilterEnabled = if (enabled) true else stillNeedsVpn,
+                                    blockAdultDomains = enabled
+                                )
+                            }
                         },
                         onToggleDoomscrollGuard = { enabled, limit ->
                             if (enabled) warnIfProtectionPaused("Doomscroll Guard")
@@ -646,10 +659,21 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             }
                         },
                         onToggleRequirePinAfterBoot = { enabled ->
-                            if (enabled && !Settings.canDrawOverlays(context)) settingsOpen = true
-                            else change { it.copy(requirePinAfterBoot = enabled) }
+                            if (enabled && !Settings.canDrawOverlays(context)) {
+                                settingsOpen = true
+                            } else {
+                                if (enabled) warnIfProtectionPaused("Boot PIN Lock")
+                                change { it.copy(requirePinAfterBoot = enabled) }
+                            }
                         },
-                        onToggleBlockPowerMenu = { enabled -> change { it.copy(blockPowerMenu = enabled) } },
+                        onToggleBlockPowerMenu = { enabled ->
+                            if (enabled && (!accessibilityReady || !overlayReady)) {
+                                settingsOpen = true
+                            } else {
+                                if (enabled) warnIfProtectionPaused("Power Menu Lock")
+                                change { it.copy(blockPowerMenu = enabled) }
+                            }
+                        },
                         isVpnReady = vpnReady,
                         onRequestVpnPermission = { VpnService.prepare(context)?.let(::openSettings) },
                         isParentTamperGuardReady = accessibilityReady && usageAccessReady && overlayReady && adminReady,
@@ -718,9 +742,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 VpnService.prepare(context)?.let(::openSettings)
                             }
                             change {
+                                val nextPkgs = it.internetBlockedPackages.withItem(pkg, cut)
+                                val stillNeedsVpn = nextPkgs.isNotEmpty() ||
+                                    it.cutAllSocialInternet ||
+                                    it.blockAdultDomains ||
+                                    it.blockSocialWeb ||
+                                    it.blockedDomains.isNotEmpty()
                                 it.copy(
-                                    internetBlockedPackages = it.internetBlockedPackages.withItem(pkg, cut),
-                                    dnsFilterEnabled = if (cut) true else it.dnsFilterEnabled
+                                    internetBlockedPackages = nextPkgs,
+                                    dnsFilterEnabled = if (cut) true else stillNeedsVpn
                                 )
                             }
                         },
@@ -1107,7 +1137,13 @@ private fun PersonalPinPanel(
                         resetPinMode = false
                         firstPin = null
                         error = null
-                    }) else if (!locked) onCancel else null,
+                    }) else if (!effectiveCreating && !locked && onCancel != null && fullScreen) {
+                        null
+                    } else if (!locked) {
+                        onCancel
+                    } else {
+                        null
+                    },
                     secondaryActionText = if (!effectiveCreating && !locked && onCancel != null && fullScreen) "Switch Mode" else null,
                     onSecondaryAction = if (!effectiveCreating && !locked && fullScreen) onCancel else null,
                     requireManualSubmit = true,

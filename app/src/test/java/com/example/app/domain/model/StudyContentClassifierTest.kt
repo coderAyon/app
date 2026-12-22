@@ -300,4 +300,146 @@ class StudyContentClassifierTest {
         assertEquals(ContentVerdict.NEUTRAL, decision2.verdict)
         assertFalse(decision2.shouldPause)
     }
+
+    @Test
+    fun watchPageIdsOverrideCachedShortsFragmentAndIgnoreSponsoredAdTitles() {
+        val watchWithCachedShorts = ScreenUiContext(
+            viewIds = listOf(
+                "com.google.android.youtube:id/watch_player",
+                "com.google.android.youtube:id/video_metadata_layout",
+                "com.google.android.youtube:id/watch_list",
+                "com.google.android.youtube:id/reel_watch_player"
+            ),
+            textsAndDescriptions = listOf(
+                "Data Structures Easy to Advanced Course - Full Tutorial",
+                "Subscribe",
+                "Like",
+                "Share"
+            ),
+            classNames = listOf("android.view.SurfaceView", "android.support.v7.widget.RecyclerView")
+        )
+        assertFalse(StudyContentClassifier.isYouTubeShortsContext(watchWithCachedShorts))
+        val studyDecision = StudyContentClassifier.classifyYouTubeScreen(
+            uiContext = watchWithCachedShorts,
+            watchTitleHints = listOf("Data Structures Easy to Advanced Course - Full Tutorial")
+        )
+        assertEquals(ContentVerdict.STUDY, studyDecision.verdict)
+        assertFalse(studyDecision.shouldPause)
+
+        assertFalse(
+            StudyContentClassifier.isMeaningfulVideoText(
+                "Sponsored – বিশ্বের দ্রুততম রোলিং মিলের অত্যাধুনিক প্রযুক্তিতে প্রস্তুত হচ্ছে AKS TMT"
+            )
+        )
+        assertFalse(StudyContentClassifier.isMeaningfulVideoText("Sponsored · Acme Brand Deal"))
+        assertFalse(StudyContentClassifier.isMeaningfulVideoText("Ad · Learn more"))
+    }
+
+    @Test
+    fun mediaSessionMetadataPausesWatchVideosWhenLithoHidesTitleText() {
+        val lithoWatchWithoutTitle = ScreenUiContext(
+            viewIds = listOf(
+                "com.google.android.youtube:id/watch_player",
+                "com.google.android.youtube:id/video_metadata_layout",
+                "com.google.android.youtube:id/watch_panel",
+                "com.google.android.youtube:id/watch_list"
+            ),
+            textsAndDescriptions = listOf(
+                "1.8bn views",
+                "19m likes",
+                "Subscribe to Rick Astley.",
+                "like this video along with 19,597,020 other people",
+                "Dislike this video",
+                "Share",
+                "More actions"
+            ),
+            classNames = listOf("android.support.v7.widget.RecyclerView")
+        )
+        assertTrue(StudyContentClassifier.isYouTubeWatchPlayer(lithoWatchWithoutTitle))
+
+        val gtaDecision = StudyContentClassifier.classifyYouTubeScreen(
+            uiContext = lithoWatchWithoutTitle,
+            isShortsPlayer = false,
+            watchTitleHints = listOf("Grand Theft Auto V Trailer"),
+            channelHint = "Rockstar Games",
+            hasHighConfidenceTitle = true
+        )
+        assertEquals(ContentVerdict.DISTRACTION, gtaDecision.verdict)
+        assertTrue(gtaDecision.shouldPause)
+
+        val rickDecision = StudyContentClassifier.classifyYouTubeScreen(
+            uiContext = lithoWatchWithoutTitle,
+            isShortsPlayer = false,
+            watchTitleHints = listOf("Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"),
+            channelHint = "Rick Astley",
+            hasHighConfidenceTitle = true
+        )
+        assertEquals(ContentVerdict.DISTRACTION, rickDecision.verdict)
+        assertTrue(rickDecision.shouldPause)
+
+        val banglaNatok = StudyContentClassifier.classifyTopicText(
+            titleForDisplay = "Jackpot | জ্যাকপট | Zibon | Shimul | Rumel | Nidra Neha | Bangla New Natok 2026 | Bongo Original",
+            channelHint = "Bongo"
+        )
+        assertEquals(ContentVerdict.DISTRACTION, banglaNatok.verdict)
+        assertTrue(banglaNatok.shouldPause)
+
+        val pyqStudy = StudyContentClassifier.classifyTopicText(
+            titleForDisplay = "IBPS Clerk Mains Machine Input PYQ Based | IBPS Clerk Mains Reasoning | By Shubham Sir",
+            channelHint = "Adda247 Bank Exams"
+        )
+        assertEquals(ContentVerdict.STUDY, pyqStudy.verdict)
+        assertFalse(pyqStudy.shouldPause)
+
+        val jsBangla = StudyContentClassifier.classifyTopicText(
+            titleForDisplay = "#00 JavaScript Bangla Tutorial | Course Outline",
+            channelHint = "Learn with Sumit"
+        )
+        assertEquals(ContentVerdict.STUDY, jsBangla.verdict)
+        assertFalse(jsBangla.shouldPause)
+    }
+
+    @Test
+    fun examinerRandomSearchStressTestAllowsRealStudyAndBlocksLifestyleNewsReviews() {
+        val studyTitles = listOf(
+            "Projectile Motion Physics Lecture 1" to "Fahad's Tutorial",
+            "TCP vs UDP Explained" to "NetworkChuck",
+            "Virtual Memory and Paging in OS" to "Gate Smashers",
+            "Binomial Theorem Class 11 Math" to "Physics Wallah",
+            "Gradient Descent & Backpropagation" to "3Blue1Brown",
+            "ESP32 IoT Project Tutorial" to "Tech",
+            "English Grammar Tense Bangla" to "10 Minute School",
+            "Accounting Journal Entry Basics" to "Shikho",
+            "The history of World War 2" to "Oversimplified",
+            "How DNS works" to "Computerphile",
+            "What is recursion?" to "Abdul Bari",
+            "সন্ধি ও সমাস বাংলা ২য় পত্র" to "10 Minute School",
+            "মুক্তিযুদ্ধের ইতিহাস বিসিএস প্রস্তুতি" to "Udvash",
+            "ক্যালকুলাস হলো সেই ভাষা" to "Curious Bangali"
+        )
+        for ((title, ch) in studyTitles) {
+            val d = StudyContentClassifier.classifyTopicText(titleForDisplay = title, channelHint = ch)
+            assertEquals("Expected STUDY for '$title' ($ch)", ContentVerdict.STUDY, d.verdict)
+        }
+
+        val distractionTitles = listOf(
+            "Samsung S27 Ultra is here - A BIG Change Is Coming!" to "Technology Gyan",
+            "iPhone 18 Pro Max VS Galaxy S26 Ultra" to "SamZone",
+            "What is the price of iPhone 17 in Bangladesh?" to "Tech Shop",
+            "কিভাবে বিরিয়ানি রান্না করবেন" to "Bangla Kitchen",
+            "জেনে নিন আজকের তাজা খবর" to "Somoy TV",
+            "Chicken Biryani Recipe at Home" to "Food Channel",
+            "Bridal Makeup Tutorial 2026" to "Beauty Tips",
+            "ASMR Eating Crispy Chicken Mukbang" to "Foodie",
+            "Cox's Bazar Travel Vlog" to "Wanderer",
+            "Messi Best Goals & Skills" to "Football HD",
+            "Breaking News Live Update" to "Channel 24",
+            "Free Fire New Update Headshot" to "Gamer BD"
+        )
+        for ((title, ch) in distractionTitles) {
+            val d = StudyContentClassifier.classifyTopicText(titleForDisplay = title, channelHint = ch)
+            assertEquals("Expected DISTRACTION for '$title' ($ch)", ContentVerdict.DISTRACTION, d.verdict)
+            assertTrue(d.shouldPause)
+        }
+    }
 }

@@ -687,7 +687,16 @@ fun ParentDashboardScreen(
                                     },
                                     onToggleSafeBrowsing = { enabled ->
                                         notifyIfChildProtectionOff(enabled)
-                                        onUpdateDnsShield(enabled, null, true.takeIf { enabled })
+                                        val policy = activeChild.policy
+                                        val stillNeedsVpn = policy.cutAllSocialInternet ||
+                                            policy.internetBlockedPackages.isNotEmpty() ||
+                                            policy.blockSocialWeb ||
+                                            policy.blockedDomains.isNotEmpty()
+                                        onUpdateDnsShield(
+                                            if (enabled) true else stillNeedsVpn,
+                                            null,
+                                            enabled
+                                        )
                                     },
                                     onToggleDoomscrollGuard = onToggleDoomscrollGuard,
                                     onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,

@@ -204,7 +204,7 @@ fun SocialControlTab(
     val studyBlockedPackages = remember(policy.studyModeEnabled, policy.studyModeBlockedPackages) {
         if (policy.studyModeEnabled) policy.effectiveStudyModeBlockedPackages() else emptySet()
     }
-    val onEditApp = remember { { pkg: String -> editingPackage = pkg } }
+    val onEditApp = remember(policy.childDeviceId) { { pkg: String -> editingPackage = pkg } }
     val appRow: @Composable (AppControlRow) -> Unit = { app ->
         val pkg = app.packageName
         AppControlCard(

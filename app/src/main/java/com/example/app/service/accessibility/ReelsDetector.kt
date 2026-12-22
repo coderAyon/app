@@ -129,13 +129,41 @@ class ReelsDetector(
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
         val hasYtCommentTabs = texts.any { it == "comments" || it.startsWith("comments ") } &&
             texts.any { it == "top" || it == "newest" || it == "timed" }
+        val hasCommentSheetHeader = texts.any {
+            it == "comments" ||
+                it.startsWith("comments ") ||
+                it == "all comments" ||
+                it == "most relevant" ||
+                it == "newest"
+        }
+        // Modern Facebook Reels permanently renders an inline "Add a comment" composer bar
+        // (alongside Mention / FbShortsComposerAttachmentComponentSpec_STICKER / Add a GIF)
+        // even when no comment drawer is open.
+        val hasFbInlineComposerOnly = texts.any {
+            it.contains("fbshortscomposer") || it == "add a gif" || it == "mention"
+        }
         return hasYtCommentTabs || texts.any {
-            it.contains("add a comment") ||
-                it.contains("write a comment") ||
+            it.contains("write a comment") ||
                 it.contains("top comments") ||
                 it.contains("newest first") ||
-                it.contains("replying to")
+                it.contains("most relevant") ||
+                it.contains("all comments") ||
+                it.contains("replying to") ||
+                (!hasFbInlineComposerOnly && hasCommentSheetHeader && it.contains("add a comment"))
         }
+    }
+
+    private fun hasStrongYouTubeWatchIds(ids: List<String>): Boolean {
+        val hasPlayer = ids.any {
+            (it.contains("watch_player") && !it.contains("reel_watch") && !it.contains("shorts_watch")) ||
+                it.contains("watch_while_time_bar")
+        }
+        val hasMetadataPanel = ids.any {
+            it.contains("video_metadata") || it.contains("watch_panel") ||
+                it.contains("watch_list") || it.contains("watch_next") ||
+                it.contains("watch_while_time_bar")
+        }
+        return hasPlayer && hasMetadataPanel
     }
 
     private fun isYouTubeHomeOrWatchChrome(
@@ -144,11 +172,15 @@ class ReelsDetector(
         hasExplicitShortsIds: Boolean,
         hasShortsPlayerRail: Boolean = false
     ): Boolean {
+        if (hasStrongYouTubeWatchIds(ids)) return true
         if (hasExplicitShortsIds) return false
         val hasStrongNonShortsIds = ids.any {
             (it.contains("watch_player") && !it.contains("reel_watch") && !it.contains("shorts_watch")) ||
+                it.contains("video_metadata") ||
                 it.contains("watch_panel") ||
                 it.contains("watch_list") ||
+                it.contains("watch_next") ||
+                it.contains("watch_while_time_bar") ||
                 it.contains("search_edit_text") ||
                 it.contains("filter_bar") ||
                 it.contains("filter_chip") ||
@@ -197,6 +229,18 @@ class ReelsDetector(
                 it == "friend requests" ||
                 it.contains("write a comment") ||
                 it.contains("comment as ") ||
+                it.contains("comment publicly as ") ||
+                it.contains("choose group identity") ||
+                it.contains("save post") ||
+                it.contains("hide ad") ||
+                it.contains("hide post") ||
+                it.contains("ad•shared with:") ||
+                it.contains("shared with: public") ||
+                it.contains("shared link:") ||
+                it.contains("view reel by ") ||
+                it.contains("more options for ") ||
+                it.contains("double-tap to share the post") ||
+                it.contains("double-tap and hold to react to the comment") ||
                 it.contains("people you may know") ||
                 it == "suggested for you" ||
                 it.contains("reels and short videos") ||
@@ -219,7 +263,8 @@ class ReelsDetector(
                 it.contains("original audio") ||
                 it.contains("tap to pause") ||
                 it.contains("save reel") ||
-                it.contains("remix")
+                it.contains("remix") ||
+                it.contains("fbshorts")
         }
         val hasReelsTabMarker = texts.any { it == "reels" }
         val hasSoftFeedTexts = !hasStrongReelsPlayerPhrases &&
@@ -734,6 +779,7 @@ class ReelsDetector(
             }
 
             SocialApp.YOUTUBE -> {
+                if (hasStrongYouTubeWatchIds(ids)) return false
                 val hasDedicatedShortsPlayerIds = hasDedicatedYouTubeShortsIds(ids)
                 val idMatch = hasDedicatedShortsPlayerIds || ids.any {
                     it.contains("shorts_container") ||
@@ -778,7 +824,8 @@ class ReelsDetector(
                         it.contains("original audio") ||
                         it.contains("tap to pause") ||
                         it.contains("save reel") ||
-                        it.contains("remix")
+                        it.contains("remix") ||
+                        it.contains("fbshorts")
                 }
                 val hasReelsTabSurface = hasVideoSurface && texts.any { it == "reels" }
                 if (!idMatch && hasNavBarChrome && !hasStrongReelsPlayerPhrases && !hasReelsTabSurface) return false

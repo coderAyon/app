@@ -287,4 +287,25 @@ class BrowserGuardRegressionTest {
         )
         assertFalse(cleanGoogleHome.blocked)
     }
+
+    @Test
+    fun offlineBlockPageNeverTriggersRedirectLoop() {
+        val offlinePage = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = listOf("com.android.chrome:id/url_bar"),
+                textsAndDescriptions = listOf(
+                    "This site can't be reached",
+                    "no-internet.invalid",
+                    "DNS_PROBE_FINISHED_NXDOMAIN",
+                    "Reload"
+                ),
+                classNames = listOf("android.widget.EditText"),
+                inputOrUrlTexts = listOf(BrowserGuardDetector.OFFLINE_BLOCK_URL)
+            ),
+            policy = permissivePolicy,
+            dailyReelsCount = 0
+        )
+        assertFalse("Native offline block URL must never re-trigger BrowserGuard", offlinePage.blocked)
+    }
 }

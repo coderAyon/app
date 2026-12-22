@@ -24,6 +24,9 @@ data class BrowserBlockDecision(
  */
 object BrowserGuardDetector {
 
+    const val OFFLINE_BLOCK_HOST = "no-internet.invalid"
+    const val OFFLINE_BLOCK_URL = "https://no-internet.invalid/"
+
     private val MONITORED_BROWSER_PACKAGES = setOf(
         "com.android.chrome",
         "com.chrome.beta",
@@ -151,6 +154,11 @@ object BrowserGuardDetector {
         }
 
         if (candidateTexts.isEmpty()) {
+            return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
+        }
+        if (uiContext.inputOrUrlTexts.any { it.contains(OFFLINE_BLOCK_HOST, ignoreCase = true) } ||
+            candidateTexts.any { it.trim().equals(OFFLINE_BLOCK_HOST, ignoreCase = true) }
+        ) {
             return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 

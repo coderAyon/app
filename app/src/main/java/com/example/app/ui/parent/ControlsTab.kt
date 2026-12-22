@@ -189,7 +189,7 @@ fun ControlsTab(
                 subtitle = when {
                     youtubeStudyActive && policy.studyModeEnabled ->
                         if (policy.studyModeBlockedPackages.isNotEmpty()) {
-                            "YouTube · ${policy.studyModeBlockedPackages.size} apps paused"
+                            "YouTube · ${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
                         } else {
                             "YouTube + app lock active"
                         }
@@ -198,7 +198,7 @@ fun ControlsTab(
                     youtubeStudyActive ->
                         "YouTube · Study videos only"
                     policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
-                        "${policy.studyModeBlockedPackages.size} apps paused"
+                        "${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
                     policy.studyModeEnabled ->
                         "Active"
                     else ->
@@ -232,7 +232,7 @@ fun ControlsTab(
                 title = "Cut Social Internet",
                 subtitle = when {
                     !policy.cutAllSocialInternet && policy.cutSocialInternetPackages.isNotEmpty() ->
-                        "${policy.cutSocialInternetPackages.size} apps selected"
+                        "${appCountLabel(policy.cutSocialInternetPackages.size)} selected"
                     !policy.cutAllSocialInternet ->
                         "Off"
                     !policy.protectionEnabled ->
@@ -240,7 +240,7 @@ fun ControlsTab(
                     !isVpnReady ->
                         "Allow VPN to cut internet"
                     policy.dnsFilterEnabled && policy.cutSocialInternetPackages.isNotEmpty() ->
-                        "${policy.cutSocialInternetPackages.size} apps blocked"
+                        "${appCountLabel(policy.cutSocialInternetPackages.size)} blocked"
                     policy.dnsFilterEnabled ->
                         "All social blocked"
                     else ->
@@ -528,7 +528,7 @@ fun ControlsTab(
             headline = "Select apps to cut internet",
             description = when {
                 policy.cutAllSocialInternet && policy.cutSocialInternetPackages.isNotEmpty() ->
-                    "Internet cut for ${policy.cutSocialInternetPackages.size} selected apps"
+                    "Internet cut for ${appCountLabel(policy.cutSocialInternetPackages.size)}"
                 policy.cutAllSocialInternet ->
                     "Internet cut for all social apps"
                 else ->
@@ -987,10 +987,10 @@ private fun StudyModeSheet(
                         Text(
                             text = when {
                                 policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
-                                    "${policy.studyModeBlockedPackages.size} apps paused"
+                                    "${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
                                 policy.studyModeEnabled -> "App lock active"
                                 policy.studyModeBlockedPackages.isNotEmpty() ->
-                                    "${policy.studyModeBlockedPackages.size} apps saved"
+                                    "${appCountLabel(policy.studyModeBlockedPackages.size)} saved"
                                 else -> "Optional distracting app lock"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -1127,7 +1127,7 @@ private fun ModeOverviewSheet(
                         .fillMaxWidth()
                         .height(50.dp)
                 ) {
-                    Text("$startLabel ($selectedCount apps)", fontWeight = FontWeight.Bold)
+                    Text("$startLabel (${appCountLabel(selectedCount)})", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onOpenPicker,
@@ -1186,6 +1186,8 @@ private enum class StudyFilter(val label: String) {
     GAMES("Games"),
     BROWSERS("Browsers")
 }
+
+private fun appCountLabel(count: Int): String = if (count == 1) "1 app" else "$count apps"
 
 private fun isStudyDistractingApp(row: AppControlRow): Boolean {
     return SocialAppCatalog.isSocialPackage(row.packageName) ||
@@ -1377,7 +1379,7 @@ internal fun AppSelectionGridDialog(
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 216.dp)
+                            .heightIn(max = 244.dp)
                     ) {
                         gridItems(items = filtered, key = { it.packageName }) { app ->
                             val isChecked = app.packageName in selectedPackages

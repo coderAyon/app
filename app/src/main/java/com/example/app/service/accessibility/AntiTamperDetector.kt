@@ -400,6 +400,34 @@ object AntiTamperDetector {
                 text == "uninstall app?"
         }
 
+    private val SETTINGS_SEARCH_PACKAGES = setOf(
+        "com.android.settings.intelligence",
+        "com.google.android.settings.intelligence"
+    )
+
+    private val SETTINGS_SEARCH_MARKERS = listOf(
+        "recent searches",
+        "delete search",
+        "looking for something else?",
+        "search results for"
+    )
+
+    private fun isSettingsSearchSurface(
+        packageName: String?,
+        normalized: List<String>
+    ): Boolean {
+        val pkgLower = packageName.orEmpty().lowercase(java.util.Locale.ROOT)
+        val hasExplicitModal = normalized.any { text ->
+            CONFIRMATION_DIALOG_MARKERS.any { marker -> text.contains(marker) }
+        }
+        if (hasExplicitModal) return false
+        if (pkgLower in SETTINGS_SEARCH_PACKAGES) return true
+        if (!isSettingsOrInstallerPackage(packageName)) return false
+        return normalized.any { text ->
+            SETTINGS_SEARCH_MARKERS.any { marker -> text.contains(marker) }
+        }
+    }
+
     private fun isAppListOverviewScreen(normalized: List<String>): Boolean {
         if (isGenericUninstallPrompt(normalized)) return false
         val hasExplicitModal = normalized.any { text ->
@@ -512,6 +540,7 @@ object AntiTamperDetector {
         val normalized = screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
         if (normalized.isEmpty()) return ProtectedContextUpdate.KEEP
 
+        if (isSettingsSearchSurface(packageName, normalized)) return ProtectedContextUpdate.CLEAR
         if (isAppListOverviewScreen(normalized)) return ProtectedContextUpdate.CLEAR
         if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return ProtectedContextUpdate.CLEAR
         if (isOtherAppInfoScreen(packageName, normalized, includeStealthAlias)) return ProtectedContextUpdate.CLEAR
@@ -577,6 +606,7 @@ object AntiTamperDetector {
             if (isPrivateDnsTamperNormalized(normalized)) return true
         }
 
+        if (isSettingsSearchSurface(packageName, normalized)) return false
         if (isAppListOverviewScreen(normalized)) return false
         if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return false
         if (isOtherAppInfoScreen(packageName, normalized, includeStealthAlias)) return false

@@ -136,4 +136,32 @@ class YouTubeStudySessionStateTest {
         val lockAfterSettle = state.evaluate(nonStudyDecision, nowElapsedMs = 1_360L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
         assertTrue(lockAfterSettle is StudySessionOutcome.PauseAndShowLock)
     }
+
+    @Test
+    fun dismissToScrollDoesNotRepopFromLingeringAudioWithoutObservedPause() {
+        val state = YouTubeStudySessionState()
+        assertTrue(
+            state.evaluate(nonStudyDecision, nowElapsedMs = 1_000L, fromPlayOrTap = true, audioCurrentlyPlaying = true)
+                is StudySessionOutcome.PauseAndShowLock
+        )
+        state.markPauseDispatched("free_fire_gameplay", 1_000L)
+        state.onDismissToScroll("free_fire_gameplay", nowElapsedMs = 2_000L)
+
+        // Even after DISMISS_PLAY_GRACE_MS, lingering audio without an observed paused frame
+        // must only silently re-pause instead of re-popping the popup immediately.
+        assertEquals(
+            StudySessionOutcome.SilentRePauseOnly,
+            state.evaluate(nonStudyDecision, nowElapsedMs = 3_500L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
+        )
+
+        // Once audio actually pauses, subsequent resume >= grace re-pops the lock popup.
+        assertEquals(
+            StudySessionOutcome.NoOp,
+            state.evaluate(nonStudyDecision, nowElapsedMs = 3_900L, fromPlayOrTap = false, audioCurrentlyPlaying = false)
+        )
+        assertTrue(
+            state.evaluate(nonStudyDecision, nowElapsedMs = 4_200L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
+                is StudySessionOutcome.PauseAndShowLock
+        )
+    }
 }

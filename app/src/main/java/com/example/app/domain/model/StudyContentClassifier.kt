@@ -96,7 +96,9 @@ object StudyContentClassifier {
         "ask about ", "seek to ", "video quality", "playback speed",
         "more from ", "published on ", "streamed live ", "premiered ",
         "watching now", "view all ", "add a comment", "reply to ",
-        "paid promotion", "includes paid promotion", "captions turned"
+        "paid promotion", "includes paid promotion", "captions turned",
+        "sponsored –", "sponsored -", "sponsored ·", "sponsored •", "sponsored:",
+        "ad ·", "ad •", "ad –", "বিজ্ঞাপন ·", "বিজ্ঞাপন –", "visit advertiser"
     )
 
     private val META_COUNT_REGEX = Regex(
@@ -108,9 +110,23 @@ object StudyContentClassifier {
         """^(?:[০-৯\d.,\s•·|:-]+|(?:ভিউ|লাইক|সাবস্ক্রাইবার|মন্তব্য|দিন|ঘণ্টা|ঘন্টা|মিনিট|সপ্তাহ|মাস|বছর|আগে|সেকেন্ড|দেখছেন|লাখ|কোটি|হাজার))+$"""
     )
 
+    fun hasStrongWatchPageIds(idsLower: List<String>): Boolean {
+        val hasPlayer = idsLower.any {
+            (it.contains("watch_player") && !it.contains("reel_watch") && !it.contains("shorts_watch")) ||
+                it.contains("watch_while_time_bar")
+        }
+        val hasMetadataPanel = idsLower.any {
+            it.contains("video_metadata") || it.contains("watch_panel") ||
+                it.contains("watch_list") || it.contains("watch_next") ||
+                it.contains("watch_while_time_bar")
+        }
+        return hasPlayer && hasMetadataPanel
+    }
+
     fun isYouTubeShortsContext(uiContext: ScreenUiContext): Boolean {
         val ids = uiContext.viewIds.map { it.lowercase(Locale.ROOT) }
-        // A horizontal Shorts shelf can coexist with the regular watch player.
+        // Regular Watch pages can contain a horizontal Shorts shelf or retain a cached Shorts fragment.
+        if (hasStrongWatchPageIds(ids)) return false
         if (ids.any { id -> SHORTS_PLAYER_IDS.any { id.contains(it) } }) return true
         return ids.any { it.contains("reel_recycler") } && ids.none { id ->
             id.contains("watch_player") || id.contains("video_metadata") || id.contains("watch_panel") ||
@@ -171,6 +187,9 @@ object StudyContentClassifier {
         if (trimmed.length !in 4..220) return false
         if (lower in UI_CHROME_NOISE) return false
         if (UI_CHROME_PREFIXES.any { lower.startsWith(it) }) return false
+        if (lower.contains(" · sponsored") || lower.contains(" • sponsored") ||
+            lower.contains("sponsored · ") || lower.contains("sponsored • ")
+        ) return false
         if (META_COUNT_REGEX.matches(trimmed)) return false
         if (BANGLA_META_COUNT_REGEX.matches(trimmed)) return false
         if (trimmed.startsWith("@") && !trimmed.contains(' ')) return false

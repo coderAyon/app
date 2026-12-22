@@ -20,7 +20,12 @@ internal object StudyTopicRecognizer {
         """(?:^| )(?:lecture|lec|class|chapter|ch|unit|module|lesson|exercise|problem|ক্লাস|অধ্যায়|লেকচার|অনুশীলনী) \d{1,3}(?: |$)|(?:^| )(?:1st|2nd|first|second) (?:paper|potro|patro)(?: |$)"""
     )
     private val explanation = Regex(
-        """^(?:what (?:is|are)|why (?:is|are|do|does|did|can)|how (?:do|does)|understanding|(?:an )?intro(?:duction)? to|fundamentals of|basics of|the science (?:of|behind)|the history of|কীভাবে|কিভাবে|জেনে নিন) .{3,}|^how .+ works?(?: |$)|.{4,} (?:কেন|কীভাবে হয়|কিভাবে কাজ করে)$"""
+        """^(?:what (?:is|are)|why (?:is|are|do|does|did|can)|how (?:do|does)|understanding|(?:an )?intro(?:duction)? to|fundamentals of|basics of|the science (?:of|behind)|the history of|কীভাবে|কিভাবে) .{3,}|^how .+ works?(?: |$)|.{4,} (?:কেন|কীভাবে হয়|কিভাবে কাজ করে|কীভাবে কাজ করে)$"""
+    )
+    private val nonStudyQuestionWords = setOf(
+        "price", "cost", "salary", "networth", "worth", "age", "wife", "husband",
+        "girlfriend", "boyfriend", "iphone", "samsung", "oneplus", "xiaomi", "redmi",
+        "দাম", "বয়স", "বয়স", "আয়", "আয়", "ইনকাম", "পটাবেন", "গার্লফ্রেন্ড"
     )
     private val equation = Regex(
         """(?:[0-9a-z)]\s*[-+×*/^÷−]\s*[0-9a-z(][^=]{0,24}=\s*[-+0-9a-z(]|[∫∑√∂]\s*[\da-z(]|(?:sin|cos|tan|log|lim)\s*\([^)]+\))"""
@@ -141,7 +146,7 @@ internal object StudyTopicRecognizer {
         val buildsProject = project.containsMatchIn(text)
         val lesson = numberedLesson.containsMatchIn(text) || courseCode.containsMatchIn(text)
         val hasMath = equation.containsMatchIn(LocalizedSafeTextFilter.normalizeForSafetyCheck(clean))
-        val question = explanation.containsMatchIn(text)
+        val question = explanation.containsMatchIn(text) && tokens.none { it in nonStudyQuestionWords }
         val taggedSubject = hashtags.firstOrNull { it !in weakTags && (it in studyTerms || educational.containsTag(it)) }
 
         fun distraction(): String? {

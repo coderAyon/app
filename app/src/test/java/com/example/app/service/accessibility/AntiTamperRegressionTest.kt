@@ -469,4 +469,54 @@ class AntiTamperRegressionTest {
             )
         )
     }
+
+    @Test
+    fun settingsSearchBarTypingShieldGuardDoesNotTriggerPinLock() {
+        assertFalse(
+            "Searching 'ShieldGuard' inside com.android.settings.intelligence must NOT pop PIN",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings.intelligence",
+                screenTexts = listOf(
+                    "ShieldGuard",
+                    "Recent searches",
+                    "Delete search",
+                    "App info",
+                    "Display over other apps",
+                    "Device admin",
+                    "Battery usage"
+                ),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = true
+            )
+        )
+        assertEquals(
+            "Settings Search must clear sticky context rather than arming it",
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.android.settings.intelligence",
+                screenTexts = listOf("ShieldGuard", "App info", "Uninstall")
+            )
+        )
+        assertFalse(
+            "Samsung Settings search results with 'Looking for something else?' must NOT pop PIN",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("ShieldGuard", "Looking for something else?", "Battery", "App info"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = true
+            )
+        )
+        assertTrue(
+            "Opening actual ShieldGuard App Info after searching MUST still trigger PIN",
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("App info", "ShieldGuard", "Uninstall", "Force stop", "Storage & cache"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = true
+            )
+        )
+    }
 }

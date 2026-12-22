@@ -1362,9 +1362,18 @@ class ParentViewModel(
 
     fun setCutAllSocialInternet(enabled: Boolean, selectedPackages: Set<String>? = null) {
         val child = uiState.value.selectedChild ?: return
+        val policy = child.policy
         viewModelScope.launch {
             firebaseRepository.setCutAllSocialInternet(child.policy.childDeviceId, enabled, selectedPackages)
                 .onSuccess {
+                    if (!enabled &&
+                        !policy.blockAdultDomains &&
+                        !policy.blockSocialWeb &&
+                        policy.internetBlockedPackages.isEmpty() &&
+                        policy.blockedDomains.isEmpty()
+                    ) {
+                        firebaseRepository.setDnsFilterConfig(policy.childDeviceId, enabled = false, blockSocialWeb = null, blockAdultDomains = null)
+                    }
                     val count = selectedPackages?.size ?: child.policy.cutSocialInternetPackages.size
                     showBanner(
                         when {
@@ -1527,13 +1536,27 @@ class ParentViewModel(
 
     fun toggleInternetKillSwitch(packageName: String, cutInternet: Boolean) {
         val child = uiState.value.selectedChild ?: return
+        val policy = child.policy
         viewModelScope.launch {
             firebaseRepository.setPackageInternetBlocked(
                 childDeviceId = child.policy.childDeviceId,
                 packageName = packageName,
                 blocked = cutInternet,
                 currentBlocked = child.policy.internetBlockedPackages
-            ).onFailure { showBanner(it.localizedMessage ?: "Failed to update internet rule") }
+            ).onSuccess {
+                val remaining = policy.internetBlockedPackages
+                    .map(SocialAppCatalog::canonicalPackageFor)
+                    .toSet() - SocialAppCatalog.canonicalPackageFor(packageName)
+                if (!cutInternet &&
+                    remaining.isEmpty() &&
+                    !policy.cutAllSocialInternet &&
+                    !policy.blockAdultDomains &&
+                    !policy.blockSocialWeb &&
+                    policy.blockedDomains.isEmpty()
+                ) {
+                    firebaseRepository.setDnsFilterConfig(policy.childDeviceId, enabled = false, blockSocialWeb = null, blockAdultDomains = null)
+                }
+            }.onFailure { showBanner(it.localizedMessage ?: "Failed to update internet rule") }
         }
     }
 
