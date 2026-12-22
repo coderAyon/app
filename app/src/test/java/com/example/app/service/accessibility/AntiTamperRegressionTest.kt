@@ -334,4 +334,139 @@ class AntiTamperRegressionTest {
             )
         )
     }
+
+    @Test
+    fun uninstallingOtherAppsNeverTriggersPinEvenWithinStickyWindow() {
+        // 1. Settings Apps list showing ShieldGuard alongside other apps must CLEAR sticky context, never arm it.
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Apps", "See all 52 apps", "ShieldGuard", "WhatsApp", "YouTube")
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Apps", "See all 52 apps", "ShieldGuard", "WhatsApp", "Uninstall"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 12_000L
+            )
+        )
+
+        // 2. Play Store Manage Apps list showing ShieldGuard must NOT trigger PIN.
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.vending",
+                screenTexts = listOf("Manage apps", "Installed apps", "ShieldGuard", "WhatsApp", "Uninstall"),
+                isSetupComplete = true,
+                isTamperBypassActive = false
+            )
+        )
+
+        // 3. Visiting another app's App Info clears sticky context (both with and without 'App info' header).
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.android.settings",
+                screenTexts = listOf("App info", "WhatsApp", "Uninstall", "Force stop", "Storage & cache")
+            )
+        )
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.samsung.android.lool",
+                screenTexts = listOf("WhatsApp", "Force stop", "Storage usage", "Uninstall")
+            )
+        )
+
+        // 4. PackageInstaller uninstall prompt naming another app must NEVER trigger PIN even during 20s sticky window.
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = listOf("WhatsApp", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 12_000L,
+                restrictDeviceSettings = false
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.miui.packageinstaller",
+                screenTexts = listOf("Uninstall Telegram?", "Cancel", "Uninstall"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 12_000L
+            )
+        )
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.miui.home",
+                screenTexts = listOf("Free Fire MAX", "Do you want to uninstall this app?", "Keep 25 MB of app data", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 12_000L
+            )
+        )
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = listOf("Chrome", "Do you want to uninstall this app?", "Cancel", "OK")
+            )
+        )
+
+        // 5. Uninstalling ShieldGuard itself STILL triggers PIN and arms sticky context.
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.ARM,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.android.settings",
+                screenTexts = listOf("App info", "ShieldGuard", "Uninstall", "Force stop", "Storage & cache")
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = listOf("ShieldGuard", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = false
+            )
+        )
+        assertTrue(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.vending",
+                screenTexts = listOf("ShieldGuard", "Uninstall", "Open"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = false
+            )
+        )
+        // Generic 'Remove active admin' must NOT be mistaken for uninstalling another app.
+        assertEquals(
+            AntiTamperDetector.ProtectedContextUpdate.KEEP,
+            AntiTamperDetector.evaluateProtectedContextUpdate(
+                packageName = "com.android.settings",
+                screenTexts = listOf("Remove active admin", "Cancel", "OK")
+            )
+        )
+        // Uninstalling stock Calculator when stealth mode is OFF must NOT trigger PIN.
+        assertFalse(
+            AntiTamperDetector.isTamperAttempt(
+                packageName = "com.google.android.packageinstaller",
+                screenTexts = listOf("Calculator", "Do you want to uninstall this app?", "Cancel", "OK"),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lastShieldGuardContextElapsedMs = 10_000L,
+                nowElapsedMs = 12_000L,
+                includeStealthAlias = false
+            )
+        )
+    }
 }

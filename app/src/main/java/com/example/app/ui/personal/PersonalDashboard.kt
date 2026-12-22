@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -383,6 +384,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 }
                 val nav = rememberDashboardPagerController()
                 val activeTab = nav.selectedTab
+                val bottomNavVisibility = rememberBottomBarScrollVisibilityState(resetKey = activeTab)
 
     var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -521,7 +523,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
-        modifier = Modifier.fillMaxSize().background(SlateCard).safeDrawingPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateCard)
+            .safeDrawingPadding()
+            .nestedScroll(bottomNavVisibility.nestedScrollConnection),
         containerColor = SlateCard,
         topBar = {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -569,7 +575,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             }
         },
         bottomBar = {
-            ShieldGuardBottomNav(nav.selectedTab, nav.selectTab, containerColor = SlateCard.copy(alpha = 0.88f), shadowElevation = 0.dp)
+            ShieldGuardBottomNav(
+                selectedTab = nav.selectedTab,
+                selectTab = nav.selectTab,
+                visible = bottomNavVisibility.isVisible
+            )
         }
     ) { padding ->
         val bottomPadding = padding.calculateBottomPadding()
@@ -577,7 +587,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 HorizontalPager(
                     state = nav.pagerState,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 3,
                     key = { it },
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
@@ -600,6 +610,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         onToggleStudyMode = { enabled, apps ->
                             if (enabled) warnIfProtectionPaused("Study Mode")
                             change { it.copy(studyModeEnabled = enabled, studyModeBlockedPackages = apps ?: it.studyModeBlockedPackages) }
+                        },
+                        onToggleYoutubeStudyMode = { enabled ->
+                            if (enabled) {
+                                warnIfProtectionPaused("YouTube Study Mode")
+                                if (!accessibilityReady || !overlayReady) settingsOpen = true
+                            }
+                            change { it.copy(youtubeStudyModeEnabled = enabled) }
                         },
                         onToggleCutAllSocialInternet = { enabled, apps ->
                             if (enabled) {
@@ -796,6 +813,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         SchedulesSheet(
             schedules = activePolicy.schedules,
             prayerReminders = activePolicy.prayerReminders,
+            examModeEnabled = activePolicy.examModeEnabled,
+            examDateMs = activePolicy.examDateMs,
+            onSaveExamMode = { enabled, dateMs ->
+                if (enabled) {
+                    warnIfProtectionPaused("Exam Mode")
+                    if (!accessibilityReady || !overlayReady) settingsOpen = true
+                }
+                change { it.copy(examModeEnabled = enabled, examDateMs = dateMs) }
+            },
             onSaveSchedules = { rules, prayers ->
                 val needsOverlayForBedtime = rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } &&
                     !Settings.canDrawOverlays(context)

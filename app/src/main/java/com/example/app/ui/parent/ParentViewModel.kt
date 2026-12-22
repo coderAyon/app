@@ -1735,6 +1735,28 @@ class ParentViewModel(
         }
     }
 
+    fun setYoutubeStudyMode(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setYoutubeStudyMode(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "YouTube Study Mode enabled"
+                        else "YouTube Study Mode turned off"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update YouTube Study Mode") }
+        }
+    }
+
+    fun setExamMode(enabled: Boolean, examDateMs: Long) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setExamMode(child.policy.childDeviceId, enabled, examDateMs)
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Exam Mode") }
+        }
+    }
+
     fun saveSchedules(schedules: List<ScheduleRule>, prayerReminders: PrayerReminderSettings) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {

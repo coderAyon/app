@@ -273,6 +273,268 @@ object AntiTamperDetector {
         }
     }
 
+    enum class ProtectedContextUpdate {
+        KEEP,
+        ARM,
+        CLEAR
+    }
+
+    private val APP_LIST_OVERVIEW_MARKERS = listOf(
+        "see all ",
+        "recently opened apps",
+        "all apps",
+        "manage apps",
+        "installed apps",
+        "app management",
+        "app list",
+        "default apps",
+        "special app access",
+        "update all",
+        "available updates",
+        "sort by",
+        "show system"
+    )
+
+    private val SINGLE_APP_DETAIL_MARKERS = listOf(
+        "app info",
+        "force stop",
+        "clear data",
+        "clear storage",
+        "clear all data",
+        "clear user data",
+        "clear app data",
+        "delete app data",
+        "delete data",
+        "erase all data",
+        "storage & cache",
+        "storage and cache",
+        "storage usage",
+        "manage space",
+        "device admin",
+        "deactivate",
+        "remove active admin",
+        "use service",
+        "use shieldguard",
+        "stop shieldguard",
+        "turn off shieldguard",
+        "forget vpn",
+        "always-on vpn",
+        "usage access",
+        "usage data access",
+        "display over other apps",
+        "draw over other apps",
+        "appear on top",
+        "allow restricted settings",
+        "restricted settings",
+        "app battery usage",
+        "background usage"
+    )
+
+    private val UNINSTALL_NAMED_APP_REGEX =
+        Regex("""^(?:do you want to |want to )?uninstall\s+(.+?)\??$""")
+
+    private val GENERIC_UNINSTALL_TARGETS = setOf(
+        "this app",
+        "app",
+        "the app",
+        "this",
+        "it",
+        "updates",
+        "all updates",
+        "now",
+        "app data",
+        "this update"
+    )
+
+    private val GENERIC_UNINSTALL_BOILERPLATE = setOf(
+        "cancel",
+        "ok",
+        "uninstall",
+        "uninstall?",
+        "uninstall app",
+        "uninstall this app",
+        "uninstall this app?",
+        "uninstall updates",
+        "uninstall updates?",
+        "delete",
+        "remove",
+        "keep",
+        "keep data",
+        "keep app data",
+        "keep this app's data",
+        "do you want to uninstall this app?",
+        "want to uninstall this app?",
+        "do you want to uninstall this app",
+        "want to uninstall this app",
+        "this app",
+        "app info",
+        "package installer",
+        "confirmation",
+        "warning",
+        "alert",
+        "notice",
+        "settings",
+        "security",
+        "system",
+        "learn more",
+        "yes",
+        "no",
+        "not now",
+        "close",
+        "dismiss",
+        "deactivate",
+        "deactivate and uninstall",
+        "report",
+        "send",
+        "ok, got it",
+        "got it",
+        "are you sure?"
+    )
+
+    private fun isGenericUninstallPrompt(normalized: List<String>): Boolean =
+        normalized.any { text ->
+            text.contains("do you want to uninstall") ||
+                text.contains("want to uninstall") ||
+                text.contains("uninstall this app") ||
+                text == "uninstall?" ||
+                text == "uninstall app?"
+        }
+
+    private fun isAppListOverviewScreen(normalized: List<String>): Boolean {
+        if (isGenericUninstallPrompt(normalized)) return false
+        val hasExplicitModal = normalized.any { text ->
+            text.contains("delete app data") ||
+                text.contains("clear all data") ||
+                text.contains("uninstall shieldguard") ||
+                text.contains("uninstall shield guard") ||
+                text.contains("remove shieldguard")
+        }
+        if (hasExplicitModal) return false
+        return normalized.any { text ->
+            APP_LIST_OVERVIEW_MARKERS.any { marker -> text.contains(marker) }
+        }
+    }
+
+    private fun isExplicitOtherAppUninstallModal(
+        normalized: List<String>,
+        includeStealthAlias: Boolean
+    ): Boolean {
+        if (mentionsOurApp(normalized, includeStealthAlias)) return false
+
+        for (raw in normalized) {
+            val firstLine = raw.trim().lines().firstOrNull()?.trim().orEmpty()
+            val match = UNINSTALL_NAMED_APP_REGEX.matchEntire(firstLine) ?: continue
+            val target = match.groupValues.getOrNull(1)?.trim()?.trimEnd('?', '.', '!').orEmpty()
+            if (target.isNotEmpty() &&
+                target !in GENERIC_UNINSTALL_TARGETS &&
+                !target.contains("update")
+            ) {
+                return true
+            }
+        }
+
+        if (!isGenericUninstallPrompt(normalized)) return false
+
+        return normalized.any { raw ->
+            val t = raw.trim()
+            t.length in 2..40 &&
+                t !in GENERIC_UNINSTALL_BOILERPLATE &&
+                !t.contains('?') &&
+                t.any(Char::isLetterOrDigit) &&
+                !t.contains("this app") &&
+                !t.contains("want to uninstall") &&
+                !t.contains("do you want") &&
+                !t.contains("uninstall ") &&
+                !t.contains("will be") &&
+                !t.contains("app will") &&
+                !t.contains("app data") &&
+                !t.contains("all data") &&
+                !t.contains("data will") &&
+                !t.contains("permanently") &&
+                !t.contains("reinstall") &&
+                !t.contains("from this device") &&
+                !t.contains("you can") &&
+                !t.startsWith("keep ") &&
+                !t.contains("package installer") &&
+                !t.contains("play store") &&
+                !t.contains("google play") &&
+                !Regex("""\b\d+(?:\.\d+)?\s*(?:kb|mb|gb|bytes?)\b""").containsMatchIn(t)
+        }
+    }
+
+    private fun isOtherAppInfoScreen(
+        packageName: String?,
+        normalized: List<String>,
+        includeStealthAlias: Boolean
+    ): Boolean {
+        if (mentionsOurApp(normalized, includeStealthAlias)) return false
+        if (isAppListOverviewScreen(normalized)) return false
+
+        if (isPlayStorePackage(packageName)) {
+            val hasStoreDetailMarker = normalized.any { text ->
+                text == "open" ||
+                    text == "update" ||
+                    text.contains("about this app") ||
+                    text.contains("rate this app") ||
+                    text.contains("what's new") ||
+                    text.contains("play protect")
+            }
+            return hasStoreDetailMarker && normalized.any { it.contains("uninstall") }
+        }
+
+        if (!isSettingsOrInstallerPackage(packageName)) return false
+        val hasAppInfoHeader = normalized.any { it == "app info" || it.startsWith("app info") }
+        val hasAppAction = normalized.any { text ->
+            text == "uninstall" ||
+                text.contains("force stop") ||
+                text.contains("storage & cache") ||
+                text.contains("storage and cache") ||
+                text.contains("storage usage") ||
+                text.contains("clear data") ||
+                text.contains("clear storage") ||
+                text == "permissions" ||
+                text == "notifications"
+        }
+        val hasAppDetailPair = normalized.any { it.contains("force stop") } &&
+            normalized.any { it == "uninstall" || it.contains("storage") }
+        return (hasAppInfoHeader && hasAppAction) || hasAppDetailPair
+    }
+
+    fun evaluateProtectedContextUpdate(
+        packageName: String?,
+        screenTexts: List<String>,
+        includeStealthAlias: Boolean = false
+    ): ProtectedContextUpdate {
+        if (isLauncherPackage(packageName)) return ProtectedContextUpdate.KEEP
+        if (!isSettingsOrInstallerPackage(packageName) && !isPlayStorePackage(packageName)) {
+            return ProtectedContextUpdate.KEEP
+        }
+        val normalized = screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
+        if (normalized.isEmpty()) return ProtectedContextUpdate.KEEP
+
+        if (isAppListOverviewScreen(normalized)) return ProtectedContextUpdate.CLEAR
+        if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return ProtectedContextUpdate.CLEAR
+        if (isOtherAppInfoScreen(packageName, normalized, includeStealthAlias)) return ProtectedContextUpdate.CLEAR
+
+        if (mentionsOurApp(normalized, includeStealthAlias)) {
+            if (isPlayStorePackage(packageName)) {
+                return if (normalized.any { it.contains("uninstall") }) {
+                    ProtectedContextUpdate.ARM
+                } else {
+                    ProtectedContextUpdate.CLEAR
+                }
+            }
+            val isDetailScreen = normalized.any { text ->
+                SINGLE_APP_DETAIL_MARKERS.any { marker -> text.contains(marker) } ||
+                    text.contains("uninstall") ||
+                    text.contains("clear") ||
+                    text.contains("delete")
+            }
+            return if (isDetailScreen) ProtectedContextUpdate.ARM else ProtectedContextUpdate.KEEP
+        }
+        return ProtectedContextUpdate.KEEP
+    }
+
     fun isTamperAttempt(
         packageName: String?,
         screenTexts: List<String>,
@@ -284,22 +546,25 @@ object AntiTamperDetector {
         includeStealthAlias: Boolean = false
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive) return false
-        val normalized = screenTexts.map { it.lowercase(java.util.Locale.ROOT) }
+        val normalized = screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
         val mentionsOurApp = mentionsOurApp(normalized, includeStealthAlias)
         val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
             nowElapsedMs >= lastShieldGuardContextElapsedMs &&
             (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS
 
         if (isPlayStorePackage(packageName)) {
+            if (isAppListOverviewScreen(normalized)) return false
             return mentionsOurApp && normalized.any { it.contains("uninstall") }
         }
 
         if (isLauncherPackage(packageName)) {
+            if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return false
             if (!mentionsOurApp && !hasStickyContext) return false
             return normalized.any { text ->
                 text.contains("do you want to uninstall") ||
                     text.contains("uninstall this app") ||
                     text.contains("uninstall shieldguard") ||
+                    text.contains("uninstall shield guard") ||
                     text.contains("remove shieldguard") ||
                     (mentionsOurApp && text == "uninstall?")
             }
@@ -311,6 +576,10 @@ object AntiTamperDetector {
             if (isDateTimeTamperNormalized(normalized)) return true
             if (isPrivateDnsTamperNormalized(normalized)) return true
         }
+
+        if (isAppListOverviewScreen(normalized)) return false
+        if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return false
+        if (isOtherAppInfoScreen(packageName, normalized, includeStealthAlias)) return false
 
         if (mentionsOurApp) {
             return normalized.any { text ->
@@ -360,9 +629,8 @@ object AntiTamperDetector {
         val normalizedScreen = screenTexts
             .map { it.trim().lowercase(java.util.Locale.ROOT) }
             .filter { it.isNotEmpty() }
-        val mentionsOurApp = normalizedScreen.any { text ->
-            APP_IDENTIFIERS.any { id -> text.contains(id) }
-        }
+        if (isExplicitOtherAppUninstallModal(normalizedScreen, includeStealthAlias)) return false
+        val mentionsOurApp = mentionsOurApp(normalizedScreen, includeStealthAlias)
         val hasStickyContext = lastShieldGuardContextElapsedMs > 0L &&
             nowElapsedMs >= lastShieldGuardContextElapsedMs &&
             (nowElapsedMs - lastShieldGuardContextElapsedMs) <= STICKY_CONTEXT_WINDOW_MS

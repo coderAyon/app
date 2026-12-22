@@ -185,6 +185,7 @@ object AdultContentClassifier {
         if (clean.isBlank() || !clean.contains('.') || isTrustedReferenceHost(clean)) return false
         val body = clean.substringBeforeLast('.')
         if (DOMAIN_STRONG_SUBSTRINGS.any { body.contains(it) }) return true
+        if (LocalizedSafeTextFilter.isLocalizedUnsafeDomainHost(clean)) return true
         val tokens = TOKEN_SPLIT_REGEX.split(body).filter { it.isNotBlank() }
         if (tokens.any { it in DOMAIN_SUGGESTIVE_TOKENS }) return true
         var score = 0
@@ -246,6 +247,13 @@ object AdultContentClassifier {
         val normalized = normalizeQueryOrText(text)
         if (normalized.contains("anti-pornography") || normalized.contains("anti pornography")) {
             return null
+        }
+
+        // Check localized Bangla Unicode, Banglish, and gambling/harmful/adult terms first.
+        LocalizedSafeTextFilter.findMatch(text, allowContextual = allowContextualNsfw)?.let { hit ->
+            if (!hostIsTrustedReference || hit.category != "Adult Content") {
+                return hit.matchedTerm
+            }
         }
 
         // Check Tier-1 explicit terms; only exempt non-pornographic anatomical terms when paired with medical/safe context.

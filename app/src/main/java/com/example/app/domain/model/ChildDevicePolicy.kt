@@ -127,6 +127,9 @@ data class ChildDevicePolicy(
     val reelsLimit: Int = 0,
     val isDeviceLocked: Boolean = false,
     val studyModeEnabled: Boolean = false,
+    val youtubeStudyModeEnabled: Boolean = false,
+    val examModeEnabled: Boolean = false,
+    val examDateMs: Long = 0L,
     val studyModeBlockedPackages: Set<String> = emptySet(),
     val cutAllSocialInternet: Boolean = false,
     val cutSocialInternetPackages: Set<String> = emptySet(),
@@ -158,8 +161,41 @@ data class ChildDevicePolicy(
 ) {
     fun hasGlobalReelsLimit(): Boolean = reelsLimit in 1..500
 
-    fun isGlobalReelsLimitExceeded(totalDailyReels: Int): Boolean =
-        hasGlobalReelsLimit() && totalDailyReels >= reelsLimit.coerceIn(1, 500)
+    fun isExamModeActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        examModeEnabled && (examDateMs <= 0L || nowMs <= examDateMs + 24L * 3_600_000L)
+
+    fun examDaysRemaining(nowMs: Long = System.currentTimeMillis()): Int? {
+        if (!examModeEnabled || examDateMs <= 0L) return null
+        val diff = examDateMs - nowMs
+        if (diff <= 0L) return 0
+        return ((diff + 86_400_000L - 1L) / 86_400_000L).toInt()
+    }
+
+    fun isYoutubeStudyFilterActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        youtubeStudyModeEnabled || isExamModeActive(nowMs)
+
+    fun activeSalahPause(nowMs: Long = System.currentTimeMillis()): ActivePrayerPause? =
+        PrayerTimetable.activePrayerPauseWindow(prayerReminders, nowMs)
+
+    fun effectiveExamAdjustedReelsLimit(baseLimit: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        if (baseLimit <= 0 || !isExamModeActive(nowMs)) return baseLimit
+        val daysLeft = examDaysRemaining(nowMs) ?: return baseLimit
+        return when {
+            daysLeft <= 3 -> maxOf(1, (baseLimit * 0.25).toInt())
+            daysLeft <= 7 -> maxOf(1, (baseLimit * 0.50).toInt())
+            daysLeft <= 14 -> maxOf(1, (baseLimit * 0.75).toInt())
+            else -> baseLimit
+        }
+    }
+
+    fun isGlobalReelsLimitExceeded(
+        totalDailyReels: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!hasGlobalReelsLimit()) return false
+        val effective = effectiveExamAdjustedReelsLimit(reelsLimit.coerceIn(1, 500), nowMs)
+        return totalDailyReels >= effective
+    }
 
     fun customReelsLimitForPackage(packageName: String): Int? {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return null
@@ -179,41 +215,50 @@ data class ChildDevicePolicy(
         return DailyAppTimeLimit(minutes, perAppTempUnlockUntilMs[canonical] ?: 0L)
     }
 
-    fun effectiveReelsLimitForPackage(packageName: String): Int {
+    fun effectiveReelsLimitForPackage(
+        packageName: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return 0
-        return customReelsLimitForPackage(packageName)
+        val base = customReelsLimitForPackage(packageName)
             ?: if (hasGlobalReelsLimit()) reelsLimit.coerceIn(1, 500) else 0
+        return effectiveExamAdjustedReelsLimit(base, nowMs)
     }
 
     fun isReelsLimitExceededForApp(
         packageName: String,
         totalDailyReels: Int,
-        perAppReelsCount: Map<String, Int> = emptyMap()
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         val customLimit = customReelsLimitForPackage(canonical)
         return if (customLimit != null) {
-            (perAppReelsCount[canonical] ?: 0) >= customLimit
+            (perAppReelsCount[canonical] ?: 0) >= effectiveExamAdjustedReelsLimit(customLimit, nowMs)
         } else {
-            isGlobalReelsLimitExceeded(totalDailyReels)
+            isGlobalReelsLimitExceeded(totalDailyReels, nowMs)
         }
     }
 
     fun isAnyReelsLimitExceeded(
         totalDailyReels: Int,
-        perAppReelsCount: Map<String, Int> = emptyMap()
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
     ): Boolean {
-        if (isGlobalReelsLimitExceeded(totalDailyReels)) return true
-        return firstExceededCustomPackage(perAppReelsCount) != null
+        if (isGlobalReelsLimitExceeded(totalDailyReels, nowMs)) return true
+        return firstExceededCustomPackage(perAppReelsCount, nowMs) != null
     }
 
-    fun firstExceededCustomPackage(perAppReelsCount: Map<String, Int> = emptyMap()): String? {
+    fun firstExceededCustomPackage(
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
         for ((rawPkg, rawCap) in perAppReelsLimits) {
             if (!SocialAppCatalog.isShortFormCapablePackage(rawPkg)) continue
             val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
             val count = perAppReelsCount[canonical] ?: 0
-            if (count >= rawCap.coerceIn(1, 500)) return canonical
+            if (count >= effectiveExamAdjustedReelsLimit(rawCap.coerceIn(1, 500), nowMs)) return canonical
         }
         return null
     }
@@ -272,13 +317,23 @@ data class ChildDevicePolicy(
         nowMs: Long = System.currentTimeMillis()
     ): Set<String> {
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
-        val combined = if (studyModeEnabled || scheduleStudyActive) {
-            base + effectiveStudyModeBlockedPackages()
+        val studyAdded = if (studyModeEnabled || scheduleStudyActive) {
+            val studySet = effectiveStudyModeBlockedPackages()
+            if (isYoutubeStudyFilterActive(nowMs)) {
+                studySet - SocialAppCatalog.expandWithAliases(setOf(YOUTUBE_PACKAGE))
+            } else {
+                studySet
+            }
         } else {
-            base
+            emptySet()
         }
+        val combined = base + studyAdded
         val tempUnlocked = activeTempUnlockedPackages(nowMs)
         return if (tempUnlocked.isEmpty()) combined else combined - tempUnlocked
+    }
+
+    companion object {
+        const val YOUTUBE_PACKAGE = "com.google.android.youtube"
     }
 
     fun effectiveCutSocialInternetPackages(): Set<String> {
@@ -348,7 +403,15 @@ data class ChildDevicePolicy(
             } else {
                 emptySet()
             }
-            domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains)
+            val allowedYoutubeDomains = if (isYoutubeStudyFilterActive(nowMs) &&
+                YOUTUBE_PACKAGE !in internetBlocked &&
+                YOUTUBE_PACKAGE !in SocialAppCatalog.expandWithAliases(blockedPackages)
+            ) {
+                BlockedDomainsCatalog.domainsForPackage(YOUTUBE_PACKAGE)
+            } else {
+                emptySet()
+            }
+            domains.addAll(BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains - allowedYoutubeDomains)
             for (pkg in internetBlocked) {
                 domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
             }
@@ -500,6 +563,9 @@ data class ChildDeviceCatalogEntry(
     val doomscrollGuardEnabled: Boolean = true,
     val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,
     val prayerReminders: PrayerReminderSettings = PrayerReminderSettings(),
+    val youtubeStudyModeEnabled: Boolean = false,
+    val examModeEnabled: Boolean = false,
+    val examDateMs: Long = 0L,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
     val schedules: List<ScheduleRule> = emptyList()

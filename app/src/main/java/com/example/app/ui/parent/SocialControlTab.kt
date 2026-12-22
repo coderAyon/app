@@ -3,6 +3,8 @@ package com.example.app.ui.parent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,11 +47,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -76,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.ManagedAppIcon
@@ -88,6 +95,7 @@ import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
+import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
@@ -196,6 +204,7 @@ fun SocialControlTab(
     val studyBlockedPackages = remember(policy.studyModeEnabled, policy.studyModeBlockedPackages) {
         if (policy.studyModeEnabled) policy.effectiveStudyModeBlockedPackages() else emptySet()
     }
+    val onEditApp = remember { { pkg: String -> editingPackage = pkg } }
     val appRow: @Composable (AppControlRow) -> Unit = { app ->
         val pkg = app.packageName
         AppControlCard(
@@ -206,7 +215,7 @@ fun SocialControlTab(
             limit = limits[pkg],
             explicitlyLocked = pkg in blockedPackages,
             studyLocked = pkg in studyBlockedPackages,
-            onEdit = { editingPackage = pkg },
+            onEdit = { onEditApp(pkg) },
             onLock = if (app.isGame) ({ locked -> onToggleAppLock(pkg, locked) }) else null
         )
     }
@@ -218,14 +227,14 @@ fun SocialControlTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp + bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Column {
                 Text("Social & Reels", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
                 Text("${policy.deviceName} · Daily app limits", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
         }
         reelsNotice?.let { (message, action) ->
-            item(key = "reels-notice") {
+            item(key = "reels-notice", contentType = "notice") {
                 Surface(shape = RoundedCornerShape(18.dp), color = AmberBg) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
@@ -238,7 +247,7 @@ fun SocialControlTab(
                 }
             }
         }
-        item(key = "daily") {
+        item(key = "daily", contentType = "shortcut") {
             AppShortcut(
                 title = "Daily Reels limit",
                 detail = "${child.dailyReelsCount} watched today",
@@ -247,13 +256,13 @@ fun SocialControlTab(
                 onClick = { showDaily = true }
             )
         }
-        if (floatingCounter != null) item(key = "floating-counter") { floatingCounter() }
+        if (floatingCounter != null) item(key = "floating-counter", contentType = "counter") { floatingCounter() }
         if (search.isBlank()) {
             if (popular.isNotEmpty()) {
-                item(key = "popular-heading") { AppListHeading("Popular Apps") }
+                item(key = "popular-heading", contentType = "heading") { AppListHeading("Popular Apps") }
                 items(popular, key = AppControlRow::packageName, contentType = { "app" }) { appRow(it) }
             }
-            item(key = "games") {
+            item(key = "games", contentType = "shortcut") {
                 AppShortcut(
                     title = AppGroup.GAMES.title,
                     detail = if (games.size == 1) "1 installed game" else "${games.size} installed games",
@@ -263,7 +272,7 @@ fun SocialControlTab(
             }
         }
         if (regular.isNotEmpty() || search.isNotBlank()) {
-            item(key = "search") {
+            item(key = "search", contentType = "search") {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -281,11 +290,11 @@ fun SocialControlTab(
             }
         }
         if (search.isBlank() && other.isNotEmpty()) {
-            item(key = "other-heading") { AppListHeading(if (popular.isEmpty()) "Social & video apps" else "More social & video apps") }
+            item(key = "other-heading", contentType = "heading") { AppListHeading(if (popular.isEmpty()) "Social & video apps" else "More social & video apps") }
         }
         items(other, key = AppControlRow::packageName, contentType = { "app" }) { appRow(it) }
         if (regular.isEmpty() || (search.isNotBlank() && other.isEmpty())) {
-            item(key = "empty") {
+            item(key = "empty", contentType = "empty") {
                 Text(
                     when {
                         child.installedApps.isEmpty() -> "Waiting for installed apps."
@@ -299,7 +308,7 @@ fun SocialControlTab(
             }
         }
         if (otherLimits.isNotEmpty() && search.isBlank()) {
-            item(key = "other-limits") {
+            item(key = "other-limits", contentType = "shortcut") {
                 AppShortcut(
                     title = AppGroup.OTHER_LIMITS.title,
                     detail = if (otherLimits.size == 1) "1 app" else "${otherLimits.size} apps",
@@ -471,10 +480,13 @@ private fun AppControlCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val subtitleText = remember(app.category, usage) {
+                    "${app.category} · ${Formatters.formatDurationMs(usage)}"
+                }
                 ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
                 Column(Modifier.weight(1f)) {
                     Text(app.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${app.category} · ${Formatters.formatDurationMs(usage)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (limitText != null) {
                         Text(limitText, style = MaterialTheme.typography.labelSmall,
                             color = if (explicitlyLocked || studyLocked || reached) CrimsonAlert else ElectricIndigo)
@@ -522,76 +534,298 @@ private fun AppLimitSheet(
     onDismiss: () -> Unit,
     onSave: (Int?) -> Unit
 ) {
-    var input by rememberSaveable(app.packageName) { mutableStateOf(initialValue?.toString().orEmpty()) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     val maximum = if (app.countsReels) 500 else 1440
+    val sliderCap = if (app.countsReels) 200 else 240
     val unit = if (app.countsReels) "Reels" else "Minutes"
+    val shortUnit = if (app.countsReels) "Reels" else "min"
+    var input by rememberSaveable(app.packageName) { mutableStateOf(initialValue?.toString().orEmpty()) }
     val value = input.toIntOrNull()?.takeIf { it in 1..maximum }
+    val presets = if (app.countsReels) listOf(15, 30, 50, 100) else listOf(15, 30, 60, 120)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = SlateCard
     ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
-                Column(Modifier.weight(1f)) {
-                    Text(app.name, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                    Text(currentUsage, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
-            }
-            Text(if (app.countsReels) "Daily Reels limit" else "Daily app time limit", style = MaterialTheme.typography.titleSmall)
-            if (globalLimit != null) {
-                Text("Uses the global limit of $globalLimit Reels when the custom limit is off.",
-                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = if (app.countsReels) listOf(15, 30, 50) else listOf(15, 30, 60)
-                presets.forEach { preset ->
-                    FilterChip(selected = value == preset, onClick = { input = preset.toString() }, label = { Text("$preset") })
-                }
-            }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it.filter(Char::isDigit).take(if (app.countsReels) 3 else 4) },
-                label = { Text(unit) },
-                supportingText = { Text("1–$maximum") },
-                isError = input.isNotEmpty() && value == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { value?.let(onSave) },
-                enabled = value != null,
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White)
-            ) { Text("Save limit", color = if (value != null) Color.White else TextMuted) }
-            if (initialValue != null) {
-                TextButton(modifier = Modifier.align(Alignment.CenterHorizontally), onClick = { onSave(null) }) {
-                    Text("Remove limit")
-                }
-            }
-            if (onToggleAppLock != null) {
-                HorizontalDivider(color = SlateBorder)
-                TextButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onToggleAppLock(!isAppLocked) }
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SlateCardElevated,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isAppLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = if (isAppLocked) ElectricIndigo else CrimsonAlert,
-                        modifier = Modifier.padding(end = 6.dp).size(18.dp)
+                    Box(contentAlignment = Alignment.Center) {
+                        ManagedAppIcon(app.packageName, size = 34.dp, syncedIcon = syncedIcon)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = app.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isAppLocked) "Unlock ${app.name}" else "Lock ${app.name} right now",
-                        color = if (isAppLocked) ElectricIndigo else CrimsonAlert,
-                        fontWeight = FontWeight.SemiBold
+                        text = "${app.category} · $currentUsage",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        sheetState.hide()
+                        onDismiss()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
+                }
+            }
+
+            HorizontalDivider(color = SlateBorder)
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SlateCardElevated,
+                border = BorderStroke(1.dp, SlateBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (app.countsReels) Icons.Rounded.PlayCircleOutline else Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = ElectricIndigo,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (app.countsReels) "Daily Reels Limit" else "Daily Time Limit",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (value != null) IndigoTintBg else SlateCard,
+                            border = BorderStroke(
+                                1.dp,
+                                if (value != null) ElectricIndigo.copy(alpha = 0.4f) else SlateBorder
+                            )
+                        ) {
+                            Text(
+                                text = if (value != null) "$value $shortUnit / day" else "No custom limit",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (value != null) ElectricIndigo else TextSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (globalLimit != null) {
+                        Text(
+                            text = "Defaults to your $globalLimit Reels global cap when custom limit is off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.filter(Char::isDigit).take(if (app.countsReels) 3 else 4) },
+                        placeholder = { Text("Enter $unit (1–$maximum)") },
+                        suffix = { Text(unit, color = TextSecondary, style = MaterialTheme.typography.bodySmall) },
+                        isError = input.isNotEmpty() && value == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateCard,
+                            unfocusedContainerColor = SlateCard,
+                            focusedBorderColor = ElectricIndigo,
+                            unfocusedBorderColor = SlateBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Slider(
+                        value = (value ?: 0).coerceIn(0, sliderCap).toFloat(),
+                        onValueChange = { raw ->
+                            val rounded = raw.roundToInt().coerceIn(0, sliderCap)
+                            input = if (rounded > 0) rounded.toString() else ""
+                        },
+                        valueRange = 0f..sliderCap.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = ElectricIndigo,
+                            activeTrackColor = ElectricIndigo,
+                            inactiveTrackColor = SlateBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presets.forEach { preset ->
+                            val selected = value == preset
+                            FilterChip(
+                                selected = selected,
+                                onClick = { input = preset.toString() },
+                                label = {
+                                    Text(
+                                        text = if (app.countsReels) "$preset" else "${preset}m",
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SlateCard,
+                                    labelColor = TextPrimary,
+                                    selectedContainerColor = IndigoTintBg,
+                                    selectedLabelColor = ElectricIndigo
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = SlateBorder,
+                                    selectedBorderColor = ElectricIndigo
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (initialValue != null) {
+                    OutlinedButton(
+                        onClick = { onSave(null) },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text("Remove", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Button(
+                    onClick = { value?.let(onSave) },
+                    enabled = value != null,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricIndigo,
+                        contentColor = Color.White,
+                        disabledContainerColor = SlateCardElevated,
+                        disabledContentColor = TextMuted
+                    ),
+                    modifier = Modifier
+                        .weight(if (initialValue != null) 1.4f else 1f)
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = if (initialValue != null) "Update Limit" else "Apply Limit",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+
+            if (onToggleAppLock != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isAppLocked) CrimsonBg else SlateCard,
+                    border = BorderStroke(1.dp, if (isAppLocked) CrimsonAlert.copy(alpha = 0.45f) else SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onToggleAppLock(!isAppLocked) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (isAppLocked) CrimsonAlert.copy(alpha = 0.14f) else IndigoTintBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isAppLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = null,
+                                tint = if (isAppLocked) CrimsonAlert else ElectricIndigo,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Instant App Lock",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (isAppLocked) "App is locked immediately" else "Block app access right now",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isAppLocked) CrimsonAlert else TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = isAppLocked,
+                            onCheckedChange = { onToggleAppLock(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = CrimsonAlert,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = SlateBorder,
+                                uncheckedBorderColor = Color.Transparent
+                            )
+                        )
+                    }
                 }
             }
         }

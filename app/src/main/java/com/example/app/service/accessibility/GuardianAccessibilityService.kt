@@ -25,12 +25,18 @@ import android.widget.Toast
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.ChildTelemetryGate
+import com.example.app.domain.model.ContentVerdict
 import com.example.app.domain.model.DailyAppTimeLimit
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.domain.model.StudyAudioStealOutcome
+import com.example.app.domain.model.StudyContentClassifier
+import com.example.app.domain.model.StudySessionOutcome
+import com.example.app.domain.model.YouTubeStudySessionState
 import com.example.app.service.admin.DeviceAdminHelper
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +62,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val reelsDetector = ReelsDetector()
     private val reelsCountMutex = Mutex()
+    private val studyEvalMutex = Mutex()
 
     @Volatile
     private var seenSessionResetSeq: Long = sessionResetSeq.get()
@@ -65,10 +72,40 @@ class GuardianAccessibilityService : AccessibilityService() {
         get() = foregroundPackage.value
         set(value) {
             if (foregroundPackage.value != value) {
-                reelsDetector.clearContextIfPackageChanged(value.ifBlank { packageName })
+                val next = value.ifBlank { packageName }
+                reelsDetector.clearContextIfPackageChanged(next)
+                val isStudyOverlayActive = container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+                    com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                if (value.isNotBlank() &&
+                    SocialAppCatalog.canonicalPackageFor(next) != ChildDevicePolicy.YOUTUBE_PACKAGE
+                ) {
+                    clearTransientStudyPauseState()
+                } else if (value.isBlank() && !isStudyOverlayActive) {
+                    clearTransientStudyPauseState()
+                }
                 foregroundPackage.value = value
             }
         }
+
+    @Volatile
+    private var lastStudyCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var pendingYouTubeStudyRescanRunnable: Runnable? = null
+
+    private val studySessionState = YouTubeStudySessionState()
+
+    private fun clearTransientStudyPauseState() {
+        pendingYouTubeStudyRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingYouTubeStudyRescanRunnable = null
+        studySessionState.clearTransientState()
+        lastStudyCheckElapsedMs = 0L
+        abandonPendingAudioFocus()
+        val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+        if (lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED) {
+            lockManager.hideOverlay()
+        }
+    }
 
     @Volatile
     private var lastTamperActionElapsedMs: Long = 0L
@@ -183,6 +220,7 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         serviceInfo = serviceInfo?.apply {
             flags = flags or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
@@ -419,6 +457,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (seenSessionResetSeq != latestResetSeq) {
             seenSessionResetSeq = latestResetSeq
             reelsDetector.resetForTest()
+            studySessionState.resetAll()
+            clearTransientStudyPauseState()
             currentForegroundPackage = ""
         }
         val prefs = container.preferences
@@ -543,6 +583,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (event.isPassword) return
 
         if (eventPkg == packageName) {
+            // Our own dismissible Study Mode overlay steals window focus while displayed over YouTube.
+            // Ignore its events so we don't clear foregroundPackage and hide/re-show the overlay in a blink loop.
+            if (currentOverlayMode == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED) {
+                return
+            }
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 if (prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value) {
                     // A non-focusable counter can report a window change while another app is still active.
@@ -570,7 +615,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 if (protectionPaused) {
                     if (isTamperSurface) {
-                        val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                        val uiContext = extractCombinedUiContext(
+                            event = event,
+                            includeAllWindows = !isLauncher,
+                            isTamperSurface = true,
+                            targetTamperPackage = eventPkg
+                        )
                         trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                         checkAntiTamper(eventPkg, uiContext, nowElapsed)
                         scheduleDelayedTamperRescan(eventPkg)
@@ -605,9 +655,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                 } else {
                     extractCombinedUiContext(
                         event = event,
-                        includeAllWindows = true,
+                        includeAllWindows = !(isTamperSurface && isLauncher),
                         isBrowserContext = isBrowser,
-                        isTamperSurface = isTamperSurface
+                        isTamperSurface = isTamperSurface,
+                        targetTamperPackage = if (isTamperSurface) eventPkg else ""
                     )
                 }
                 trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
@@ -616,6 +667,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                     scheduleDelayedTamperRescan(eventPkg)
                 } else if (isReelsPkg && !prefs.isContentOverrideActive()) {
                     scheduleDelayedReelsRescan(eventPkg, 280L)
+                    if (SocialAppCatalog.canonicalPackageFor(eventPkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
+                        scheduleDelayedYouTubeStudyRescan(eventPkg, 320L, replaceExisting = false)
+                    }
                 }
             }
 
@@ -623,18 +677,20 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val activePkg = currentForegroundPackage.ifBlank { eventPkg }
                 val checkPkg = if (AntiTamperDetector.isLauncherPackage(eventPkg)) eventPkg else activePkg
                 if (AntiTamperDetector.isLauncherPackage(checkPkg)) {
+                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                     val longPressedTexts = extractClickedNodeTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     if (AntiTamperDetector.isLauncherProtectedIconLongPress(
                             packageName = checkPkg,
                             clickedTexts = longPressedTexts,
                             isSetupComplete = prefs.isTamperGuardSetupActive(),
-                            isTamperBypassActive = prefs.isTamperBypassActive()
-                        ) || AntiTamperDetector.isLauncherUninstallContext(checkPkg, uiContext.textsAndDescriptions)
+                            isTamperBypassActive = prefs.isTamperBypassActive(),
+                            includeStealthAlias = stealthActive
+                        )
                     ) {
                         lastShieldGuardContextElapsedMs = nowElapsed
+                    } else if (longPressedTexts.isNotEmpty()) {
+                        lastShieldGuardContextElapsedMs = 0L
                     }
-                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
             }
 
@@ -646,7 +702,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                     if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
                     lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    val isLauncher = AntiTamperDetector.isLauncherPackage(checkPkg)
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !isLauncher,
+                        isTamperSurface = true,
+                        targetTamperPackage = checkPkg
+                    )
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
@@ -662,20 +724,24 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (needsImmediateTamperCheck ||
                     AntiTamperDetector.isLauncherPackage(eventPkg)
                 ) {
-                    val eventTexts = extractEventTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
-                    trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
-                    trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+                    val clickedTexts = extractClickedNodeTexts(event)
                     val removalCheckPkg = when {
                         AntiTamperDetector.isSettingsOrInstallerPackage(eventPkg) -> eventPkg
                         AntiTamperDetector.isPlayStorePackage(eventPkg) -> eventPkg
                         AntiTamperDetector.isLauncherPackage(eventPkg) -> eventPkg
                         else -> activePkg
                     }
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(removalCheckPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = removalCheckPkg
+                    )
+                    trackShieldGuardSettingsContext(removalCheckPkg, uiContext, nowElapsed)
                     val allowChildRemovalTrigger = prefs.isTamperBypassActive() ||
                         !prefs.isTamperGuardSetupActive()
                     if (allowChildRemovalTrigger) {
-                        val clickedTexts = extractClickedNodeTexts(event)
                         if (AntiTamperDetector.isPostPinRemovalConfirmation(
                                 packageName = removalCheckPkg,
                                 clickedTexts = clickedTexts,
@@ -683,7 +749,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 isTamperBypassActive = true,
                                 lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
                                 nowElapsedMs = nowElapsed,
-                                includeStealthAlias = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+                                includeStealthAlias = stealthActive
                             )
                         ) {
                             triggerChildRemovalUnlink(prefs, nowElapsed)
@@ -703,11 +769,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     } else if (
                         AntiTamperDetector.isLauncherTamperActionClick(
                             packageName = eventPkg,
-                            clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
+                            clickedTexts = clickedTexts,
                             isSetupComplete = prefs.isTamperGuardSetupActive(),
                             isTamperBypassActive = prefs.isTamperBypassActive(),
                             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
-                            nowElapsedMs = nowElapsed
+                            nowElapsedMs = nowElapsed,
+                            includeStealthAlias = stealthActive
                         )
                     ) {
                         triggerAntiTamperPrompt(
@@ -736,6 +803,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                     if (clickTargetPkg.isNotBlank() && !prefs.isContentOverrideActive()) {
                         scheduleDelayedReelsRescan(clickTargetPkg, 320L)
+                    }
+                    if (!prefs.isContentOverrideActive() &&
+                        SocialAppCatalog.canonicalPackageFor(eventPkg) == ChildDevicePolicy.YOUTUBE_PACKAGE &&
+                        container.policyEnforcementCoordinator.overlayLockManager.currentMode() !=
+                        com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                    ) {
+                        if (isLikelyYouTubePlayTap(event)) {
+                            checkYouTubeStudyModeAsync(eventPkg, fromPlayOrTap = true)
+                        } else {
+                            scheduleDelayedYouTubeStudyRescan(eventPkg, 520L)
+                        }
                     }
                 }
             }
@@ -776,7 +854,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     } else {
                         activePkg
                     }
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(checkPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = checkPkg
+                    )
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     return
@@ -824,6 +907,18 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 checkReelsLimitReachedAsync(reelsTargetPkg)
                             }
                         }
+                        if (!prefs.isContentOverrideActive() &&
+                            SocialAppCatalog.canonicalPackageFor(reelsTargetPkg) == ChildDevicePolicy.YOUTUBE_PACKAGE &&
+                            container.policyEnforcementCoordinator.overlayLockManager.currentMode() !=
+                            com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                        ) {
+                            if (nowElapsed - lastStudyCheckElapsedMs >= 550L) {
+                                lastStudyCheckElapsedMs = nowElapsed
+                                checkYouTubeStudyModeAsync(reelsTargetPkg, fromPlayOrTap = false)
+                            } else {
+                                scheduleDelayedYouTubeStudyRescan(reelsTargetPkg, 380L, replaceExisting = false)
+                            }
+                        }
                     } else if (!prefs.isContentOverrideActive() &&
                         !reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
                     ) {
@@ -866,6 +961,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                 ) {
                     lastReelsLimitCheckElapsedMs = nowElapsed
                     checkReelsLimitReachedAsync(activePkg)
+                }
+                if (SocialAppCatalog.canonicalPackageFor(activePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE &&
+                    reelsDetector.isRecentlyInShortFormContext(activePkg, nowElapsed)
+                ) {
+                    scheduleDelayedYouTubeStudyRescan(activePkg, 320L)
                 }
             }
 
@@ -1075,11 +1175,785 @@ class GuardianAccessibilityService : AccessibilityService() {
                     enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
                     return@launch
                 }
+                val activeSalah = policy.activeSalahPause(now)
+                if (activeSalah != null &&
+                    (inShortForm || com.example.app.domain.model.SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS)
+                ) {
+                    enforceSalahFocusPause(pkg, activeSalah, now)
+                    return@launch
+                }
                 if (policy.isMindfulBreakActive(now)) {
                     enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
                 }
+                if (SocialAppCatalog.canonicalPackageFor(pkg) == ChildDevicePolicy.YOUTUBE_PACKAGE &&
+                    policy.isYoutubeStudyFilterActive(now) &&
+                    container.policyEnforcementCoordinator.overlayLockManager.currentMode() !=
+                    com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                ) {
+                    evaluateYouTubeStudyMode(pkg, fromPlayOrTap = false)
+                }
+            } else if (!container.preferences.isContentOverrideActive() &&
+                container.usageStatsCollector.isInstalledGame(pkg)
+            ) {
+                val activeSalah = policy.activeSalahPause(now)
+                if (activeSalah != null) {
+                    enforceSalahFocusPause(pkg, activeSalah, now)
+                    return@launch
+                }
             }
+        }
+    }
+
+    private fun scheduleDelayedYouTubeStudyRescan(
+        pkg: String,
+        delayMs: Long,
+        replaceExisting: Boolean = true
+    ) {
+        if (SocialAppCatalog.canonicalPackageFor(pkg) != ChildDevicePolicy.YOUTUBE_PACKAGE) return
+        if (!replaceExisting && pendingYouTubeStudyRescanRunnable != null) return
+        pendingYouTubeStudyRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingYouTubeStudyRescanRunnable = null
+            val prefs = container.preferences
+            val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+            if (!prefs.isProtectionEnabled() ||
+                prefs.isContentOverrideActive() ||
+                lockManager.isMandatoryLockActive() ||
+                lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+            ) {
+                return@Runnable
+            }
+            if (!isPackageInForegroundOrWindow(pkg)) return@Runnable
+            lastStudyCheckElapsedMs = SystemClock.elapsedRealtime()
+            checkYouTubeStudyModeAsync(pkg, fromPlayOrTap = false)
+        }
+        pendingYouTubeStudyRescanRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun checkYouTubeStudyModeAsync(pkg: String, fromPlayOrTap: Boolean) {
+        serviceScope.launch {
+            val snapshot = loadActiveLocalPolicySnapshot() ?: return@launch
+            val policy = snapshot.policy
+            val now = System.currentTimeMillis()
+            if (container.preferences.isContentOverrideActive() || !policy.isYoutubeStudyFilterActive(now)) {
+                studySessionState.clearTransientState()
+                mainHandler.post {
+                    abandonPendingAudioFocus()
+                    if (container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+                        com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                    ) {
+                        container.policyEnforcementCoordinator.overlayLockManager.hideOverlay()
+                    }
+                }
+                return@launch
+            }
+            evaluateYouTubeStudyMode(pkg, fromPlayOrTap)
+        }
+    }
+
+    private fun isLikelyYouTubePlayTap(event: AccessibilityEvent): Boolean {
+        val clickedTexts = (extractEventTexts(event) + extractClickedNodeTexts(event))
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+        // Exclude navigation/non-playback controls. Do NOT exclude "pause video" / "pause",
+        // because Android often dispatches TYPE_VIEW_CLICKED after YouTube flips Play -> Pause.
+        val nonPlayNav = setOf(
+            "home", "shorts", "subscriptions", "library", "you", "create",
+            "search", "search youtube", "back", "navigate up", "close", "collapse",
+            "collapse player", "share", "save", "download", "notifications", "settings",
+            "more options", "more actions", "action menu", "comments", "comment",
+            "like", "dislike", "subscribe", "subscribed", "close & scroll",
+            "enter fullscreen", "exit fullscreen", "captions", "turn on captions",
+            "turn off captions", "playback speed", "quality", "audio track",
+            "cast", "more video options", "next video", "previous video",
+            "miniplayer", "expand miniplayer", "close miniplayer",
+            "হোম", "শর্টস", "সাবস্ক্রিপশন", "আপনি", "লাইব্রেরি",
+            "সাবস্ক্রাইব", "সাবস্ক্রাইব করা হয়েছে", "লাইক", "ডিসলাইক", "শেয়ার", "শেয়ার", "মন্তব্য"
+        )
+        if (clickedTexts.any {
+                it in nonPlayNav ||
+                    it.startsWith("go to channel") ||
+                    it.startsWith("like") ||
+                    it.startsWith("dislike") ||
+                    it.startsWith("subscribe") ||
+                    it.startsWith("share") ||
+                    it.startsWith("comment") ||
+                    it.startsWith("seek slider")
+            }
+        ) return false
+        if (clickedTexts.any {
+                it.contains("play video") || it == "play" || it.contains("resume") ||
+                    it.contains("replay") || it.contains("unpause") || it.contains("tap to play") ||
+                    it == "pause video" || it == "pause" ||
+                    it == "ভিডিও চালান" || it == "ভিডিও পজ করুন"
+            }
+        ) {
+            return true
+        }
+        val src = runCatching { event.source }.getOrNull()
+        val sourceId = src?.viewIdResourceName?.lowercase().orEmpty()
+        val srcRect = Rect()
+        val hasBounds = if (src != null) {
+            runCatching { src.getBoundsInScreen(srcRect); true }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (src != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            runCatching { src.recycle() }
+        }
+        if (sourceId.contains("search") ||
+            sourceId.contains("menu_") ||
+            sourceId.contains("navigate_up") ||
+            sourceId.contains("toolbar") ||
+            sourceId.contains("topbar")
+        ) {
+            return false
+        }
+        if (sourceId.contains("play_pause") ||
+            sourceId.contains("play_button") ||
+            sourceId.contains("player_control_play") ||
+            sourceId.contains("reel_play")
+        ) {
+            return true
+        }
+        if (studySessionState.dismissedVideoKey.isNotBlank() &&
+            SystemClock.elapsedRealtime() - studySessionState.lastDismissedElapsedMs >= YouTubeStudySessionState.CLICK_BLEED_GUARD_MS
+        ) {
+            val metrics = resources.displayMetrics
+            val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+            val minTopRatio = if (studySessionState.dismissedVideoKey.startsWith("shorts_")) 0.10f else 0.06f
+            val maxBottomRatio = if (studySessionState.dismissedVideoKey.startsWith("shorts_")) 0.86f else 0.44f
+            val tappedUpperPlayerArea = hasBounds &&
+                srcRect.top >= (screenHeight * minTopRatio).toInt() &&
+                srcRect.bottom > srcRect.top &&
+                srcRect.bottom <= (screenHeight * maxBottomRatio).toInt()
+            val isPlayerContainerId = sourceId.contains("watch_player") ||
+                sourceId.contains("player_view") ||
+                sourceId.contains("player_fragment") ||
+                sourceId.contains("player_overlay") ||
+                sourceId.contains("reel_player")
+            val tappedWhileSourceUnknown = !hasBounds && clickedTexts.isEmpty()
+            if (isPlayerContainerId || tappedUpperPlayerArea || tappedWhileSourceUnknown) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun clickYouTubePauseControlIfVisible(targetPkg: String): Boolean {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val targetRoot = findTargetAppWindowRoot(targetPkg, root) ?: run {
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            return false
+        }
+        var pausedViaNode = false
+        try {
+            val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+            queue.add(targetRoot to 0)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 240) {
+                val (node, depth) = queue.removeFirst()
+                visited++
+                val isRootNode = node === targetRoot
+                val visible = if (depth > 0) runCatching { node.isVisibleToUser }.getOrDefault(true) else true
+                if (!visible) {
+                    if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
+                        @Suppress("DEPRECATION")
+                        runCatching { node.recycle() }
+                    }
+                    continue
+                }
+                val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                val resId = node.viewIdResourceName?.lowercase().orEmpty()
+                val isPauseButton = desc == "pause video" || desc == "pause" || desc == "tap to pause" ||
+                    desc == "ভিডিও পজ করুন" || desc == "পজ করুন" ||
+                    ((resId.contains("play_pause") || resId.contains("pause_button")) &&
+                        desc.contains("pause") && !desc.contains("play"))
+                if (isPauseButton) {
+                    if (node.isClickable) {
+                        pausedViaNode = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                    } else {
+                        // On Litho/Compose trees the clickable wrapper may sit 1-3 ancestors above the icon node.
+                        var ancestor = runCatching { node.parent }.getOrNull()
+                        var hops = 0
+                        while (ancestor != null && hops < 3 && !pausedViaNode) {
+                            if (ancestor.isClickable) {
+                                pausedViaNode = runCatching { ancestor.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                            }
+                            val nextParent = if (!pausedViaNode) runCatching { ancestor.parent }.getOrNull() else null
+                            if (shouldRecycle) {
+                                @Suppress("DEPRECATION")
+                                runCatching { ancestor.recycle() }
+                            }
+                            ancestor = nextParent
+                            hops++
+                        }
+                        if (ancestor != null && shouldRecycle) {
+                            @Suppress("DEPRECATION")
+                            runCatching { ancestor.recycle() }
+                        }
+                    }
+                    if (pausedViaNode) {
+                        if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
+                            @Suppress("DEPRECATION")
+                            runCatching { node.recycle() }
+                        }
+                        break
+                    }
+                }
+                if (depth < 28) {
+                    for (i in 0 until node.childCount) {
+                        val child = node.getChild(i) ?: continue
+                        queue.add(child to depth + 1)
+                    }
+                }
+                if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+            }
+            if (shouldRecycle) {
+                while (queue.isNotEmpty()) {
+                    val (leftover, _) = queue.removeFirst()
+                    if (leftover !== targetRoot || targetRoot !== root) {
+                        @Suppress("DEPRECATION")
+                        runCatching { leftover.recycle() }
+                    }
+                }
+            }
+        } finally {
+            if (shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+        }
+        return pausedViaNode
+    }
+
+    private fun pauseMediaPlaybackOnce(targetPkg: String = "", holdUntilStudyOrPin: Boolean = false) {
+        if (targetPkg.isNotBlank()) {
+            clickYouTubePauseControlIfVisible(targetPkg)
+        }
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val now = SystemClock.uptimeMillis()
+        runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+        }
+        // Request permanent AUDIOFOCUS_GAIN so Android dispatches AUDIOFOCUS_LOSS to YouTube.
+        // While holdUntilStudyOrPin = true, our listener intercepts any attempt by YouTube to
+        // retake audio focus (resume playing) until a Study video, PIN unlock, or app exit occurs.
+        abandonPendingAudioFocus()
+        val effectivePkg = targetPkg.ifBlank { ChildDevicePolicy.YOUTUBE_PACKAGE }
+        val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val overlayShowing = container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+                    com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                when (studySessionState.onAudioFocusStolen(nowElapsed, overlayShowing)) {
+                    StudyAudioStealOutcome.Ignore -> Unit
+                    StudyAudioStealOutcome.SilentRePauseAndHold -> {
+                        mainHandler.post {
+                            if (studySessionState.holdStudyAudioFocus && isPackageInForegroundOrWindow(effectivePkg)) {
+                                if (container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
+                                    com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
+                                ) {
+                                    pauseMediaPlaybackOnce(effectivePkg, holdUntilStudyOrPin = true)
+                                } else {
+                                    scheduleDelayedYouTubeStudyRescan(effectivePkg, 380L)
+                                }
+                            }
+                        }
+                    }
+                    is StudyAudioStealOutcome.RePauseAndShowLock -> {
+                        mainHandler.post {
+                            if (studySessionState.holdStudyAudioFocus && isPackageInForegroundOrWindow(effectivePkg) &&
+                                container.policyEnforcementCoordinator.overlayLockManager.currentMode() == null
+                            ) {
+                                // Focus may have moved to a new educational Short. Check its
+                                // current title and playback state before sending any pause.
+                                scheduleDelayedYouTubeStudyRescan(effectivePkg, 320L)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(listener)
+                .build()
+            synchronized(audioFocusLock) {
+                activeAudioFocusRequest = req
+                activeAudioFocusListener = listener
+            }
+            runCatching { am.requestAudioFocus(req) }
+        } else {
+            synchronized(audioFocusLock) {
+                activeAudioFocusListener = listener
+            }
+            @Suppress("DEPRECATION")
+            runCatching {
+                am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        }
+        if (!holdUntilStudyOrPin) {
+            val abandonRunnable = Runnable { abandonPendingAudioFocus() }
+            synchronized(audioFocusLock) {
+                abandonAudioFocusRunnable = abandonRunnable
+            }
+            mainHandler.postDelayed(abandonRunnable, 350L)
+        }
+    }
+
+    private data class YouTubeStudyPayload(
+        val uiContext: ScreenUiContext,
+        val activeTitle: String,
+        val activeChannel: String,
+        val hasHighConfidenceTitle: Boolean,
+        val caption: String = "",
+        val isUiPlaying: Boolean = false,
+        val isSearchOrTyping: Boolean = false
+    )
+
+    private suspend fun evaluateYouTubeStudyMode(pkg: String, fromPlayOrTap: Boolean) = studyEvalMutex.withLock {
+        val lockManagerPre = container.policyEnforcementCoordinator.overlayLockManager
+        if (lockManagerPre.currentMode() == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED) {
+            return@withLock
+        }
+
+        val (scanId, payload) = withContext(Dispatchers.Main) {
+            studySessionState.beginScan() to extractYouTubeStudyContext(pkg)
+        }
+        val isShorts = StudyContentClassifier.isYouTubeShortsContext(payload.uiContext)
+        val decision = StudyContentClassifier.classifyYouTubeScreen(
+            uiContext = payload.uiContext,
+            isShortsPlayer = isShorts,
+            watchTitleHints = listOfNotNull(payload.activeTitle.takeIf { it.isNotBlank() }),
+            channelHint = payload.activeChannel,
+            captionHint = payload.caption,
+            hasHighConfidenceTitle = payload.hasHighConfidenceTitle,
+            checkSafety = true,
+            isSearchOrTyping = payload.isSearchOrTyping
+        )
+
+        withContext(Dispatchers.Main) {
+            val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+            val prefs = container.preferences
+            if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || lockManager.isMandatoryLockActive()) {
+                return@withContext
+            }
+            if (lockManager.currentMode() != null) {
+                return@withContext
+            }
+            if (!isPackageInForegroundOrWindow(pkg)) return@withContext
+            if (!studySessionState.isCurrentScan(scanId)) return@withContext
+
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val audioCurrentlyPlaying = runCatching { am?.isMusicActive == true }.getOrDefault(false)
+            val mediaCurrentlyPlaying = audioCurrentlyPlaying || payload.isUiPlaying
+            val nowElapsed = SystemClock.elapsedRealtime()
+            when (val outcome = studySessionState.evaluate(decision, nowElapsed, fromPlayOrTap, mediaCurrentlyPlaying, scanId)) {
+                StudySessionOutcome.AllowStudyAndReleaseFocus -> {
+                    abandonPendingAudioFocus()
+                }
+                StudySessionOutcome.KeepExistingState,
+                StudySessionOutcome.NoOp -> Unit
+                is StudySessionOutcome.ScheduleConfirmationScan -> {
+                    scheduleDelayedYouTubeStudyRescan(pkg, outcome.delayMs)
+                }
+                StudySessionOutcome.SilentRePauseOnly -> {
+                    pauseMediaPlaybackOnce(pkg, holdUntilStudyOrPin = true)
+                    scheduleDelayedYouTubeStudyRescan(pkg, 520L, replaceExisting = false)
+                }
+                is StudySessionOutcome.PauseAndShowLock -> {
+                    val key = outcome.videoKey
+                    val lockedDecision = outcome.decision
+                    if (!studySessionState.shouldThrottlePause(key, nowElapsed, force = fromPlayOrTap || mediaCurrentlyPlaying)) {
+                        studySessionState.markPauseDispatched(key, nowElapsed)
+                        pauseMediaPlaybackOnce(pkg, holdUntilStudyOrPin = true)
+                    } else {
+                        studySessionState.markPauseDispatched(key, nowElapsed)
+                    }
+                    lockManager.showStudyContentPaused(
+                        videoKey = key,
+                        categoryLabel = lockedDecision.categoryLabel,
+                        detailText = lockedDecision.reason,
+                        isHarmful = lockedDecision.verdict == ContentVerdict.HARMFUL,
+                        onDismissToScroll = {
+                            val dismissNow = SystemClock.elapsedRealtime()
+                            studySessionState.onDismissToScroll(key, dismissNow)
+                            scheduleDelayedYouTubeStudyRescan(pkg, 480L)
+                        },
+                        onAllowVideoWithPin = {
+                            studySessionState.onAllowVideoWithPin(key, SystemClock.elapsedRealtime())
+                            abandonPendingAudioFocus()
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private data class TitleCandidate(
+        val text: String,
+        val topPx: Int,
+        val bottomPx: Int,
+        val priority: Int,
+        val description: String = ""
+    )
+
+    private fun extractYouTubeStudyContext(targetPkg: String): YouTubeStudyPayload {
+        val viewIds = ArrayList<String>(96)
+        val texts = ArrayList<String>(160)
+        val classes = ArrayList<String>(48)
+        val inputs = ArrayList<String>(8)
+        val titleCandidates = ArrayList<TitleCandidate>(8)
+        val channelCandidates = ArrayList<TitleCandidate>(6)
+
+        val metrics = resources.displayMetrics
+        val screenWidth = metrics.widthPixels.coerceAtLeast(1)
+        val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+        val isLandscape = screenWidth > screenHeight
+        val shortMetadata = YouTubeShortMetadata(screenWidth, screenHeight)
+        val bounds = Rect()
+        // Track the topmost Watch engagement bar (Like / Dislike / Subscribe / Share).
+        // On portrait Watch, active video metadata ALWAYS sits above this bar; recommendation
+        // cards ("Up next") and comments sit below it and must NEVER overwrite the active title.
+        var engagementBarTopPx = Int.MAX_VALUE
+        var playerBottomPx = 0
+        var isUiPlaying = false
+        var sawEditableSearch = false
+
+        val imeVisible = runCatching {
+            windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
+        }.getOrDefault(false)
+        if (imeVisible) {
+            inputs.add("__ime_open__")
+        }
+
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val targetRoot = findTargetAppWindowRoot(targetPkg, root)
+        try {
+            if (targetRoot != null) {
+                val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+                queue.add(targetRoot to 0)
+                var visited = 0
+                while (queue.isNotEmpty() && visited < 1400) {
+                    val (node, depth) = queue.removeFirst()
+                    visited++
+                    val isRootNode = node === targetRoot
+                    val visible = if (depth > 0) runCatching { node.isVisibleToUser }.getOrDefault(true) else true
+                    if (!visible) {
+                        if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
+                            @Suppress("DEPRECATION")
+                            runCatching { node.recycle() }
+                        }
+                        continue
+                    }
+
+                    val resId = node.viewIdResourceName?.takeIf { it.isNotBlank() }
+                    val resIdLower = resId?.lowercase().orEmpty()
+                    if (resId != null) viewIds.add(resId)
+                    val className = node.className?.toString()?.takeIf { it.isNotBlank() }
+                    className?.let(classes::add)
+
+                    val isEditableSearch = node.isEditable ||
+                        className?.endsWith("EditText") == true ||
+                        resIdLower.contains("search_edit_text") ||
+                        resIdLower.contains("search_box") ||
+                        resIdLower.contains("search_query")
+                    if (isEditableSearch) {
+                        sawEditableSearch = true
+                        inputs.add("__editing__")
+                    }
+
+                    val skipSubtree = resIdLower.contains("comment") ||
+                        resIdLower.contains("chip_cloud") ||
+                        resIdLower.contains("chip_bar") ||
+                        resIdLower.contains("search_") ||
+                        resIdLower.contains("shelf") ||
+                        resIdLower.substringAfterLast('/').startsWith("ad_") ||
+                        resIdLower.contains("sponsor") ||
+                        resIdLower.contains("promo")
+                    val isNoiseContainer = skipSubtree ||
+                        resIdLower.contains("bottom_bar") ||
+                        resIdLower.contains("pivot_bar") ||
+                        resIdLower.contains("tab_layout") ||
+                        resIdLower.contains("navigation_bar") ||
+                        resIdLower.contains("toolbar") ||
+                        resIdLower.contains("topbar")
+
+                    val isSensitive = runCatching { node.isPassword }.getOrDefault(false)
+                    if (!isSensitive) {
+                        val txt = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        if (txt != null) texts.add(txt)
+                        if (desc != null && desc != txt) texts.add(desc)
+
+                        bounds.setEmpty()
+                        runCatching { node.getBoundsInScreen(bounds) }
+                        val top = bounds.top
+                        val bottom = bounds.bottom
+                        val left = bounds.left
+                        val width = bounds.width()
+                        val validBounds = top >= 0 && bottom > top && width > 0
+
+                        if (validBounds && !isLandscape &&
+                            (resIdLower.endsWith("watch_player") ||
+                                resIdLower.endsWith("player_fragment_container") ||
+                                resIdLower.endsWith("player_view")) &&
+                            bottom in (screenHeight * 0.16f).toInt()..(screenHeight * 0.60f).toInt()
+                        ) {
+                            if (bottom > playerBottomPx) playerBottomPx = bottom
+                        }
+
+                        val ctrlLabel = (desc ?: txt)?.trim()?.lowercase().orEmpty()
+                        if (ctrlLabel == "pause video" || ctrlLabel == "ভিডিও পজ করুন") {
+                            isUiPlaying = true
+                        }
+
+                        if (!isLandscape && validBounds && top in (screenHeight * 0.20f).toInt()..(screenHeight * 0.82f).toInt()) {
+                            val labelLower = (txt ?: desc)?.lowercase().orEmpty()
+                            val isEngagementControl = resIdLower.contains("subscribe_button") ||
+                                resIdLower.contains("engagement_bar") ||
+                                resIdLower.contains("action_buttons") ||
+                                resIdLower.contains("segmented_like_dislike") ||
+                                labelLower == "subscribe" ||
+                                labelLower == "subscribed" ||
+                                labelLower == "like" ||
+                                labelLower == "dislike" ||
+                                labelLower == "share" ||
+                                labelLower == "সাবস্ক্রাইব" ||
+                                labelLower == "সাবস্ক্রাইব করা হয়েছে" ||
+                                labelLower == "লাইক" ||
+                                labelLower == "ডিসলাইক" ||
+                                labelLower == "পছন্দ" ||
+                                labelLower == "অপছন্দ" ||
+                                labelLower.startsWith("subscribed to") ||
+                                labelLower.startsWith("like this") ||
+                                labelLower.startsWith("dislike this")
+                            if (isEngagementControl && top < engagementBarTopPx) {
+                                engagementBarTopPx = top
+                            }
+                        }
+
+                        if (!isNoiseContainer && !node.isEditable && (txt != null || desc != null)) {
+                            shortMetadata.consider(resIdLower, txt, desc, left, top, bounds.right, bottom)
+                            val descLower = desc?.lowercase().orEmpty()
+                            if (desc != null && descLower.startsWith("go to channel ") &&
+                                validBounds && top < (screenHeight * if (isLandscape) 0.45f else 0.65f).toInt()
+                            ) {
+                                val channelName = desc.substring("go to channel ".length).trim()
+                                if (channelName.length in 2..80) {
+                                    channelCandidates.add(TitleCandidate(channelName, top, bottom, priority = 3))
+                                }
+                            } else if ((resIdLower.contains("channel_name") || resIdLower.contains("owner") || resIdLower.contains("byline")) &&
+                                validBounds && top < (screenHeight * if (isLandscape) 0.45f else 0.65f).toInt()
+                            ) {
+                                val ch = (txt ?: desc)?.trim()
+                                if (ch != null && ch.length in 2..80 && !ch.equals("Subscribe", ignoreCase = true)) {
+                                    channelCandidates.add(TitleCandidate(ch, top, bottom, priority = 2))
+                                }
+                            }
+
+                            val isPlayerOverlayChrome = resIdLower.contains("youtube_controls") ||
+                                resIdLower.contains("player_overlay") ||
+                                resIdLower.contains("time_bar") ||
+                                resIdLower.contains("chapter") ||
+                                resIdLower.contains("watermark") ||
+                                resIdLower.contains("live_badge") ||
+                                resIdLower.contains("paid_promotion")
+
+                            val candidateText = txt?.takeIf(StudyContentClassifier::isMeaningfulVideoText)
+                                ?: desc?.take(220)
+                            if (candidateText != null && !isPlayerOverlayChrome &&
+                                !resIdLower.contains("channel_name") &&
+                                !resIdLower.contains("byline") &&
+                                StudyContentClassifier.isMeaningfulVideoText(candidateText)
+                            ) {
+                                val isExactTitleId = resIdLower.contains("video_title") ||
+                                    resIdLower.contains("watch_metadata_title") ||
+                                    resIdLower.contains("player_title") ||
+                                    resIdLower.contains("metadata_title")
+                                val isSoftTitleId = !resIdLower.contains("playlist") && (
+                                    resIdLower.contains("title") ||
+                                        resIdLower.contains("watch_metadata") ||
+                                        resIdLower.contains("video_info") ||
+                                        resIdLower.contains("reel_player_header")
+                                    )
+                                val insideVideoCanvas = !isExactTitleId &&
+                                    !isLandscape &&
+                                    playerBottomPx > 0 &&
+                                    top < playerBottomPx - (screenHeight * 0.02f).toInt()
+                                val inPortraitMetaZone = !isLandscape && validBounds &&
+                                    !insideVideoCanvas &&
+                                    top in (screenHeight * 0.20f).toInt()..(screenHeight * 0.68f).toInt() &&
+                                    bottom <= (screenHeight * 0.76f).toInt() &&
+                                    width >= (screenWidth * 0.14f).toInt() &&
+                                    left <= (screenWidth * 0.25f).toInt() &&
+                                    candidateText.length in 2..220
+                                val inLandscapeTitleZone = isLandscape && validBounds &&
+                                    top in 0..(screenHeight * 0.34f).toInt() &&
+                                    width >= (screenWidth * 0.18f).toInt() &&
+                                    left <= (screenWidth * 0.25f).toInt() &&
+                                    candidateText.length in 2..220
+
+                                val priority = when {
+                                    isExactTitleId && (!validBounds || top < (screenHeight * 0.64f).toInt()) -> 3
+                                    isSoftTitleId && (inPortraitMetaZone || inLandscapeTitleZone) -> 2
+                                    inPortraitMetaZone || inLandscapeTitleZone -> 1
+                                    else -> 0
+                                }
+                                if (priority > 0) {
+                                    val description = desc?.takeIf {
+                                        priority >= 2 && it != candidateText &&
+                                            StudyContentClassifier.isMeaningfulVideoText(it.take(220))
+                                    }?.take(500).orEmpty()
+                                    titleCandidates.add(TitleCandidate(candidateText, top, bottom, priority, description))
+                                }
+                            }
+                        }
+                    }
+
+                    if (!skipSubtree && depth < 52) {
+                        val count = node.childCount
+                        for (i in 0 until count) {
+                            val child = node.getChild(i) ?: continue
+                            queue.add(child to depth + 1)
+                        }
+                    }
+                    if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
+                        @Suppress("DEPRECATION")
+                        runCatching { node.recycle() }
+                    }
+                }
+                if (shouldRecycle) {
+                    while (queue.isNotEmpty()) {
+                        val (leftover, _) = queue.removeFirst()
+                        if (leftover !== targetRoot || targetRoot !== root) {
+                            @Suppress("DEPRECATION")
+                            runCatching { leftover.recycle() }
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (root != null && shouldRecycle) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+        }
+
+        val isSearchOrTyping = imeVisible || sawEditableSearch
+        val context = ScreenUiContext(viewIds, texts, classes, inputs)
+        if (StudyContentClassifier.isYouTubeShortsContext(context)) {
+            return YouTubeStudyPayload(
+                uiContext = context,
+                activeTitle = shortMetadata.title,
+                activeChannel = shortMetadata.channel,
+                hasHighConfidenceTitle = shortMetadata.title.isNotBlank(),
+                caption = shortMetadata.caption,
+                isUiPlaying = isUiPlaying,
+                isSearchOrTyping = isSearchOrTyping
+            )
+        }
+
+        // Filter out recommendation cards below the Like/Subscribe engagement bar in portrait Watch mode.
+        val filteredTitles = if (!isLandscape && engagementBarTopPx < Int.MAX_VALUE) {
+            val tolerancePx = (screenHeight * 0.02f).toInt()
+            titleCandidates.filter { it.topPx <= engagementBarTopPx + tolerancePx }
+        } else {
+            titleCandidates
+        }
+
+        val bestTitle = filteredTitles
+            .sortedWith(
+                compareByDescending<TitleCandidate> { it.priority }
+                    .thenBy { it.topPx }
+                    .thenByDescending { it.text.length }
+            )
+            .firstOrNull()
+        val bestChannel = channelCandidates
+            .filter { ch ->
+                (bestTitle == null || ch.text != bestTitle.text) &&
+                    (isLandscape || engagementBarTopPx == Int.MAX_VALUE || ch.topPx <= engagementBarTopPx + (screenHeight * 0.06f).toInt())
+            }
+            .sortedWith(
+                compareByDescending<TitleCandidate> { it.priority }
+                    .thenBy { kotlin.math.abs(it.topPx - (bestTitle?.bottomPx ?: it.topPx)) }
+            )
+            .firstOrNull()
+            ?.text
+            .orEmpty()
+        val activeHeaderLines = buildList {
+            bestTitle?.description?.takeIf { it.isNotBlank() }?.let(::add)
+            filteredTitles
+                .asSequence()
+                .map { it.text }
+                .filter { it.isNotBlank() && it != bestTitle?.text && it != bestChannel }
+                .distinct()
+                .take(4)
+                .forEach(::add)
+        }.joinToString(" · ").take(500)
+
+        return YouTubeStudyPayload(
+            uiContext = context,
+            activeTitle = bestTitle?.text.orEmpty(),
+            activeChannel = bestChannel,
+            caption = activeHeaderLines,
+            hasHighConfidenceTitle = bestTitle != null &&
+                (bestTitle.priority > 1 ||
+                    engagementBarTopPx != Int.MAX_VALUE ||
+                    isLandscape ||
+                    bestTitle.topPx <= (screenHeight * 0.46f).toInt()),
+            isUiPlaying = isUiPlaying,
+            isSearchOrTyping = isSearchOrTyping
+        )
+    }
+
+    private fun enforceSalahFocusPause(
+        pkg: String,
+        salahPause: com.example.app.domain.model.ActivePrayerPause,
+        nowMs: Long
+    ) {
+        val minsLeft = (((salahPause.endsAtMillis - nowMs).coerceAtLeast(60_000L)) / 60_000L).coerceAtLeast(1L)
+        val appName = container.usageStatsCollector.resolveAppLabel(pkg)
+        mainHandler.post {
+            val prefs = container.preferences
+            val lockManager = container.policyEnforcementCoordinator.overlayLockManager
+            if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || lockManager.isMandatoryLockActive()) {
+                return@post
+            }
+            if (!isPackageInForegroundOrWindow(pkg)) return@post
+            if (lockManager.isShowing()) return@post
+            stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
+            lockManager.showAppBlocked(
+                appName = "$appName (${salahPause.prayer.label} · ${minsLeft}m left)",
+                targetPackage = SocialAppCatalog.canonicalPackageFor(pkg),
+                studyModeActive = false,
+                onReturnHome = {
+                    stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false, bypassCooldown = true)
+                },
+                onRequestBonusReels = { _, _ -> },
+                onParentOverride = {
+                    container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                }
+            )
         }
     }
 
@@ -1134,17 +2008,38 @@ class GuardianAccessibilityService : AccessibilityService() {
                 !AntiTamperDetector.isPlayStorePackage(pkg)
             ) {
                 if (enforceExceededTimeLimitIfNeeded(policy, pkg, now)) return@launch
-                if (isReelsTrackingPackage(pkg) &&
-                    !container.preferences.isContentOverrideActive() &&
+                val inShortFormContext = isReelsTrackingPackage(pkg) &&
                     reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime())
+                val isPureShortForm = SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS
+                if ((inShortFormContext || isPureShortForm) &&
+                    !container.preferences.isContentOverrideActive()
                 ) {
-                    val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
-                    val totalReels = today?.dailyReelsCount ?: 0
-                    val perAppMap = today?.perAppReelsMap().orEmpty()
-                    if (policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap)) {
-                        val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
-                        val effectiveCount = policy.currentReelsCountForApp(pkg, totalReels, perAppMap)
-                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
+                    if (inShortFormContext) {
+                        val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
+                        val totalReels = today?.dailyReelsCount ?: 0
+                        val perAppMap = today?.perAppReelsMap().orEmpty()
+                        if (policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap)) {
+                            val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
+                            val effectiveCount = policy.currentReelsCountForApp(pkg, totalReels, perAppMap)
+                            enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
+                            return@launch
+                        }
+                    }
+                    val activeSalah = policy.activeSalahPause(now)
+                    if (activeSalah != null) {
+                        enforceSalahFocusPause(pkg, activeSalah, now)
+                        return@launch
+                    }
+                    if (policy.isMindfulBreakActive(now)) {
+                        enforceMindfulBreak(policy.mindfulBreakUntilMs)
+                        return@launch
+                    }
+                } else if (!container.preferences.isContentOverrideActive() &&
+                    container.usageStatsCollector.isInstalledGame(pkg)
+                ) {
+                    val activeSalah = policy.activeSalahPause(now)
+                    if (activeSalah != null) {
+                        enforceSalahFocusPause(pkg, activeSalah, now)
                         return@launch
                     }
                 }
@@ -1333,11 +2228,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         uiContext: ScreenUiContext,
         nowElapsed: Long
     ) {
-        val relevantPkg = AntiTamperDetector.isSettingsOrInstallerPackage(pkg) ||
-            AntiTamperDetector.isPlayStorePackage(pkg) ||
-            AntiTamperDetector.isLauncherUninstallContext(pkg, uiContext.textsAndDescriptions)
-        if (relevantPkg && AntiTamperDetector.mentionsProtectedApp(uiContext.textsAndDescriptions)) {
-            lastShieldGuardContextElapsedMs = nowElapsed
+        val stealthActive = container.preferences.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+        when (AntiTamperDetector.evaluateProtectedContextUpdate(pkg, uiContext.textsAndDescriptions, stealthActive)) {
+            AntiTamperDetector.ProtectedContextUpdate.ARM -> lastShieldGuardContextElapsedMs = nowElapsed
+            AntiTamperDetector.ProtectedContextUpdate.CLEAR -> lastShieldGuardContextElapsedMs = 0L
+            AntiTamperDetector.ProtectedContextUpdate.KEEP -> Unit
         }
     }
 
@@ -1368,7 +2263,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 currentForegroundPackage = eventPkg
                 if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) {
                     lastSettingsScanElapsedMs = 0L
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(eventPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = eventPkg
+                    )
                     trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
                     checkAntiTamper(eventPkg, uiContext, nowElapsed)
                     if (!AntiTamperDetector.isLauncherPackage(eventPkg)) {
@@ -1383,18 +2283,20 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val activePkg = currentForegroundPackage.ifBlank { eventPkg }
                 val checkPkg = if (AntiTamperDetector.isLauncherPackage(eventPkg)) eventPkg else activePkg
                 if (AntiTamperDetector.isLauncherPackage(checkPkg)) {
+                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                     val longPressedTexts = extractClickedNodeTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
                     if (AntiTamperDetector.isLauncherProtectedIconLongPress(
                             packageName = checkPkg,
                             clickedTexts = longPressedTexts,
                             isSetupComplete = prefs.isTamperGuardSetupActive(),
-                            isTamperBypassActive = prefs.isTamperBypassActive()
-                        ) || AntiTamperDetector.isLauncherUninstallContext(checkPkg, uiContext.textsAndDescriptions)
+                            isTamperBypassActive = prefs.isTamperBypassActive(),
+                            includeStealthAlias = stealthActive
+                        )
                     ) {
                         lastShieldGuardContextElapsedMs = nowElapsed
+                    } else if (longPressedTexts.isNotEmpty()) {
+                        lastShieldGuardContextElapsedMs = 0L
                     }
-                    checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
             }
 
@@ -1406,7 +2308,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
                     lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(checkPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = checkPkg
+                    )
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
@@ -1417,13 +2324,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (AntiTamperDetector.isTamperSurfacePackage(eventPkg) ||
                     AntiTamperDetector.isTamperSurfacePackage(activePkg)
                 ) {
-                    val eventTexts = extractEventTexts(event)
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
-                    trackShieldGuardSettingsContext(eventPkg, uiContext, nowElapsed)
-                    trackShieldGuardSettingsContext(activePkg, uiContext, nowElapsed)
+                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+                    val clickedTexts = extractClickedNodeTexts(event)
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(checkPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = checkPkg
+                    )
+                    trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     if (prefs.isTamperBypassActive()) {
-                        val clickedTexts = extractClickedNodeTexts(event)
                         if (AntiTamperDetector.isPostPinRemovalConfirmation(
                                 packageName = checkPkg,
                                 clickedTexts = clickedTexts,
@@ -1431,16 +2342,15 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 isTamperBypassActive = true,
                                 lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
                                 nowElapsedMs = nowElapsed,
-                                includeStealthAlias = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+                                includeStealthAlias = stealthActive
                             )
                         ) {
                             triggerParentUninstallChildDisconnect(prefs, nowElapsed)
                         }
                     }
-                    val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
                     if (AntiTamperDetector.isLauncherTamperActionClick(
                             packageName = eventPkg,
-                            clickedTexts = eventTexts + uiContext.textsAndDescriptions.take(6),
+                            clickedTexts = clickedTexts,
                             isSetupComplete = prefs.isTamperGuardSetupActive(),
                             isTamperBypassActive = prefs.isTamperBypassActive(),
                             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
@@ -1467,7 +2377,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     if (nowElapsed - lastSettingsScanElapsedMs < SETTINGS_SCAN_THROTTLE_MS) return
                     lastSettingsScanElapsedMs = nowElapsed
                     val checkPkg = if (AntiTamperDetector.isTamperSurfacePackage(eventPkg)) eventPkg else activePkg
-                    val uiContext = extractCombinedUiContext(event, includeAllWindows = true, isTamperSurface = true)
+                    val uiContext = extractCombinedUiContext(
+                        event = event,
+                        includeAllWindows = !AntiTamperDetector.isLauncherPackage(checkPkg),
+                        isTamperSurface = true,
+                        targetTamperPackage = checkPkg
+                    )
                     trackShieldGuardSettingsContext(checkPkg, uiContext, nowElapsed)
                     checkAntiTamper(checkPkg, uiContext, nowElapsed)
                 }
@@ -1523,7 +2438,12 @@ class GuardianAccessibilityService : AccessibilityService() {
             val rootPkg = activeRoot.packageName?.toString()?.takeIf { it.isNotBlank() } ?: targetPkg
             if (!AntiTamperDetector.isTamperSurfacePackage(rootPkg)) return@Runnable
             val nowElapsed = SystemClock.elapsedRealtime()
-            val uiContext = extractWindowHierarchyUiContext(activeRoot, isTamperSurface = true)
+            val uiContext = extractWindowHierarchyUiContext(
+                activeRoot = activeRoot,
+                isTamperSurface = true,
+                includeAllWindows = !AntiTamperDetector.isLauncherPackage(rootPkg),
+                targetTamperPackage = rootPkg
+            )
             trackShieldGuardSettingsContext(rootPkg, uiContext, nowElapsed)
             checkAntiTamper(rootPkg, uiContext, nowElapsed)
         }
@@ -1771,6 +2691,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                 return@launch
             }
 
+            val activeSalah = policy.activeSalahPause(now)
+            if (activeSalah != null && checkPkg.isNotBlank()) {
+                enforceSalahFocusPause(checkPkg, activeSalah, now)
+                return@launch
+            }
+
             if (policy.isMindfulBreakActive(now)) {
                 enforceMindfulBreak(policy.mindfulBreakUntilMs)
             }
@@ -1778,6 +2704,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long) {
+        if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
+            studySessionState.onShortAdvanced()
+        }
         val prefs = container.preferences
         val role = prefs.getRole()
         val database = container.database
@@ -2436,7 +3365,8 @@ class GuardianAccessibilityService : AccessibilityService() {
     private fun extractWindowHierarchyUiContext(
         activeRoot: AccessibilityNodeInfo?,
         isTamperSurface: Boolean = false,
-        includeAllWindows: Boolean = true
+        includeAllWindows: Boolean = true,
+        targetTamperPackage: String = ""
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(36)
         val texts = ArrayList<String>(64)
@@ -2445,13 +3375,23 @@ class GuardianAccessibilityService : AccessibilityService() {
         val rootBudget = if (isTamperSurface) 280 else 110
         val depthLimit = MAX_INSPECTED_DEPTH
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
+        val activeRootPkg = activeRoot?.packageName?.toString().orEmpty()
+        val activeRootAllowed = !isTamperSurface ||
+            targetTamperPackage.isBlank() ||
+            activeRootPkg == targetTamperPackage
+        if (activeRootAllowed) {
+            collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
+        }
         var remainingBudget = if (isTamperSurface) 160 else 80
         if (includeAllWindows) {
             runCatching {
                 windows?.forEach { win ->
                     val winRoot = win.root ?: return@forEach
-                    if (remainingBudget <= 0) {
+                    val winPkg = winRoot.packageName?.toString().orEmpty()
+                    val winAllowed = !isTamperSurface ||
+                        targetTamperPackage.isBlank() ||
+                        winPkg == targetTamperPackage
+                    if (remainingBudget <= 0 || !winAllowed) {
                         if (shouldRecycle && winRoot !== activeRoot) {
                             @Suppress("DEPRECATION")
                             runCatching { winRoot.recycle() }
@@ -2482,7 +3422,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         event: AccessibilityEvent,
         includeAllWindows: Boolean,
         isBrowserContext: Boolean = false,
-        isTamperSurface: Boolean = false
+        isTamperSurface: Boolean = false,
+        targetTamperPackage: String = ""
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(36)
         val texts = ArrayList<String>(64)
@@ -2505,11 +3446,27 @@ class GuardianAccessibilityService : AccessibilityService() {
         val depthLimit = if (isBrowserContext) 24 else MAX_INSPECTED_DEPTH
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val activeRoot = rootInActiveWindow
-        collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
+        val activeRootPkg = activeRoot?.packageName?.toString().orEmpty()
+        val activeRootAllowed = !isTamperSurface ||
+            targetTamperPackage.isBlank() ||
+            activeRootPkg == targetTamperPackage
+        if (activeRootAllowed) {
+            collectTree(activeRoot, viewIds, texts, classes, inputs, maxNodes = rootBudget, maxDepth = depthLimit, recycleRoot = false)
+        }
         val eventSource = runCatching { event.source }.getOrNull()
         if (eventSource != null) {
             if (eventSource !== activeRoot) {
-                collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 48, maxDepth = depthLimit, recycleRoot = true)
+                val sourcePkg = eventSource.packageName?.toString().orEmpty()
+                val sourceAllowed = !isTamperSurface ||
+                    targetTamperPackage.isBlank() ||
+                    sourcePkg.isBlank() ||
+                    sourcePkg == targetTamperPackage
+                if (sourceAllowed) {
+                    collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 48, maxDepth = depthLimit, recycleRoot = true)
+                } else if (shouldRecycle) {
+                    @Suppress("DEPRECATION")
+                    runCatching { eventSource.recycle() }
+                }
             } else if (shouldRecycle) {
                 @Suppress("DEPRECATION")
                 runCatching { eventSource.recycle() }
@@ -2526,7 +3483,11 @@ class GuardianAccessibilityService : AccessibilityService() {
             runCatching {
                 windows?.forEach { win ->
                     val winRoot = win.root ?: return@forEach
-                    if (remainingBudget <= 0) {
+                    val winPkg = winRoot.packageName?.toString().orEmpty()
+                    val winAllowed = !isTamperSurface ||
+                        targetTamperPackage.isBlank() ||
+                        winPkg == targetTamperPackage
+                    if (remainingBudget <= 0 || !winAllowed) {
                         if (shouldRecycle && winRoot !== activeRoot) {
                             @Suppress("DEPRECATION")
                             runCatching { winRoot.recycle() }
@@ -2902,14 +3863,54 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    private fun onPolicyUpdatedNow() {
+        mainHandler.post {
+            if (!container.preferences.isLocalProtectionDevice() || !container.preferences.isProtectionEnabled()) {
+                clearTransientStudyPauseState()
+                return@post
+            }
+            val fgPkg = currentForegroundPackage.ifBlank { refreshForegroundPackageFromWindows().orEmpty() }
+            if (fgPkg.isBlank() || fgPkg == packageName || isSystemOverlayOrInputPackage(fgPkg)) {
+                return@post
+            }
+            checkForegroundAppLockedOrBlockedAsync(fgPkg)
+            if (SocialAppCatalog.canonicalPackageFor(fgPkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
+                checkYouTubeStudyModeAsync(fgPkg, fromPlayOrTap = false)
+            } else if (BrowserGuardDetector.isBrowserOrSearchPackage(fgPkg)) {
+                val root = runCatching { rootInActiveWindow }.getOrNull()
+                try {
+                    val rootPkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() } ?: fgPkg
+                    if (BrowserGuardDetector.isBrowserOrSearchPackage(rootPkg)) {
+                        val uiContext = extractWindowHierarchyUiContext(root)
+                        if (uiContext.textsAndDescriptions.isNotEmpty() || uiContext.inputOrUrlTexts.isNotEmpty()) {
+                            checkBrowserGuardAsync(rootPkg, uiContext, isActivelyTyping = false)
+                        }
+                    }
+                } finally {
+                    if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        @Suppress("DEPRECATION")
+                        runCatching { root.recycle() }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onInterrupt() {
+    }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         abandonPendingAudioFocus()
+        studySessionState.resetAll()
         pendingTamperRescanRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingTamperRescanRunnable = null
         pendingReelsRescanRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReelsRescanRunnable = null
+        pendingYouTubeStudyRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingYouTubeStudyRescanRunnable = null
         timeLimitWatchJob?.cancel()
         reelsPolicyWatchJob?.cancel()
         personalUsageCounterJob?.cancel()
@@ -2923,6 +3924,16 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val MAX_INSPECTED_NODES = 140
 
         @Volatile
+        private var activeInstance: GuardianAccessibilityService? = null
+
+        private val SALAH_PURE_SHORT_FORM_APPS = setOf(
+            com.example.app.domain.model.SocialApp.TIKTOK,
+            com.example.app.domain.model.SocialApp.LIKEE,
+            com.example.app.domain.model.SocialApp.SNACKVIDEO,
+            com.example.app.domain.model.SocialApp.MOJ
+        )
+
+        @Volatile
         private var liveForegroundPackage: String = ""
 
         @Volatile
@@ -2932,6 +3943,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         private var liveForegroundUpdatedElapsedMs: Long = 0L
 
         private val sessionResetSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+        fun notifyPolicyUpdated() {
+            activeInstance?.onPolicyUpdatedNow()
+        }
 
         fun resetSessionState() {
             clearLiveForeground()

@@ -1,0 +1,135 @@
+package com.example.app.service.accessibility
+
+import com.example.app.domain.model.ContentVerdict
+import com.example.app.domain.model.StudyContentClassifier
+import com.example.app.domain.model.StudySessionOutcome
+import com.example.app.domain.model.YouTubeStudySessionState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class YouTubeShortMetadataTest {
+    private val player = ScreenUiContext(
+        viewIds = listOf("com.google.android.youtube:id/reel_watch_player"),
+        textsAndDescriptions = listOf("BFS DFS", "Shorts", "Like", "Share"),
+        classNames = emptyList(),
+        inputOrUrlTexts = listOf("BFS DFS")
+    )
+
+    private fun classify(metadata: YouTubeShortMetadata) = StudyContentClassifier.classifyYouTubeScreen(
+        player, watchTitleHints = listOf(metadata.title), channelHint = metadata.channel,
+        captionHint = metadata.caption
+    )
+
+    @Test
+    fun lateDescriptionCanResolveAnAmbiguousTitleWithoutChangingTheVideoKey() {
+        val state = YouTubeStudySessionState()
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        metadata.consider("reel_title", "In under a minute", null, 40, 1800, 840, 1900)
+        val first = classify(metadata)
+        assertTrue(state.evaluate(first, 1000, true, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(first, 1500, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        metadata.consider("reel_description", "Why are the seasons reversed in Australia?", null, 40, 1910, 840, 2070)
+        val updated = classify(metadata)
+        assertEquals(first.videoKey, updated.videoKey)
+        assertEquals(ContentVerdict.STUDY, updated.verdict)
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(updated, 1700, false, true))
+        assertEquals("", state.pendingNonStudyVideoKey)
+    }
+
+    @Test
+    fun richDescriptionAndActualChannelAreSeparateFromTheTitleAndNeverOverrideSafety() {
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        metadata.consider("reel_title", "Part two", "Part two | Chemical bonding", 40, 1800, 840, 1900)
+        assertEquals(ContentVerdict.STUDY, classify(metadata).verdict)
+        metadata.consider("reel_description", "1xbet betting tips", null, 40, 1910, 840, 2010)
+        assertEquals(ContentVerdict.HARMFUL, classify(metadata).verdict)
+        val generic = YouTubeShortMetadata(1080, 2400)
+        generic.consider("reel_title", "Part two", null, 40, 1800, 840, 1900)
+        generic.consider("", "@NesoAcademy", null, 40, 1650, 700, 1750)
+        assertEquals(ContentVerdict.STUDY, classify(generic).verdict)
+    }
+
+    @Test
+    fun readsEducationalShortFromLowerCaptionOrDescription() {
+        for (title in listOf("BFS", "DFS", "BFS vs DFS #shorts", "Breadth First Search",
+            "Depth-first search", "বিএফএস ও ডিএফএস", "গণিত ক্লাস", "SQL #shorts")
+        ) {
+            val metadata = YouTubeShortMetadata(1080, 2400)
+            metadata.consider("", null, title, 40, 1860, 810, 1980)
+            metadata.consider("like_button", "Like", null, 900, 1820, 1040, 1940)
+            val decision = classify(metadata)
+            assertEquals(title, ContentVerdict.STUDY, decision.verdict)
+            assertFalse(decision.shouldPause)
+        }
+    }
+
+    @Test
+    fun usesPlayerDescriptionWhenCaptionIsExposedOnFullScreenContainer() {
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        metadata.consider("reel_player_page_container", null, "BFS vs DFS #shorts", 0, 60, 1080, 2280)
+        assertEquals(ContentVerdict.STUDY, classify(metadata).verdict)
+        metadata.consider("reel_title_button", null, "Gaming highlights", 40, 1840, 850, 1960)
+        assertTrue(classify(metadata).shouldPause)
+    }
+
+    @Test
+    fun previousSearchCommentsAndAdjacentPagesCannotPermitEntertainment() {
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        metadata.consider("search_edit_text", "BFS DFS", null, 10, 90, 920, 210)
+        metadata.consider("comment", "Great DSA lecture", null, 20, 1660, 880, 1720)
+        metadata.consider("reel_title", "BFS DFS Full Course", null, 40, 2420, 840, 2520)
+        assertEquals(StudyContentClassifier.UNTITLED_SHORT_KEY, classify(metadata).videoKey)
+        metadata.consider("reel_title", "Funny gameplay", null, 40, 1810, 840, 1910)
+        metadata.consider("", "BFS DFS study recommendations", null, 40, 1940, 850, 2060)
+        val decision = classify(metadata)
+        assertEquals(ContentVerdict.SHORTS, decision.verdict)
+        assertTrue(decision.shouldPause)
+        assertEquals("shorts_funny_gameplay", decision.videoKey)
+    }
+
+    @Test
+    fun safetyStillOverridesEducationalTerms() {
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        metadata.consider("reel_description", null, "BFS tutorial 1xbet betting tips", 40, 1910, 810, 2010)
+        assertEquals(ContentVerdict.HARMFUL, classify(metadata).verdict)
+    }
+
+    @Test
+    fun waitsForCaptionThenAllowsStudyAndLocksOnlyTheNewEntertainmentShort() {
+        val state = YouTubeStudySessionState()
+        val metadata = YouTubeShortMetadata(1080, 2400)
+        val loading = classify(metadata)
+        assertTrue(state.evaluate(loading, 1000, true, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(loading, 1100, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        metadata.consider("reel_title", "BFS DFS", null, 40, 1810, 840, 1910)
+        val study = classify(metadata)
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(study, 1550, false, true))
+
+        val next = YouTubeShortMetadata(1080, 2400)
+        next.consider("reel_title", "Free Fire Gameplay", null, 40, 1810, 840, 1910)
+        val gaming = classify(next)
+        assertTrue(state.evaluate(gaming, 2000, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(gaming, 2350, false, true) is StudySessionOutcome.PauseAndShowLock)
+        state.onDismissToScroll(gaming.videoKey, 2400)
+        assertTrue(state.evaluate(gaming, 3000, true, false) is StudySessionOutcome.PauseAndShowLock)
+        state.onDismissToScroll(gaming.videoKey, 3100)
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(study, 3200, false, true))
+        assertFalse(state.holdStudyAudioFocus)
+        assertEquals("", state.dismissedVideoKey)
+    }
+
+    @Test
+    fun untitledShortStillPausesOnceMetadataWaitExpires() {
+        val state = YouTubeStudySessionState()
+        val unknown = classify(YouTubeShortMetadata(1080, 2400))
+        val first = state.evaluate(unknown, 1000, true, true) as StudySessionOutcome.ScheduleConfirmationScan
+        assertTrue(state.evaluate(unknown, 1000 + first.delayMs, false, true) is StudySessionOutcome.PauseAndShowLock)
+        state.onAllowVideoWithPin(unknown.videoKey, 3000)
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(unknown, 3100, true, true))
+        state.onShortAdvanced()
+        assertTrue(state.evaluate(unknown, 3500, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(unknown, 5000, false, true) is StudySessionOutcome.PauseAndShowLock)
+    }
+}

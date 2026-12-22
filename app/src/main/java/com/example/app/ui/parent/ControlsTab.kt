@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,9 +37,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -93,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.app.domain.model.ChildDeviceDashboardState
+import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.DoomscrollLimit
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
@@ -121,6 +126,7 @@ fun ControlsTab(
     child: ChildDeviceDashboardState,
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
+    onToggleYoutubeStudyMode: (Boolean) -> Unit = {},
     onToggleCutAllSocialInternet: (Boolean, Set<String>?) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
@@ -176,29 +182,48 @@ fun ControlsTab(
                 onCheckedChange = onToggleDeviceLock
             )
 
+            val youtubeStudyActive = policy.isYoutubeStudyFilterActive()
+            val examForcesYoutubeStudy = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
             ControlToggleTile(
                 title = "Study Mode",
                 subtitle = when {
+                    youtubeStudyActive && policy.studyModeEnabled ->
+                        if (policy.studyModeBlockedPackages.isNotEmpty()) {
+                            "YouTube · ${policy.studyModeBlockedPackages.size} apps paused"
+                        } else {
+                            "YouTube + app lock active"
+                        }
+                    examForcesYoutubeStudy ->
+                        "Exam Mode · YouTube study only"
+                    youtubeStudyActive ->
+                        "YouTube · Study videos only"
                     policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
                         "${policy.studyModeBlockedPackages.size} apps paused"
                     policy.studyModeEnabled ->
                         "Active"
-                    policy.studyModeBlockedPackages.isNotEmpty() ->
-                        "${policy.studyModeBlockedPackages.size} apps selected"
                     else ->
-                        "Select apps"
+                        "YouTube study filter & focus"
                 },
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
-                checked = policy.studyModeEnabled,
+                checked = youtubeStudyActive || policy.studyModeEnabled,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
                 iconTintOverride = ElectricIndigo,
                 onRowClick = { showStudyModeSheet = true },
                 onCheckedChange = { enable ->
                     if (enable) {
+                        onToggleYoutubeStudyMode(true)
                         showStudyModeSheet = true
                     } else {
-                        onToggleStudyMode(false, null)
+                        if (policy.youtubeStudyModeEnabled) {
+                            onToggleYoutubeStudyMode(false)
+                        }
+                        if (policy.studyModeEnabled) {
+                            onToggleStudyMode(false, null)
+                        }
+                        if (!policy.youtubeStudyModeEnabled && !policy.studyModeEnabled && examForcesYoutubeStudy) {
+                            showStudyModeSheet = true
+                        }
                     }
                 }
             )
@@ -454,33 +479,23 @@ fun ControlsTab(
     }
 
     if (showStudyModeSheet) {
-        ModeOverviewSheet(
-            title = "Study Mode",
-            headline = "Select apps to pause",
-            description = if (policy.studyModeEnabled) {
-                "Study Mode is active (${policy.studyModeBlockedPackages.size} apps paused)"
-            } else {
-                "Choose distracting apps to pause during Study Mode"
-            },
-            icon = Icons.AutoMirrored.Rounded.MenuBook,
-            isCurrentlyEnabled = policy.studyModeEnabled,
-            selectedCount = policy.studyModeBlockedPackages.size,
-            startLabel = "Start Study Mode",
-            turnOffLabel = "Turn Off Study Mode",
+        StudyModeSheet(
+            policy = policy,
+            youtubeSyncedIcon = child.installedAppIcons[ChildDevicePolicy.YOUTUBE_PACKAGE],
             onDismiss = { showStudyModeSheet = false },
-            onTurnOff = {
+            onToggleYoutubeStudy = onToggleYoutubeStudyMode,
+            onOpenAppLockPicker = {
                 showStudyModeSheet = false
-                onToggleStudyMode(false, null)
+                showStudyModePicker = true
             },
-            onStartSaved = if (policy.studyModeBlockedPackages.isNotEmpty() && !policy.studyModeEnabled) {
+            onStartSavedAppLock = if (policy.studyModeBlockedPackages.isNotEmpty() && !policy.studyModeEnabled) {
                 {
                     showStudyModeSheet = false
                     onToggleStudyMode(true, policy.studyModeBlockedPackages)
                 }
             } else null,
-            onOpenPicker = {
-                showStudyModeSheet = false
-                showStudyModePicker = true
+            onTurnOffAppLock = {
+                onToggleStudyMode(false, null)
             }
         )
     }
@@ -713,6 +728,301 @@ private fun ControlToggleTile(
                     uncheckedBorderColor = Color.Transparent
                 )
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StudyModeSheet(
+    policy: ChildDevicePolicy,
+    youtubeSyncedIcon: String?,
+    onDismiss: () -> Unit,
+    onToggleYoutubeStudy: (Boolean) -> Unit,
+    onOpenAppLockPicker: () -> Unit,
+    onStartSavedAppLock: (() -> Unit)?,
+    onTurnOffAppLock: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val youtubeEffectiveOn = policy.isYoutubeStudyFilterActive()
+    val examForcedOnly = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
+    var showBrowserComingSoon by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SlateCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Study Mode",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Study videos play freely; distractions pause for PIN",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        sheetState.hide()
+                        onDismiss()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
+                }
+            }
+
+            HorizontalDivider(color = SlateBorder)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (youtubeEffectiveOn) IndigoTintBg else SlateCardElevated,
+                    border = BorderStroke(
+                        width = if (youtubeEffectiveOn) 1.5.dp else 1.dp,
+                        color = if (youtubeEffectiveOn) ElectricIndigo.copy(alpha = 0.55f) else SlateBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(114.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(enabled = !examForcedOnly) {
+                            onToggleYoutubeStudy(!policy.youtubeStudyModeEnabled)
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ManagedAppIcon(
+                                packageName = ChildDevicePolicy.YOUTUBE_PACKAGE,
+                                size = 42.dp,
+                                syncedIcon = youtubeSyncedIcon
+                            )
+                            Switch(
+                                checked = youtubeEffectiveOn,
+                                enabled = !examForcedOnly,
+                                onCheckedChange = onToggleYoutubeStudy,
+                                modifier = Modifier.scale(0.84f),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = ElectricIndigo,
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = SlateBorder,
+                                    uncheckedBorderColor = Color.Transparent
+                                )
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "YouTube",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    examForcedOnly -> "Active via Exam Mode"
+                                    youtubeEffectiveOn -> "Study videos only"
+                                    else -> "Tap to filter content"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (youtubeEffectiveOn) ElectricIndigo else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (showBrowserComingSoon) IndigoTintBg else SlateCardElevated.copy(alpha = 0.72f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (showBrowserComingSoon) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
+                    ),
+                    modifier = Modifier
+                        .width(106.dp)
+                        .height(114.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { showBrowserComingSoon = !showBrowserComingSoon }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(IndigoTintBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add study app",
+                                tint = ElectricIndigo,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Add App",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Browser soon",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showBrowserComingSoon) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = IndigoTintBg,
+                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = ElectricIndigo,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Browser Study Filter coming soon — Chrome & web browsers will be supported here next.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = SlateBorder)
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SlateCard,
+                border = BorderStroke(1.dp, SlateBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(IndigoTintBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            contentDescription = null,
+                            tint = ElectricIndigo,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pause Other Apps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
+                                    "${policy.studyModeBlockedPackages.size} apps paused"
+                                policy.studyModeEnabled -> "App lock active"
+                                policy.studyModeBlockedPackages.isNotEmpty() ->
+                                    "${policy.studyModeBlockedPackages.size} apps saved"
+                                else -> "Optional distracting app lock"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (policy.studyModeEnabled) {
+                        TextButton(onClick = onTurnOffAppLock) {
+                            Text("Off", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else if (onStartSavedAppLock != null) {
+                        TextButton(onClick = onStartSavedAppLock) {
+                            Text("Start", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAppLockPicker,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (policy.studyModeBlockedPackages.isNotEmpty()) "Edit" else "Apps",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -92,7 +92,10 @@ internal fun PrayerReminderCard(
                 Column(Modifier.weight(1f)) {
                     Text("Prayer Reminder", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     Text(
-                        if (count > 0) "$count of 5 on · ${settings.leadMinutes} min before" else "Five daily prayer times",
+                        buildString {
+                            append(if (count > 0) "$count of 5 on · ${settings.leadMinutes} min before" else "Five daily prayer times")
+                            if (settings.autoFocusPauseEnabled) append(" · Focus pause ${settings.pauseMinutes}m")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -177,6 +180,37 @@ private fun PrayerReminderOptions(
                     onClick = { onChange(settings.copy(leadMinutes = minutes)) },
                     label = { Text("$minutes min") }
                 )
+            }
+        }
+        HorizontalDivider(color = SlateBorder)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Auto Salah Focus Pause", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(
+                    "Pauses Reels, Shorts & games during enabled prayers (all 5 if none picked).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            Switch(
+                checked = settings.autoFocusPauseEnabled,
+                onCheckedChange = { onChange(settings.copy(autoFocusPauseEnabled = it)) },
+                modifier = Modifier.semantics { contentDescription = "Auto Salah Focus Pause" }
+            )
+        }
+        AnimatedVisibility(settings.autoFocusPauseEnabled) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrayerReminderSettings.pauseOptions.forEach { mins ->
+                    FilterChip(
+                        selected = settings.pauseMinutes == mins,
+                        onClick = { onChange(settings.copy(pauseMinutes = mins)) },
+                        label = { Text("${mins}m pause") }
+                    )
+                }
             }
         }
         Text(

@@ -430,6 +430,9 @@ class FirebaseRepository(
                                 payload["relinkDoomscrollGuardEnabled"] = relinkTarget.doomscrollGuardEnabled
                                 payload["relinkDoomscrollReelsThreshold"] = relinkTarget.doomscrollReelsThreshold
                                 payload["relinkPrayerRemindersConfig"] = relinkTarget.prayerReminders.encode()
+                                payload["relinkYoutubeStudyModeEnabled"] = relinkTarget.youtubeStudyModeEnabled
+                                payload["relinkExamModeEnabled"] = relinkTarget.examModeEnabled
+                                payload["relinkExamDateMs"] = relinkTarget.examDateMs
                                 payload["relinkRequirePinAfterBoot"] = relinkTarget.requirePinAfterBoot
                                 payload["relinkBlockPowerMenu"] = relinkTarget.blockPowerMenu
                                 if (relinkTarget.schedules.isNotEmpty()) {
@@ -587,6 +590,9 @@ class FirebaseRepository(
                         prayerReminders = PrayerReminderSettings.decode(
                             snapshot.getString("relinkPrayerRemindersConfig").takeIf { hasRelinkTemplate }.orEmpty()
                         ),
+                        youtubeStudyModeEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkYoutubeStudyModeEnabled") ?: false) else false,
+                        examModeEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkExamModeEnabled") ?: false) else false,
+                        examDateMs = if (hasRelinkTemplate) (snapshot.getLong("relinkExamDateMs") ?: 0L) else 0L,
                         hideAppIcon = relinkHideMode != HideAppMode.VISIBLE,
                         hideAppMode = relinkHideMode,
                         protectionEnabled = false,
@@ -700,6 +706,9 @@ class FirebaseRepository(
             "installedAppIcons" to emptyMap<String, String>(),
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
+            "youtubeStudyModeEnabled" to policy.youtubeStudyModeEnabled,
+            "examModeEnabled" to policy.examModeEnabled,
+            "examDateMs" to policy.examDateMs,
             "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
             "cutAllSocialInternet" to false,
             "cutSocialInternetPackages" to policy.cutSocialInternetPackages.toList(),
@@ -1354,6 +1363,27 @@ class FirebaseRepository(
             fields["mindfulBreakUntilMs"] = 0L
         }
         return updateDeviceFields(childDeviceId, fields)
+    }
+
+    suspend fun setYoutubeStudyMode(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "youtubeStudyModeEnabled" to enabled,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setExamMode(childDeviceId: String, enabled: Boolean, examDateMs: Long): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "examModeEnabled" to enabled,
+                "examDateMs" to examDateMs,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
     }
 
     suspend fun saveSchedules(
@@ -2502,6 +2532,9 @@ class FirebaseRepository(
             doomscrollGuardEnabled = doc.getBoolean("doomscrollGuardEnabled") ?: true,
             doomscrollReelsThreshold = DoomscrollLimit.fromStored(doc.getLong("doomscrollReelsThreshold")),
             prayerReminders = PrayerReminderSettings.decode(doc.getString("prayerRemindersConfig").orEmpty()),
+            youtubeStudyModeEnabled = doc.getBoolean("youtubeStudyModeEnabled") ?: false,
+            examModeEnabled = doc.getBoolean("examModeEnabled") ?: false,
+            examDateMs = doc.getLong("examDateMs") ?: 0L,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
             schedules = ScheduleCodec.decode(schedulesJson)
@@ -2565,6 +2598,9 @@ class FirebaseRepository(
             perAppTempUnlockUntilMs = perAppTempUnlockUntilMs,
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
+            youtubeStudyModeEnabled = doc.getBoolean("youtubeStudyModeEnabled") ?: false,
+            examModeEnabled = doc.getBoolean("examModeEnabled") ?: false,
+            examDateMs = doc.getLong("examDateMs") ?: 0L,
             studyModeBlockedPackages = studyBlockedList,
             cutAllSocialInternet = doc.getBoolean("cutAllSocialInternet") ?: false,
             cutSocialInternetPackages = cutSocialList,

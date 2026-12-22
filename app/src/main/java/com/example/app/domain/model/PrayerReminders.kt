@@ -38,28 +38,38 @@ enum class PrayerCity(val label: String, val latitude: Double, val longitude: Do
 data class PrayerReminderSettings(
     val city: PrayerCity = PrayerCity.DHAKA,
     val enabledMask: Int = 0,
-    val leadMinutes: Int = 5
+    val leadMinutes: Int = 5,
+    val autoFocusPauseEnabled: Boolean = false,
+    val pauseMinutes: Int = 15
 ) {
     fun isEnabled(prayer: Prayer): Boolean = enabledMask and prayer.flag != 0
+
+    fun isFocusPauseEnabledFor(prayer: Prayer): Boolean =
+        autoFocusPauseEnabled && (enabledMask == 0 || isEnabled(prayer))
 
     fun withPrayer(prayer: Prayer, enabled: Boolean): PrayerReminderSettings =
         copy(enabledMask = if (enabled) enabledMask or prayer.flag else enabledMask and prayer.flag.inv())
 
-    fun encode(): String = "${city.name},$enabledMask,$leadMinutes"
+    fun encode(): String = "${city.name},$enabledMask,$leadMinutes,${if (autoFocusPauseEnabled) 1 else 0},$pauseMinutes"
 
     companion object {
         val leadOptions = listOf(5, 7, 10)
+        val pauseOptions = listOf(10, 15, 20, 30)
 
         fun decode(raw: String): PrayerReminderSettings {
             val fields = raw.split(',')
             return PrayerReminderSettings(
                 city = PrayerCity.entries.firstOrNull { it.name == fields.getOrNull(0) } ?: PrayerCity.DHAKA,
                 enabledMask = fields.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..Prayer.ALL } ?: 0,
-                leadMinutes = fields.getOrNull(2)?.toIntOrNull()?.takeIf { it in leadOptions } ?: 5
+                leadMinutes = fields.getOrNull(2)?.toIntOrNull()?.takeIf { it in leadOptions } ?: 5,
+                autoFocusPauseEnabled = fields.getOrNull(3) == "1",
+                pauseMinutes = fields.getOrNull(4)?.toIntOrNull()?.takeIf { it in pauseOptions } ?: 15
             )
         }
     }
 }
+
+data class ActivePrayerPause(val prayer: Prayer, val endsAtMillis: Long)
 
 data class PrayerTime(val prayer: Prayer, val atMillis: Long) {
     fun reminderAt(leadMinutes: Int): Long = atMillis - leadMinutes * 60_000L
@@ -118,6 +128,22 @@ object PrayerTimetable {
                 settings.isEnabled(it.prayer) && it.reminderAt(settings.leadMinutes) > nowMillis
             }
             if (upcoming != null) return upcoming
+        }
+        return null
+    }
+
+    fun activePrayerPauseWindow(settings: PrayerReminderSettings, nowMillis: Long): ActivePrayerPause? {
+        if (!settings.autoFocusPauseEnabled) return null
+        val durationMs = settings.pauseMinutes.coerceIn(5, 60) * 60_000L
+        for (offset in -1..0) {
+            val match = forDay(settings.city, day(nowMillis, offset)).firstOrNull { entry ->
+                settings.isFocusPauseEnabledFor(entry.prayer) &&
+                    nowMillis >= entry.atMillis &&
+                    nowMillis < entry.atMillis + durationMs
+            }
+            if (match != null) {
+                return ActivePrayerPause(match.prayer, match.atMillis + durationMs)
+            }
         }
         return null
     }

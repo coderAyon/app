@@ -1,11 +1,6 @@
 package com.example.app.ui.parent
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -484,7 +479,7 @@ fun NetworkMonitorTab(
             }
         }
 
-        item(key = "appWiseHeader") {
+        item(key = "appWiseHeader", contentType = "header") {
             Text(
                 text = "App Data & Locks",
                 style = MaterialTheme.typography.titleMedium,
@@ -494,9 +489,8 @@ fun NetworkMonitorTab(
             )
         }
 
-        items(statsList, key = { it.packageName }) { app ->
+        items(statsList, key = { it.packageName }, contentType = { "netApp" }) { app ->
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(app.packageName)
-            val socialApp = SocialAppCatalog.findByPackage(app.packageName)
             val isExplicitlyBlocked = canonicalPkg in expandedInternetBlocked ||
                 app.packageName in expandedInternetBlocked
             val forcedByCutAll = policy.cutAllSocialInternet &&
@@ -505,6 +499,9 @@ fun NetworkMonitorTab(
             val isEffectiveBlocked = shieldActive && isConfiguredBlocked
             val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.5f) else SlateBorder
             val barColor = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo
+            val usageSummary = remember(app.wifiBytes, app.mobileBytes) {
+                "Wi-Fi ${Formatters.formatBytes(app.wifiBytes)} • Mobile ${Formatters.formatBytes(app.mobileBytes)}"
+            }
 
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -538,11 +535,7 @@ fun NetworkMonitorTab(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            AnimatedVisibility(
-                                visible = isEffectiveBlocked,
-                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
-                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140))
-                            ) {
+                            if (isEffectiveBlocked) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
@@ -560,7 +553,7 @@ fun NetworkMonitorTab(
 
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Wi-Fi ${Formatters.formatBytes(app.wifiBytes)} • Mobile ${Formatters.formatBytes(app.mobileBytes)}",
+                            text = usageSummary,
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = TextSecondary,
                             maxLines = 1,

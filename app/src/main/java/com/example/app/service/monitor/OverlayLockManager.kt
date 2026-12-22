@@ -43,7 +43,8 @@ enum class LockOverlayMode {
     APP_TIME_LIMIT_REACHED,
     MINDFUL_BREAK,
     TAMPER_PIN_PROMPT,
-    BROWSER_BLOCKED;
+    BROWSER_BLOCKED,
+    STUDY_CONTENT_PAUSED;
 
     fun isMandatoryLock(): Boolean = this == DEVICE_LOCKED || this == BOOT_PIN_REQUIRED
 }
@@ -179,6 +180,38 @@ class OverlayLockManager(
     }
 
     fun currentTargetKey(): String = synchronized(stateLock) { activeOverlayTargetKey }
+
+    fun showStudyContentPaused(
+        videoKey: String,
+        categoryLabel: String,
+        detailText: String,
+        isHarmful: Boolean = false,
+        onDismissToScroll: () -> Unit,
+        onAllowVideoWithPin: () -> Unit
+    ) {
+        val badge = if (isHarmful) "SAFE FILTER · PAUSED" else "STUDY MODE · VIDEO PAUSED"
+        val title = when {
+            isHarmful -> "Unsafe content paused"
+            categoryLabel == "YouTube Shorts" -> "Short paused during Study Mode"
+            else -> "Non-study video paused"
+        }
+        val subtitle = "$detailText\nPlayback is paused. Close this popup to find a study video, or enter your $pinLabel to play."
+        showInternal(
+            mode = LockOverlayMode.STUDY_CONTENT_PAUSED,
+            targetKey = videoKey.ifBlank { LockOverlayMode.STUDY_CONTENT_PAUSED.name },
+            badgeText = badge,
+            headline = title,
+            subtitle = subtitle,
+            showReturnHomeButton = true,
+            showBonusRequestButton = false,
+            expandPinByDefault = false,
+            returnHomeLabel = "Close & Scroll",
+            navigateHomeOnReturn = false,
+            onReturnHome = onDismissToScroll,
+            onRequestBonusReels = { _, _ -> },
+            onPinUnlocked = onAllowVideoWithPin
+        )
+    }
 
     fun showMindfulBreak(
         untilMs: Long,
@@ -428,8 +461,17 @@ class OverlayLockManager(
             ) {
                 return
             }
+            val alreadyShowingSame = existingMode == mode &&
+                activeOverlayTargetKey == targetKey &&
+                (activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true || pendingMode == mode)
+            if (alreadyShowingSame) {
+                return
+            }
             overlaySeq++
             pendingMode = mode
+            if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) {
+                activeOverlayTargetKey = targetKey
+            }
             overlaySeq
         }
 
@@ -600,7 +642,8 @@ class OverlayLockManager(
             LockOverlayMode.BROWSER_BLOCKED -> "#EF4444" to "#FEF1F2"
             LockOverlayMode.BOOT_PIN_REQUIRED,
             LockOverlayMode.MINDFUL_BREAK,
-            LockOverlayMode.APP_BLOCKED, LockOverlayMode.APP_TIME_LIMIT_REACHED -> "#4F5BFF" to "#EEF2FF"
+            LockOverlayMode.APP_BLOCKED, LockOverlayMode.APP_TIME_LIMIT_REACHED,
+            LockOverlayMode.STUDY_CONTENT_PAUSED -> "#4F5BFF" to "#EEF2FF"
             LockOverlayMode.REELS_LIMIT_REACHED -> "#D97706" to "#FEF6E6"
         }
         val accentColor = Color.parseColor(accentHex)
@@ -609,7 +652,16 @@ class OverlayLockManager(
         val root = object : FrameLayout(appContext) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 return when (event.keyCode) {
-                    KeyEvent.KEYCODE_BACK,
+                    KeyEvent.KEYCODE_BACK -> {
+                        if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) {
+                            if (event.action == KeyEvent.ACTION_UP) {
+                                onReturnHome()
+                            }
+                            true
+                        } else {
+                            true
+                        }
+                    }
                     KeyEvent.KEYCODE_APP_SWITCH,
                     KeyEvent.KEYCODE_MENU -> true
                     else -> super.dispatchKeyEvent(event)
@@ -986,7 +1038,11 @@ class OverlayLockManager(
 
         val togglePinButton = if (!expandPinByDefault) {
             TextView(appContext).apply {
-                text = if (showReturnHomeButton) "Unlock with $pinLabel" else "Emergency $pinLabel Unlock"
+                text = when {
+                    mode == LockOverlayMode.STUDY_CONTENT_PAUSED -> "Play with $pinLabel"
+                    showReturnHomeButton -> "Unlock with $pinLabel"
+                    else -> "Emergency $pinLabel Unlock"
+                }
                 setTextColor(primaryText)
                 minHeight = dp(48)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -1237,8 +1293,8 @@ class OverlayLockManager(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
-        card.alpha = 0f
-        card.translationY = dp(12).toFloat()
+        card.alpha = if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) 0.92f else 0f
+        card.translationY = if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) dp(6).toFloat() else dp(12).toFloat()
         scrollInner.addView(card, cardParams)
         scrollContainer.addView(
             scrollInner,
@@ -1257,7 +1313,7 @@ class OverlayLockManager(
         card.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(260L)
+            .setDuration(if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) 120L else 260L)
             .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
             .start()
         return root

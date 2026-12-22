@@ -11,7 +11,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -28,7 +27,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,7 +37,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -55,6 +52,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -114,6 +115,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -125,16 +127,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -197,6 +207,7 @@ fun ParentDashboardScreen(
     onOpenSchedulesSheet: () -> Unit,
     onCloseSchedulesSheet: () -> Unit,
     onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
+    onSaveExamMode: (Boolean, Long) -> Unit = { _, _ -> },
     onOpenAllDevicesSheet: () -> Unit,
     onCloseAllDevicesSheet: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
@@ -213,6 +224,7 @@ fun ParentDashboardScreen(
     onSetAppReelsLimit: (String, Int?) -> Unit = { _, _ -> },
     onSetAppTimeLimit: (String, Int?) -> Unit,
     onToggleAppLock: (String, Boolean) -> Unit,
+    onToggleYoutubeStudyMode: (Boolean) -> Unit = {},
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
     onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
@@ -293,12 +305,17 @@ fun ParentDashboardScreen(
         onDismissBanner()
     }
 
+    val bottomNavVisibility = rememberBottomBarScrollVisibilityState(
+        resetKey = nav.selectedTab to uiState.selectedChild?.policy?.childDeviceId
+    )
+
     Scaffold(
         containerColor = MidnightSlate,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.systemBars),
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .nestedScroll(bottomNavVisibility.nestedScrollConnection),
         topBar = {
             Box(
                 modifier = Modifier
@@ -591,7 +608,13 @@ fun ParentDashboardScreen(
             }
         },
         bottomBar = {
-            if (uiState.selectedChild != null) ShieldGuardBottomNav(nav.selectedTab, nav.selectTab)
+            if (uiState.selectedChild != null) {
+                ShieldGuardBottomNav(
+                    selectedTab = nav.selectedTab,
+                    selectTab = nav.selectTab,
+                    visible = bottomNavVisibility.isVisible
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -626,7 +649,7 @@ fun ParentDashboardScreen(
                 } else {
                     HorizontalPager(
                         state = nav.pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 3,
                         key = { it },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
@@ -653,6 +676,10 @@ fun ParentDashboardScreen(
                                     onToggleStudyMode = { enabled, apps ->
                                         notifyIfChildProtectionOff(enabled)
                                         onToggleStudyMode(enabled, apps)
+                                    },
+                                    onToggleYoutubeStudyMode = { enabled ->
+                                        notifyIfChildProtectionOff(enabled)
+                                        onToggleYoutubeStudyMode(enabled)
                                     },
                                     onToggleCutAllSocialInternet = { cut, apps ->
                                         notifyIfChildProtectionOff(cut)
@@ -841,7 +868,10 @@ fun ParentDashboardScreen(
             prayerReminders = schedulePolicy.prayerReminders,
             onSaveSchedules = onSaveSchedules,
             onDismiss = onCloseSchedulesSheet,
-            childDeviceId = schedulePolicy.childDeviceId
+            childDeviceId = schedulePolicy.childDeviceId,
+            examModeEnabled = schedulePolicy.examModeEnabled,
+            examDateMs = schedulePolicy.examDateMs,
+            onSaveExamMode = onSaveExamMode
         )
     }
 
@@ -1389,7 +1419,7 @@ internal fun rememberDashboardPagerController(): DashboardPagerController {
         }
     }
     val isOverviewActive by remember {
-        derivedStateOf { pagerState.settledPage == 0 || pagerState.currentPage == 0 }
+        derivedStateOf { !pagerState.isScrollInProgress && pagerState.settledPage == 0 }
     }
     val navigationScope = rememberCoroutineScope()
     val selectTab: (Int) -> Unit = remember(pagerState, navigationScope) {
@@ -1412,84 +1442,176 @@ internal fun rememberDashboardPagerController(): DashboardPagerController {
 
 internal suspend fun PagerState.animateToDashboardTab(page: Int) {
     val distance = kotlin.math.abs(page - currentPage)
-    val stiffness = if (distance > 1) 460f else 390f
+    if (distance > 1) {
+        val anchorPage = if (page > currentPage) page - 1 else page + 1
+        scrollToPage(anchorPage)
+    }
     animateScrollToPage(
         page = page,
-        animationSpec = spring(dampingRatio = 0.94f, stiffness = stiffness)
+        animationSpec = spring(dampingRatio = 0.96f, stiffness = 520f)
     )
+}
+
+private val ShieldGuardBottomNavHeight = 57.dp
+
+@Stable
+internal class BottomBarScrollVisibilityState(
+    private val hideThresholdPx: Float,
+    private val showThresholdPx: Float
+) {
+    var isVisible by mutableStateOf(true)
+        private set
+
+    private var accumulatedDeltaY = 0f
+
+    fun show() {
+        accumulatedDeltaY = 0f
+        if (!isVisible) isVisible = true
+    }
+
+    val nestedScrollConnection = object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource
+        ): Offset {
+            if (kotlin.math.abs(consumed.y) <= kotlin.math.abs(consumed.x)) {
+                if (source == NestedScrollSource.UserInput &&
+                    !isVisible &&
+                    available.y > kotlin.math.abs(available.x) &&
+                    available.y > 0f
+                ) {
+                    accumulateAndToggle(available.y)
+                }
+                return Offset.Zero
+            }
+
+            if (source == NestedScrollSource.UserInput ||
+                (source == NestedScrollSource.SideEffect && kotlin.math.abs(consumed.y) >= 4f)
+            ) {
+                accumulateAndToggle(consumed.y)
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            accumulatedDeltaY = 0f
+            return Velocity.Zero
+        }
+    }
+
+    private fun accumulateAndToggle(deltaY: Float) {
+        if ((deltaY < 0f && accumulatedDeltaY > 0f) || (deltaY > 0f && accumulatedDeltaY < 0f)) {
+            accumulatedDeltaY = 0f
+        }
+        accumulatedDeltaY += deltaY
+        if (accumulatedDeltaY <= -hideThresholdPx) {
+            if (isVisible) isVisible = false
+            accumulatedDeltaY = 0f
+        } else if (accumulatedDeltaY >= showThresholdPx) {
+            if (!isVisible) isVisible = true
+            accumulatedDeltaY = 0f
+        }
+    }
+}
+
+@Composable
+internal fun rememberBottomBarScrollVisibilityState(
+    resetKey: Any? = Unit
+): BottomBarScrollVisibilityState {
+    val density = LocalDensity.current
+    val hideThresholdPx = with(density) { 12.dp.toPx() }
+    val showThresholdPx = with(density) { 6.dp.toPx() }
+    val state = remember(hideThresholdPx, showThresholdPx) {
+        BottomBarScrollVisibilityState(
+            hideThresholdPx = hideThresholdPx,
+            showThresholdPx = showThresholdPx
+        )
+    }
+    LaunchedEffect(resetKey) {
+        state.show()
+    }
+    return state
 }
 
 @Composable
 internal fun ShieldGuardBottomNav(
     selectedTab: Int,
     selectTab: (Int) -> Unit,
-    containerColor: Color = androidx.compose.ui.graphics.lerp(SlateCard, MidnightSlate, 0.46f).copy(alpha = 0.96f),
-    shadowElevation: Dp = 1.dp
+    visible: Boolean = true,
+    containerColor: Color = SlateCard,
+    shadowElevation: Dp = 0.dp
 ) {
+    val hideProgress by animateFloatAsState(
+        targetValue = if (visible) 0f else 1f,
+        animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+        label = "bottomNavHideProgress"
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 19.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+            .height(ShieldGuardBottomNavHeight)
+            .clipToBounds()
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RectangleShape,
             color = containerColor,
             shadowElevation = shadowElevation,
-            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f)),
             modifier = Modifier
-                .widthIn(max = 496.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = size.height * hideProgress
+                    alpha = if (hideProgress >= 0.995f) 0f else 1f - (hideProgress * 0.12f)
+                }
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp)
-                    .height(50.dp)
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val tabWidth = maxWidth / 4f
-                val indicatorOffset by animateDpAsState(
-                    targetValue = tabWidth * selectedTab.coerceIn(0, 3),
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-                    label = "floatingNavPillOffset"
-                )
-                Box(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(23.dp))
-                        .background(IndigoTintBg)
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = SlateBorder.copy(alpha = 0.85f)
                 )
                 Row(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .height(56.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FloatingNavTabItem(
+                    DockedNavTabItem(
                         label = "Overview",
-                        icon = Icons.Rounded.Home,
+                        selectedIcon = Icons.Rounded.Home,
+                        unselectedIcon = Icons.Outlined.Home,
                         selected = selectedTab == 0,
+                        interactive = visible,
                         onClick = { selectTab(0) },
                         modifier = Modifier.weight(1f)
                     )
-                    FloatingNavTabItem(
+                    DockedNavTabItem(
                         label = "Controls",
-                        icon = Icons.Rounded.GridView,
+                        selectedIcon = Icons.Rounded.GridView,
+                        unselectedIcon = Icons.Outlined.GridView,
                         selected = selectedTab == 1,
+                        interactive = visible,
                         onClick = { selectTab(1) },
                         modifier = Modifier.weight(1f)
                     )
-                    FloatingNavTabItem(
+                    DockedNavTabItem(
                         label = "Social & Reels",
-                        icon = Icons.Rounded.PlayCircle,
+                        selectedIcon = Icons.Rounded.PlayCircle,
+                        unselectedIcon = Icons.Outlined.PlayCircle,
                         selected = selectedTab == 2,
+                        interactive = visible,
                         onClick = { selectTab(2) },
                         modifier = Modifier.weight(1f)
                     )
-                    FloatingNavTabItem(
+                    DockedNavTabItem(
                         label = "Network & Data",
-                        icon = Icons.Rounded.BarChart,
+                        selectedIcon = Icons.Rounded.BarChart,
+                        unselectedIcon = Icons.Outlined.BarChart,
                         selected = selectedTab == 3,
+                        interactive = visible,
                         onClick = { selectTab(3) },
                         modifier = Modifier.weight(1f)
                     )
@@ -1500,43 +1622,44 @@ internal fun ShieldGuardBottomNav(
 }
 
 @Composable
-private fun FloatingNavTabItem(
+private fun DockedNavTabItem(
     label: String,
-    icon: ImageVector,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
     selected: Boolean,
+    interactive: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val contentTint by animateColorAsState(
         targetValue = if (selected) ElectricIndigo else TextSecondary,
-        animationSpec = tween(200, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-        label = "floatingNavTint"
+        animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+        label = "dockedNavTint"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
-        label = "floatingNavScale"
+        targetValue = if (selected) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        label = "dockedNavScale"
     )
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .clip(RoundedCornerShape(23.dp))
-            .clickable(onClick = onClick),
+            .then(if (interactive) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 3.dp),
+                .padding(horizontal = 2.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = if (selected) selectedIcon else unselectedIcon,
                 contentDescription = null,
                 tint = contentTint,
                 modifier = Modifier
-                    .size(21.dp)
+                    .size(24.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
@@ -1545,7 +1668,8 @@ private fun FloatingNavTabItem(
             Text(
                 text = label,
                 fontSize = 10.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                letterSpacing = (-0.15).sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentTint,
                 maxLines = 1,
                 softWrap = false,

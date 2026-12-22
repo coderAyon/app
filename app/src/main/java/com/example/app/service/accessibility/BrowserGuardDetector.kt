@@ -3,7 +3,10 @@ package com.example.app.service.accessibility
 import com.example.app.domain.model.AdultContentClassifier
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ContentVerdict
 import com.example.app.domain.model.ScheduleEvaluator
+import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.domain.model.StudyContentClassifier
 import com.example.app.service.vpn.DnsPacketFilter
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -153,6 +156,7 @@ object BrowserGuardDetector {
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
         val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
+        val youtubeStudyFilterActive = policy.isYoutubeStudyFilterActive(nowMs)
         val webShieldActive = policy.dnsFilterEnabled
         val cutAllSocialInternet = webShieldActive &&
             policy.cutAllSocialInternet &&
@@ -193,8 +197,19 @@ object BrowserGuardDetector {
             emptySet()
         }
 
+        val allowedYoutubeDomains = if (youtubeStudyFilterActive &&
+            !cutAllSocialInternet &&
+            !(webShieldActive && policy.blockSocialWeb) &&
+            ChildDevicePolicy.YOUTUBE_PACKAGE !in policy.effectiveInternetBlockedPackages() &&
+            ChildDevicePolicy.YOUTUBE_PACKAGE !in SocialAppCatalog.expandWithAliases(policy.blockedPackages)
+        ) {
+            BlockedDomainsCatalog.domainsForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE)
+        } else {
+            emptySet()
+        }
+
         val blockedSocialDomains = if (blockSocialWeb) {
-            BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains
+            BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - tempUnlockedDomains - allowedYoutubeDomains
         } else {
             packageSocialDomains
         }
@@ -205,7 +220,7 @@ object BrowserGuardDetector {
             emptySet()
         }
 
-        if (!adultFilteringActive && customDomains.isEmpty() && blockedSocialDomains.isEmpty()) {
+        if (!adultFilteringActive && !youtubeStudyFilterActive && customDomains.isEmpty() && blockedSocialDomains.isEmpty()) {
             return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 
@@ -361,6 +376,41 @@ object BrowserGuardDetector {
                     isAdultContent = true,
                     isIncognitoDetected = incognito
                 )
+            }
+        }
+
+        if (youtubeStudyFilterActive) {
+            for (rawText in candidateTexts) {
+                val lower = rawText.lowercase(java.util.Locale.ROOT)
+                if (lower.contains("youtube.com/shorts") || lower.contains("youtu.be/shorts") || lower.contains("m.youtube.com/shorts")) {
+                    return BrowserBlockDecision(
+                        blocked = true,
+                        matchedTarget = "YouTube Shorts (Study Mode)",
+                        isAdultContent = false,
+                        isIncognitoDetected = incognito
+                    )
+                }
+            }
+            if (isSearchSurface && !isActivelyTyping) {
+                val queryTexts = candidateTexts.filter { it in inputSet || QUERY_PARAM_REGEX.containsMatchIn(it) }
+                    .flatMap { listOf(it) + extractDecodedQueries(it) }
+                for (q in queryTexts) {
+                    val topic = StudyContentClassifier.classifyTopicText(
+                        titleForDisplay = q,
+                        fullText = q,
+                        strictDefaultNonStudy = false
+                    )
+                    if (topic.verdict == ContentVerdict.DISTRACTION &&
+                        activeInputHosts.any { it.contains("youtube") || it.contains("youtu.be") }
+                    ) {
+                        return BrowserBlockDecision(
+                            blocked = true,
+                            matchedTarget = "study-filter: ${topic.categoryLabel}",
+                            isAdultContent = false,
+                            isIncognitoDetected = incognito
+                        )
+                    }
+                }
             }
         }
 

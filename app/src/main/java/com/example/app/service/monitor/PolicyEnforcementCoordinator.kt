@@ -39,6 +39,7 @@ class PolicyEnforcementCoordinator(
 
     @Volatile
     private var lastLockActiveState: Boolean = false
+    private var lastPolicyRefreshSignature: String = ""
 
     @Volatile
     private var bootAlertSentThisSession: Boolean = false
@@ -70,6 +71,7 @@ class PolicyEnforcementCoordinator(
         if (!preferences.isLocalProtectionDevice() ||
             (preferences.isPersonalUse() && !preferences.isChildSetupComplete())
         ) {
+            lastPolicyRefreshSignature = ""
             SmartControlVpnService.stop(appContext)
             overlayLockManager.hideOverlay()
             return
@@ -90,6 +92,7 @@ class PolicyEnforcementCoordinator(
                 overlayLockManager.hideOverlay()
             }
             lastLockActiveState = false
+            lastPolicyRefreshSignature = ""
             bootAlertSentThisSession = false
             return
         }
@@ -165,7 +168,10 @@ class PolicyEnforcementCoordinator(
                 ""
             }
             val blockedNow = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
-            if (canonicalPkg.isNotBlank() && canonicalPkg !in blockedNow) {
+            if (canonicalPkg.isNotBlank() &&
+                canonicalPkg !in blockedNow &&
+                policy.activeSalahPause(now) == null
+            ) {
                 overlayLockManager.hideOverlay()
             }
         }
@@ -182,6 +188,12 @@ class PolicyEnforcementCoordinator(
 
         if (overlayLockManager.currentMode() == LockOverlayMode.MINDFUL_BREAK &&
             !policy.isMindfulBreakActive(now)
+        ) {
+            overlayLockManager.hideOverlay()
+        }
+
+        if (overlayLockManager.currentMode() == LockOverlayMode.STUDY_CONTENT_PAUSED &&
+            !policy.isYoutubeStudyFilterActive(now)
         ) {
             overlayLockManager.hideOverlay()
         }
@@ -204,6 +216,32 @@ class PolicyEnforcementCoordinator(
             )
         } else {
             SmartControlVpnService.stop(appContext)
+        }
+
+        val activeSalahPrayer = policy.activeSalahPause(now)?.prayer?.name.orEmpty()
+        val blockedNowSorted = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now).sorted()
+        val refreshSignature = buildString {
+            append(policy.childDeviceId).append('|')
+            append(policy.isYoutubeStudyFilterActive(now)).append('|')
+            append(policy.studyModeEnabled).append('|')
+            append(scheduleState.isStudyModeActive).append('|')
+            append(policy.examModeEnabled).append('|')
+            append(policy.reelsLimit).append('|')
+            append(policy.perAppReelsLimits.entries.sortedBy { it.key }.joinToString(",")).append('|')
+            append(policy.perAppTimeLimitsMinutes.entries.sortedBy { it.key }.joinToString(",")).append('|')
+            append(policy.activeTempUnlockedPackages(now).sorted().joinToString(",")).append('|')
+            append(blockedNowSorted.joinToString(",")).append('|')
+            append(activeSalahPrayer).append('|')
+            append(policy.isMindfulBreakActive(now)).append('|')
+            append(policy.dnsFilterEnabled).append('|')
+            append(policy.blockSocialWeb).append('|')
+            append(policy.blockAdultDomains).append('|')
+            append(policy.cutAllSocialInternet).append('|')
+            append(policy.blockedDomains.sorted().joinToString(","))
+        }
+        if (refreshSignature != lastPolicyRefreshSignature) {
+            lastPolicyRefreshSignature = refreshSignature
+            com.example.app.service.accessibility.GuardianAccessibilityService.notifyPolicyUpdated()
         }
     }
 

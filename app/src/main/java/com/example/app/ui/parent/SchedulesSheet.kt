@@ -23,10 +23,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,12 +90,17 @@ fun SchedulesSheet(
     prayerReminders: PrayerReminderSettings,
     onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
     onDismiss: () -> Unit,
-    childDeviceId: String = ""
+    childDeviceId: String = "",
+    examModeEnabled: Boolean = false,
+    examDateMs: Long = 0L,
+    onSaveExamMode: ((Boolean, Long) -> Unit)? = null
 ) {
     var draftRules by rememberSaveable(childDeviceId, stateSaver = ScheduleListSaver) { mutableStateOf(schedules) }
     var draftPrayerReminders by rememberSaveable(childDeviceId, stateSaver = PrayerSettingsSaver) {
         mutableStateOf(prayerReminders)
     }
+    var draftExamEnabled by rememberSaveable(childDeviceId) { mutableStateOf(examModeEnabled) }
+    var draftExamDateMs by rememberSaveable(childDeviceId) { mutableStateOf(examDateMs) }
     var editingIndex by rememberSaveable(childDeviceId) { mutableIntStateOf(-1) }
     var editingIsStart by rememberSaveable(childDeviceId) { mutableStateOf(true) }
     var showAddSchedulePicker by remember { mutableStateOf(false) }
@@ -148,6 +155,74 @@ fun SchedulesSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 PrayerReminderCard(draftPrayerReminders) { draftPrayerReminders = it }
+
+                if (onSaveExamMode != null) {
+                    val nowMs = System.currentTimeMillis()
+                    val daysLeft = if (draftExamEnabled && draftExamDateMs > 0L) {
+                        ((draftExamDateMs - nowMs).coerceAtLeast(0L) + 86_400_000L - 1L).div(86_400_000L).toInt()
+                    } else null
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SlateCard,
+                        border = BorderStroke(1.dp, if (draftExamEnabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(shape = RoundedCornerShape(12.dp), color = IndigoTintBg) {
+                                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.School, null, tint = ElectricIndigo, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("Exam Mode", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        when {
+                                            draftExamEnabled && daysLeft != null -> "$daysLeft days left · YouTube Study Filter ON"
+                                            draftExamEnabled -> "Active · Tightens Reels & enables Study Filter"
+                                            else -> "Progressive Reels taper & YouTube Study Filter"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = draftExamEnabled,
+                                    onCheckedChange = { enabled ->
+                                        draftExamEnabled = enabled
+                                        if (enabled && draftExamDateMs <= nowMs) {
+                                            draftExamDateMs = nowMs + 14L * 86_400_000L
+                                        }
+                                    }
+                                )
+                            }
+                            if (draftExamEnabled) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(7, 14, 30).forEach { days ->
+                                        val selected = daysLeft != null && kotlin.math.abs(daysLeft - days) <= 1
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { draftExamDateMs = nowMs + days * 86_400_000L },
+                                            label = { Text("In ${days}d") }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Reels limit scales to 75% (≤14d), 50% (≤7d), and 25% (≤3d) without changing your saved base limit.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 draftRules.forEachIndexed { index, rule ->
                     val isBedtime = rule.type == ScheduleType.BEDTIME_LOCK
@@ -325,6 +400,15 @@ fun SchedulesSheet(
                 enabled = !hasSameTimeConflict,
                 onClick = {
                     onSaveSchedules(draftRules, draftPrayerReminders)
+                    if (shouldPersistExamModeChange(
+                            draftEnabled = draftExamEnabled,
+                            draftDateMs = draftExamDateMs,
+                            savedEnabled = examModeEnabled,
+                            savedDateMs = examDateMs
+                        )
+                    ) {
+                        onSaveExamMode?.invoke(draftExamEnabled, draftExamDateMs)
+                    }
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
@@ -486,3 +570,10 @@ fun SchedulesSheet(
         )
     }
 }
+
+internal fun shouldPersistExamModeChange(
+    draftEnabled: Boolean,
+    draftDateMs: Long,
+    savedEnabled: Boolean,
+    savedDateMs: Long
+): Boolean = draftEnabled != savedEnabled || (draftEnabled && draftDateMs != savedDateMs)

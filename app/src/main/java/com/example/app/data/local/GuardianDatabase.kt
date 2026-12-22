@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppNetworkUsageEntity::class,
         PendingSyncEventEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -139,6 +139,14 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE policies ADD COLUMN youtubeStudyModeEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE policies ADD COLUMN examModeEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE policies ADD COLUMN examDateMs INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var personalInstance: GuardianDatabase? = null
 
@@ -169,7 +177,8 @@ abstract class GuardianDatabase : RoomDatabase() {
                         MIGRATION_13_14,
                         MIGRATION_14_15,
                         MIGRATION_15_16,
-                        MIGRATION_16_17
+                        MIGRATION_16_17,
+                        MIGRATION_17_18
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
