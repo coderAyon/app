@@ -7,7 +7,20 @@
   <meta name="description" content="Download ShieldGuard Android APK, open your parent invite code, and follow the visual step-by-step Child Device connection tour." />
   <link rel="icon" type="image/png" href="./assets/shieldguard-icon.png" />
   <link rel="preload" as="image" href="./assets/shieldguard-icon.png" />
-  <link rel="stylesheet" href="./assets/styles.css?v=3d7" />
+  <style>
+    html,body{margin:0;background:#050811;color:#f8fafc;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+    .boot-splash{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:24px;background:radial-gradient(640px circle at 50% 42%,rgba(79,70,229,0.28),rgba(9,16,33,0.96) 58%,#050811 100%);transition:opacity .42s cubic-bezier(.22,1,.36,1),transform .42s cubic-bezier(.22,1,.36,1),visibility .42s;}
+    .boot-splash.is-hidden{opacity:0;transform:scale(1.03);visibility:hidden;pointer-events:none;}
+    .boot-inner{display:flex;flex-direction:column;align-items:center;text-align:center;}
+    .boot-logo-stage{position:relative;width:132px;height:132px;display:grid;place-items:center;}
+    .boot-pulse-ring{position:absolute;width:108px;height:108px;border-radius:50%;border:2px solid rgba(129,140,248,0.5);}
+    .boot-logo-img{width:84px;height:84px;border-radius:22px;box-shadow:0 18px 44px rgba(79,70,229,0.48);}
+    .boot-title{margin:14px 0 6px;font-size:2rem;font-weight:800;letter-spacing:-0.03em;color:#f8fafc;}
+    .boot-subtitle{margin:0;font-size:0.92rem;color:#cbd5e1;}
+    .boot-progress-track{margin-top:30px;width:148px;height:4px;border-radius:999px;background:rgba(148,163,184,0.24);overflow:hidden;}
+    .boot-progress-bar{height:100%;width:45%;border-radius:999px;background:linear-gradient(90deg,#4f46e5,#10b981);}
+  </style>
+  <link rel="stylesheet" href="./assets/styles.css?v=3d8" />
 </head>
 <body data-asset-base=".">
   <div class="boot-splash" id="boot-splash" role="status" aria-label="Loading ShieldGuard">
@@ -209,6 +222,6 @@
     </div>
   </div>
 
-  <script src="./assets/app.js?v=3d7"></script>
+  <script src="./assets/app.js?v=3d8"></script>
 </body>
 </html>
