@@ -1,5 +1,8 @@
 # ShieldGuard — Dual-Role Parental Control & Digital Wellbeing App
 
+> **Live Website, Direct APK Download & 6-Step Setup Guide:** https://coderayon.github.io/app/  
+> **Direct APK Download (Latest Release):** https://github.com/coderAyon/app/releases/download/latest/ShieldGuard-latest.apk
+
 A production-grade **Dual-Role Android Parental Control & Digital Wellbeing** application built in **Kotlin** with **Jetpack Compose (Material 3)**, **MVVM + Clean Architecture**, **Room Database**, and **Firebase (Free Spark Plan)**.
 
 ## Architecture & Packages
