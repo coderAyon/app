@@ -311,10 +311,20 @@
         </div>
       </div>
       <div class="phone-stage-3d">
-        <div class="phone-frame ${animClass}" data-zoom-src="${imgSrc}" data-zoom-cap="${copy.title}">
-          <img src="${imgSrc}" alt="${copy.title}" />
-          <span class="zoom-hint">${zoomText}</span>
+        <div class="emulator-float-wrap ${animClass}">
+          <div class="phone-frame" data-zoom-src="${imgSrc}" data-zoom-cap="${copy.title}" data-tilt-3d data-tilt-max="7">
+            <div class="emulator-depth-edge" aria-hidden="true"></div>
+            <div class="emulator-key-power" aria-hidden="true"></div>
+            <div class="emulator-key-vol" aria-hidden="true"></div>
+            <div class="emulator-screen">
+              <div class="emulator-camera" aria-hidden="true"></div>
+              <img src="${imgSrc}" alt="${copy.title}" />
+              <div class="emulator-glass-glare" aria-hidden="true"></div>
+              <span class="zoom-hint">${zoomText}</span>
+            </div>
+          </div>
         </div>
+        <div class="emulator-floor-shadow" aria-hidden="true"></div>
       </div>
     `;
 
@@ -335,14 +345,17 @@
       const target = e.currentTarget;
       openLightbox(target.dataset.zoomSrc, target.dataset.zoomCap);
     });
+    setup3DTiltAndGlow(spotlight);
   }
 
-  function setup3DTiltAndGlow() {
+  function setup3DTiltAndGlow(scope = document) {
     const finePointer = window.matchMedia("(pointer: fine)").matches;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!finePointer || reducedMotion) return;
 
-    document.querySelectorAll("[data-tilt-3d]").forEach((card) => {
+    scope.querySelectorAll("[data-tilt-3d]").forEach((card) => {
+      if (card.dataset.tiltBound === "1") return;
+      card.dataset.tiltBound = "1";
       const maxTilt = parseFloat(card.dataset.tiltMax || "4.5");
       card.addEventListener("pointermove", (e) => {
         const rect = card.getBoundingClientRect();
