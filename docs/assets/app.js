@@ -390,7 +390,7 @@
           io.unobserve(entry.target);
         }
       });
-    }, { threshold: 0.12 });
+    }, { threshold: 0.02 });
     nodes.forEach((n) => io.observe(n));
   }
 

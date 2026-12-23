@@ -764,7 +764,9 @@ img {
 }
 
 .emulator-float-wrap.anim-flip {
-  animation: emulatorFlipIn 0.52s var(--ease-out-expo) both;
+  animation:
+    emulatorFlipIn 0.52s var(--ease-out-expo),
+    emulatorFloat3d 5.6s ease-in-out 0.52s infinite;
 }
 
 .phone-frame {
@@ -799,12 +801,12 @@ img {
 .emulator-key-power,
 .emulator-key-vol {
   position: absolute;
-  right: -5px;
+  right: -10px;
   width: 4px;
   border-radius: 0 3px 3px 0;
-  background: linear-gradient(180deg, #94a3b8, #475569);
-  box-shadow: 1px 0 3px rgba(0, 0, 0, 0.5);
-  transform: translateZ(-4px);
+  background: linear-gradient(180deg, #cbd5e1, #475569);
+  box-shadow: 2px 1px 4px rgba(0, 0, 0, 0.55);
+  transform: translateZ(-8px);
 }
 
 .emulator-key-power {
