@@ -78,21 +78,21 @@
       img: "assets/screenshots/step4-child-pair.png",
       en: {
         tag: "Step 4 of 6 · Bind Device",
-        title: "Scan QR, Paste Invite URL, or Enter 6-Digit Code",
+        title: "Scan QR, Auto-Detect Invite URL, or Enter 6-Digit Code",
         bullets: [
-          "Option A: Tap \"Open in ShieldGuard App\" from this invite page to auto-fill the Invite URL.",
-          "Option B: Paste the Invite URL, scan the Parent QR code, or type the 6-digit code.",
-          "Tap \"Bind Device via Invite URL\" (or \"Bind Child Device with Code\")."
+          "Option A: Tap \"Open in ShieldGuard App\" from this invite page to bind automatically.",
+          "Option B: After installing the APK from this link, Child Mode auto-detects your saved invite URL — just tap Bind.",
+          "Or scan the Parent QR / enter the 6-digit code manually."
         ],
-        tip: "Wait 2–3 seconds until binding succeeds and advances automatically to permissions."
+        tip: "Wait 2–3 seconds until binding confirms and advances automatically to Protection Permissions."
       },
       bn: {
         tag: "ধাপ ৪ / ৬ · ডিভাইস পেয়ারিং",
-        title: "QR স্ক্যান, Invite URL পেস্ট, বা ৬ সংখ্যার কোড দিন",
+        title: "QR স্ক্যান, অটো-ডিটেক্টেড Invite URL, বা ৬ সংখ্যার কোড দিন",
         bullets: [
-          "সবচেয়ে সহজ: APK ইনস্টল পর এই পেজের \"Open in ShieldGuard App\" চাপলেই Invite URL অটো বসে যাবে।",
-          "অথবা QR স্ক্যান করুন বা ৬ সংখ্যার কোড লিখে দিন।",
-          "নিচের \"Bind Device\" বাটনে ট্যাপ করুন।"
+          "সবচেয়ে সহজ: APK ইনস্টল পর এই পেজের \"Open in ShieldGuard App\" চাপলেই অটো-পেয়ার হবে।",
+          "অথবা ফোনে ShieldGuard খুলে For remote control -> Child Mode গেলে লিংক অটো-ফিল পাবেন।",
+          "চাইলে QR স্ক্যান বা ৬ সংখ্যার কোড লিখে Bind চাপুন।"
         ],
         tip: "কয়েক সেকেন্ডের মধ্যে ডিভাইস লিংক হয়ে Step 2 (Permissions)-এ চলে যাবে।"
       }
@@ -105,18 +105,18 @@
         title: "Enable Required Protection Permissions",
         bullets: [
           "Turn on Accessibility Service (needed for Reels count, Study Mode & anti-uninstall lock).",
-          "Allow Usage Access, Display over other apps, and Activate Device Admin.",
-          "Optionally enable DNS Shield VPN for Bangla/English Safe Browsing & Internet Cut."
+          "Allow Usage Access, Display over other apps, Battery Optimization & Activate Device Admin.",
+          "Enable Local VPN Internet Shield for Bangla/English Safe Browsing & Internet Cut."
         ],
-        tip: "Android 13/14+ Restricted Settings: If ShieldGuard Accessibility toggle is greyed out, open Phone Settings -> Apps -> ShieldGuard -> ⋮ (top-right) -> \"Allow restricted settings\", then return and turn it ON."
+        tip: "Android 13/14+ Restricted Settings: If ShieldGuard Accessibility toggle is greyed out, open Phone Settings -> Apps -> ShieldGuard -> ⋮ -> \"Allow restricted settings\", then return and turn it ON."
       },
       bn: {
         tag: "ধাপ ৫ / ৬ · জরুরি পারমিশন",
         title: "সুরক্ষার জন্য প্রয়োজনীয় পারমিশন অন করুন",
         bullets: [
           "Accessibility Service অন করুন (Reels count, Study Mode ও Uninstall Lock-এর জন্য)।",
-          "Usage Access, Display over other apps এবং Device Admin চালু করুন।",
-          "Safe Browsing ও Selective Internet Cut চাইলে DNS Shield VPN অ্যালাউ করুন।"
+          "Usage Access, Display over other apps, Battery ও Device Admin চালু করুন।",
+          "Safe Browsing ও Selective Internet Cut-এর জন্য Local VPN অ্যালাউ করুন।"
         ],
         tip: "Android 13+ ফোনে Accessibility অন না হলে: Settings -> Apps -> ShieldGuard -> উপরের ⋮ মেনু -> \"Allow restricted settings\" অন করে ফিরে এসে Accessibility চালু করুন।"
       }
@@ -126,21 +126,21 @@
       img: "assets/screenshots/step6-child-protected.png",
       en: {
         tag: "Step 6 of 6 · Protection Active",
-        title: "Verify \"Child Device Protected\" & Manage Remotely",
+        title: "Slide to Activate & Manage Remotely",
         bullets: [
-          "Tap Activate Child Protection once permissions are green.",
-          "When \"Child Device Protected\" appears, setup is 100% done.",
+          "Slide the bottom bar right once all required permissions are green.",
+          "When \"PROTECTION ACTIVE\" appears, this child appears under that exact Parent profile.",
           "Control Daily Reels, Long Videos, YouTube Study Mode & Screen Locks anytime from Parent Console."
         ],
-        tip: "You can also enable Stealth Calculator mode later from Parent Controls so the child cannot easily find or tamper with the icon."
+        tip: "You can also enable Stealth Calculator mode later from Parent Controls so the child cannot tamper with the app."
       },
       bn: {
         tag: "ধাপ ৬ / ৬ · প্রোটেকশন চালু",
-        title: "\"Child Device Protected\" নিশ্চিত করুন",
+        title: "Slide করে Activate ও রিমোট কন্ট্রোল নিশ্চিত করুন",
         bullets: [
-          "সব required permission সবুজ হলে Activate Child Protection চাপুন।",
-          "\"Child Device Protected\" দেখালে কানেকশন সম্পূর্ণ।",
-          "এখন Parent Console থেকেই Reels Limit, Long Video Limit, YouTube Study Mode এবং App Lock কন্ট্রোল করতে পারবেন।"
+          "সব required permission সবুজ হলে নিচের বার ডানদিকে স্লাইড করে Activate করুন।",
+          "\"PROTECTION ACTIVE\" দেখালে child সরাসরি সংশ্লিষ্ট Parent প্রোফাইলে যুক্ত হয়ে যাবে।",
+          "এখন Parent Console থেকেই Reels Limit, Long Video Limit, YouTube Study Mode ও App Lock কন্ট্রোল করতে পারবেন।"
         ],
         tip: "বাচ্চা যেন অ্যাপ খুঁজে uninstall বা বন্ধ না করতে পারে সেজন্য Parent Controls থেকে Stealth Calculator ও Uninstall PIN অন রাখতে পারেন।"
       }
@@ -149,6 +149,8 @@
 
   let currentLang = localStorage.getItem("sg_lang") === "bn" ? "bn" : "en";
   let activeStepIndex = 0;
+  let hasRenderedStepOnce = false;
+  let activeInviteUrl = "";
 
   const basePath = document.body.dataset.assetBase || ".";
   const resolveAsset = (rel) => `${basePath}/${rel}`;
@@ -162,8 +164,6 @@
       pid
     };
   }
-
-  let activeInviteUrl = "";
 
   function tryCopyToClipboardSilently(text) {
     if (!text) return;
@@ -186,7 +186,7 @@
       document.execCommand("copy");
       document.body.removeChild(ta);
     } catch (_) {
-      // Ignore clipboard failures when browser blocks programmatic copy
+      // Ignore clipboard failures
     }
   }
 
@@ -266,9 +266,9 @@
 
   function renderTour() {
     const pillsWrap = document.getElementById("tour-pills");
+    const progressFill = document.getElementById("tour-progress-fill");
     const spotlight = document.getElementById("tour-spotlight");
-    const grid = document.getElementById("steps-grid");
-    if (!pillsWrap || !spotlight || !grid) return;
+    if (!pillsWrap || !spotlight) return;
 
     pillsWrap.innerHTML = "";
     STEPS.forEach((step, idx) => {
@@ -283,15 +283,22 @@
       pillsWrap.appendChild(btn);
     });
 
+    if (progressFill) {
+      progressFill.style.width = `${((activeStepIndex + 1) / STEPS.length) * 100}%`;
+    }
+
     const active = STEPS[activeStepIndex];
     const copy = active[currentLang];
     const prevText = currentLang === "bn" ? "← আগের ধাপ" : "← Previous";
     const nextText = currentLang === "bn" ? "পরের ধাপ →" : "Next Step →";
     const zoomText = currentLang === "bn" ? "বড় করে দেখুন" : "Tap to zoom";
     const imgSrc = resolveAsset(active.img);
+    const animClass = hasRenderedStepOnce ? "anim-flip" : "";
+    const textAnimClass = hasRenderedStepOnce ? "anim-step" : "";
+    hasRenderedStepOnce = true;
 
     spotlight.innerHTML = `
-      <div>
+      <div class="tour-copy ${textAnimClass}">
         <span class="tour-step-tag">${copy.tag}</span>
         <h3>${copy.title}</h3>
         <ul class="tour-bullets">
@@ -303,9 +310,9 @@
           <button type="button" class="btn btn-primary btn-sm" id="tour-next" ${activeStepIndex === STEPS.length - 1 ? "disabled" : ""}>${nextText}</button>
         </div>
       </div>
-      <div>
-        <div class="phone-frame" data-zoom-src="${imgSrc}" data-zoom-cap="${copy.title}">
-          <img src="${imgSrc}" alt="${copy.title}" loading="lazy" />
+      <div class="phone-stage-3d">
+        <div class="phone-frame ${animClass}" data-zoom-src="${imgSrc}" data-zoom-cap="${copy.title}">
+          <img src="${imgSrc}" alt="${copy.title}" />
           <span class="zoom-hint">${zoomText}</span>
         </div>
       </div>
@@ -324,31 +331,54 @@
       }
     });
 
-    grid.innerHTML = "";
-    STEPS.forEach((step, idx) => {
-      const c = step[currentLang];
-      const src = resolveAsset(step.img);
-      const card = document.createElement("article");
-      card.className = "step-card";
-      card.innerHTML = `
-        <div class="step-thumb" data-zoom-src="${src}" data-zoom-cap="${c.title}">
-          <img src="${src}" alt="${c.title}" loading="lazy" />
-        </div>
-        <span class="tour-step-tag" style="margin-bottom:0;align-self:flex-start;">${c.tag}</span>
-        <h4>${c.title}</h4>
-        <p>${c.bullets[0]}</p>
-      `;
-      card.querySelector("h4").addEventListener("click", () => {
-        activeStepIndex = idx;
-        renderTour();
-        spotlight.scrollIntoView({ behavior: "smooth", block: "center" });
-      });
-      grid.appendChild(card);
+    spotlight.querySelector("[data-zoom-src]")?.addEventListener("click", (e) => {
+      const target = e.currentTarget;
+      openLightbox(target.dataset.zoomSrc, target.dataset.zoomCap);
     });
+  }
 
-    document.querySelectorAll("[data-zoom-src]").forEach((el) => {
-      el.addEventListener("click", () => openLightbox(el.dataset.zoomSrc, el.dataset.zoomCap));
+  function setup3DTiltAndGlow() {
+    const finePointer = window.matchMedia("(pointer: fine)").matches;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!finePointer || reducedMotion) return;
+
+    document.querySelectorAll("[data-tilt-3d]").forEach((card) => {
+      const maxTilt = parseFloat(card.dataset.tiltMax || "4.5");
+      card.addEventListener("pointermove", (e) => {
+        const rect = card.getBoundingClientRect();
+        const px = (e.clientX - rect.left) / rect.width;
+        const py = (e.clientY - rect.top) / rect.height;
+        const rx = (0.5 - py) * (maxTilt * 2);
+        const ry = (px - 0.5) * (maxTilt * 2);
+        card.classList.add("is-tilting");
+        card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+        card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+        card.style.setProperty("--spotlight-opacity", "1");
+        card.style.transform = `perspective(1200px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-3px)`;
+      });
+      card.addEventListener("pointerleave", () => {
+        card.classList.remove("is-tilting");
+        card.style.setProperty("--spotlight-opacity", "0");
+        card.style.transform = "";
+      });
     });
+  }
+
+  function setupScrollReveal() {
+    const nodes = document.querySelectorAll(".reveal-3d");
+    if (!nodes.length || !("IntersectionObserver" in window)) {
+      nodes.forEach((n) => n.classList.add("in-view"));
+      return;
+    }
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in-view");
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    nodes.forEach((n) => io.observe(n));
   }
 
   function setupLightbox() {
@@ -388,5 +418,7 @@
     setupLightbox();
     applyStaticTranslations();
     renderTour();
+    setup3DTiltAndGlow();
+    setupScrollReveal();
   });
 })();

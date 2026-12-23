@@ -9,6 +9,13 @@
   <link rel="stylesheet" href="../assets/styles.css" />
 </head>
 <body data-asset-base="..">
+  <div class="spatial-backdrop" aria-hidden="true">
+    <div class="spatial-grid"></div>
+    <div class="spatial-orb spatial-orb-1"></div>
+    <div class="spatial-orb spatial-orb-2"></div>
+    <div class="spatial-orb spatial-orb-3"></div>
+  </div>
+
   <header class="topbar">
     <div class="container topbar-inner">
       <a class="brand" href="../">
@@ -32,7 +39,7 @@
 
   <main>
     <section class="container invite-section" id="invite-section">
-      <div class="invite-card" id="invite-card">
+      <div class="invite-card glass-3d" id="invite-card" data-tilt-3d data-tilt-max="3.2">
         <div class="invite-header">
           <div>
             <span class="invite-pill" data-en="Parent Invite Link Detected" data-bn="প্যারেন্ট ইনভাইট লিংক পাওয়া গেছে">Parent Invite Link Detected</span>
@@ -56,13 +63,13 @@
 
     <section class="hero">
       <div class="container hero-grid">
-        <div>
+        <div class="reveal-3d">
           <span class="badge" data-en="Child Onboarding · Android 8.0+" data-bn="Child অনবোর্ডিং · Android 8.0+">Child Onboarding · Android 8.0+</span>
           <h1>
             <span data-en="Install & Connect with " data-bn="ইনস্টল ও কানেক্ট করুন — ">Install &amp; Connect with </span>
             <span class="gradient-text">ShieldGuard</span>
           </h1>
-          <p class="hero-lead" data-en="Download the official ShieldGuard APK and follow the illustrated 6-step Child Setup Tour right below to link this phone safely." data-bn="এখান থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন এবং নিচের ৬ ধাপের ছবিসহ গাইড অনুসরণ করে Child ফোন কানেক্ট করুন।">Download the official ShieldGuard APK and follow the illustrated 6-step Child Setup Tour right below to link this phone safely.</p>
+          <p class="hero-lead" data-en="Download the official ShieldGuard APK and follow the interactive 6-step Child Setup Tour right below to link this phone safely." data-bn="এখান থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন এবং নিচের ৬ ধাপের ইন্টারঅ্যাক্টিভ গাইড অনুসরণ করে Child ফোন কানেক্ট করুন।">Download the official ShieldGuard APK and follow the interactive 6-step Child Setup Tour right below to link this phone safely.</p>
           <div class="hero-cta">
             <a data-apk-download href="#" class="btn btn-primary" data-en="Download ShieldGuard APK" data-bn="ShieldGuard APK ডাউনলোড করুন">Download ShieldGuard APK</a>
             <a href="#setup-tour" class="btn btn-ghost" data-en="Step-by-Step Setup Tour ↓" data-bn="সেটআপ ট্যুর দেখুন ↓">Step-by-Step Setup Tour ↓</a>
@@ -73,36 +80,45 @@
             <span><strong data-en="SHA-256:" data-bn="SHA-256:">SHA-256:</strong> <code id="apk-sha-badge">e51e974d663b…c0c7d5</code></span>
           </div>
         </div>
-        <aside class="install-card">
-          <div class="install-card-head">
-            <img src="../assets/shieldguard-icon.png" alt="ShieldGuard" />
-            <div>
-              <h3 style="margin:0;" data-en="How Invite Linking Works" data-bn="ইনভাইট লিংক কীভাবে কাজ করে">How Invite Linking Works</h3>
-              <span style="font-size:0.84rem;color:#94a3b8;" data-en="3 quick actions" data-bn="মাত্র ৩টি ধাপ">3 quick actions</span>
+
+        <div class="hero-3d-wrap reveal-3d">
+          <aside class="install-card glass-3d" data-tilt-3d data-tilt-max="5.5">
+            <div class="install-card-head">
+              <div class="shield-orb-3d">
+                <img src="../assets/shieldguard-icon.png" alt="ShieldGuard" />
+              </div>
+              <div>
+                <h3 style="margin:0;" data-en="How Invite Linking Works" data-bn="ইনভাইট লিংক কীভাবে কাজ করে">How Invite Linking Works</h3>
+                <span style="font-size:0.84rem;color:#94a3b8;" data-en="3 quick actions" data-bn="মাত্র ৩টি ধাপ">3 quick actions</span>
+              </div>
             </div>
-          </div>
-          <ul class="install-checklist">
-            <li><span class="step-dot">1</span><span data-en="Download & install ShieldGuard APK from this page." data-bn="এই পেজ থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন।">Download &amp; install ShieldGuard APK from this page.</span></li>
-            <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' above (or open app -> For remote control -> Child Mode)." data-bn="উপরের 'Open in ShieldGuard App' চাপুন অথবা অ্যাপে গিয়ে For remote control -> Child Mode খুলুন।">Tap &lsquo;Open in ShieldGuard App&rsquo; above (or open app &rarr; For remote control &rarr; Child Mode).</span></li>
-            <li><span class="step-dot">3</span><span data-en="Bind device, allow required permissions & slide to activate." data-bn="Bind চাপুন, প্রয়োজনীয় পারমিশন চালু করে Slide করে Activate করুন।">Bind device, allow required permissions &amp; slide to activate.</span></li>
-          </ul>
-        </aside>
+            <ul class="install-checklist">
+              <li><span class="step-dot">1</span><span data-en="Download & install ShieldGuard APK from this page." data-bn="এই পেজ থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন।">Download &amp; install ShieldGuard APK from this page.</span></li>
+              <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' above (or open app -> For remote control -> Child Mode)." data-bn="উপরের 'Open in ShieldGuard App' চাপুন অথবা অ্যাপে গিয়ে For remote control -> Child Mode খুলুন।">Tap &lsquo;Open in ShieldGuard App&rsquo; above (or open app &rarr; For remote control &rarr; Child Mode).</span></li>
+              <li><span class="step-dot">3</span><span data-en="Bind device, allow required permissions & slide to activate." data-bn="Bind চাপুন, প্রয়োজনীয় পারমিশন চালু করে Slide করে Activate করুন।">Bind device, allow required permissions &amp; slide to activate.</span></li>
+            </ul>
+          </aside>
+        </div>
       </div>
     </section>
 
-    <section class="section" id="setup-tour">
+    <section class="section reveal-3d" id="setup-tour">
       <div class="container">
         <div class="section-head">
-          <h2 data-en="Step-by-Step Child Device Setup Tour" data-bn="ছবি সহ Child Device কানেক্ট করার গাইডলাইন">Step-by-Step Child Device Setup Tour</h2>
-          <p data-en="Follow each screen below or tap any image to inspect closely." data-bn="প্রতিটি ধাপ নিচে দেখে নিন — যেকোনো ছবিতে ট্যাপ করলে বড় করে দেখা যাবে।">Follow each screen below or tap any image to inspect closely.</p>
+          <h2 data-en="Interactive 6-Step Setup Tour" data-bn="ছবি সহ ৬ ধাপের সেটআপ ট্যুর">Interactive 6-Step Setup Tour</h2>
+          <p data-en="Select any step tab below to preview the exact screen in 3D, or tap the phone to zoom." data-bn="উপরের যেকোনো ধাপে ক্লিক করে ৩ডি ফোনে আসল স্ক্রিন দেখুন — বড় করে দেখতে স্ক্রিনশটে ট্যাপ করুন।">Select any step tab below to preview the exact screen in 3D, or tap the phone to zoom.</p>
         </div>
-        <div class="tour-controls" id="tour-pills"></div>
-        <div class="tour-spotlight" id="tour-spotlight"></div>
-        <div class="steps-grid" id="steps-grid"></div>
+
+        <div class="tour-dock">
+          <div class="tour-controls" id="tour-pills"></div>
+          <div class="tour-progress-track"><div class="tour-progress-fill" id="tour-progress-fill"></div></div>
+        </div>
+
+        <div class="tour-spotlight glass-3d" id="tour-spotlight" data-tilt-3d data-tilt-max="2.2"></div>
       </div>
     </section>
 
-    <section class="section" id="faq">
+    <section class="section reveal-3d" id="faq">
       <div class="container">
         <div class="section-head">
           <h2 data-en="Troubleshooting" data-bn="সাধারণ সমস্যার সমাধান">Troubleshooting</h2>

@@ -9,6 +9,13 @@
   <link rel="stylesheet" href="./assets/styles.css" />
 </head>
 <body data-asset-base=".">
+  <div class="spatial-backdrop" aria-hidden="true">
+    <div class="spatial-grid"></div>
+    <div class="spatial-orb spatial-orb-1"></div>
+    <div class="spatial-orb spatial-orb-2"></div>
+    <div class="spatial-orb spatial-orb-3"></div>
+  </div>
+
   <header class="topbar">
     <div class="container topbar-inner">
       <a class="brand" href="./">
@@ -33,12 +40,12 @@
 
   <main>
     <section class="container invite-section" id="invite-section">
-      <div class="invite-card" id="invite-card">
+      <div class="invite-card glass-3d" id="invite-card" data-tilt-3d data-tilt-max="3.2">
         <div class="invite-header">
           <div>
             <span class="invite-pill" data-en="Parent Invite Link Detected" data-bn="প্যারেন্ট ইনভাইট লিংক পাওয়া গেছে">Parent Invite Link Detected</span>
             <h2 style="margin:8px 0 4px;" data-en="Connect This Child Phone to Parent Console" data-bn="এই ফোনটি Parent Console-এর সাথে কানেক্ট করুন">Connect This Child Phone to Parent Console</h2>
-            <p class="invite-hint" data-en="New phone? Step 1: Download & install APK below. Step 2: Tap 'Open in ShieldGuard App' to auto-fill your pairing code." data-bn="ফোনে অ্যাপ না থাকলে আগে নিচ থেকে APK ডাউনলোড করে ইনস্টল করুন, তারপর 'Open in ShieldGuard App' চাপলেই কোড অটো বসে যাবে।">New phone? Step 1: Download &amp; install APK below. Step 2: Tap &ldquo;Open in ShieldGuard App&rdquo; to auto-fill your pairing code.</p>
+            <p class="invite-hint" data-en="New phone? Step 1: Download & install APK below. Step 2: Tap 'Open in ShieldGuard App' to bind automatically." data-bn="ফোনে অ্যাপ না থাকলে আগে নিচ থেকে APK ডাউনলোড করে ইনস্টল করুন, তারপর 'Open in ShieldGuard App' চাপলেই কোড অটো বসে যাবে।">New phone? Step 1: Download &amp; install APK below. Step 2: Tap &ldquo;Open in ShieldGuard App&rdquo; to auto-fill your pairing code.</p>
           </div>
           <div class="invite-code-box">
             <span style="font-size:0.78rem;color:#94a3b8;font-weight:700;" data-en="PAIRING CODE" data-bn="পেয়ারিং কোড">PAIRING CODE</span>
@@ -57,7 +64,7 @@
 
     <section class="hero">
       <div class="container hero-grid">
-        <div>
+        <div class="reveal-3d">
           <span class="badge" data-en="Android 8.0+ · Universal APK · CSE Final Year Project" data-bn="Android 8.0+ · Universal APK · CSE ফাইনাল ইয়ার প্রজেক্ট">Android 8.0+ · Universal APK · CSE Final Year Project</span>
           <h1>
             <span data-en="Smarter Study Focus & Digital Wellbeing with " data-bn="স্মার্ট স্টাডি ফোকাস ও সেফ কন্ট্রোল — ">Smarter Study Focus &amp; Digital Wellbeing with </span>
@@ -66,7 +73,7 @@
           <p class="hero-lead" data-en="Go beyond blunt app blocking: real-time YouTube Study Mode with offline topic recognition, Bangla/Banglish safe filtering, Reels & Long Video caps, and full Parent–Child remote sync." data-bn="শুধু অ্যাপ ব্লক নয় — অফলাইন AI-সহ YouTube Study Mode, বাংলা/বাংলিশ সেফ ব্রাউজিং ফিল্টার, Reels ও Long Video লিমিট এবং রিয়েল-টাইম Parent–Child রিমোট কন্ট্রোল।">Go beyond blunt app blocking: real-time YouTube Study Mode with offline topic recognition, Bangla/Banglish safe filtering, Reels &amp; Long Video caps, and full Parent–Child remote sync.</p>
           <div class="hero-cta">
             <a data-apk-download href="#" class="btn btn-primary" data-en="Download ShieldGuard APK" data-bn="ShieldGuard APK ডাউনলোড করুন">Download ShieldGuard APK</a>
-            <a href="#setup-tour" class="btn btn-ghost" data-en="Step-by-Step Child Setup Tour ↓" data-bn="Child কানেক্ট গাইড দেখুন ↓">Step-by-Step Child Setup Tour ↓</a>
+            <a href="#setup-tour" class="btn btn-ghost" data-en="Step-by-Step Setup Tour ↓" data-bn="Child কানেক্ট গাইড দেখুন ↓">Step-by-Step Setup Tour ↓</a>
           </div>
           <div class="apk-meta">
             <span><strong data-en="File:" data-bn="ফাইল:">File:</strong> <code>ShieldGuard-latest.apk</code></span>
@@ -75,57 +82,76 @@
           </div>
         </div>
 
-        <aside class="install-card">
-          <div class="install-card-head">
-            <img src="./assets/shieldguard-icon.png" alt="ShieldGuard" />
-            <div>
-              <h3 style="margin:0;" data-en="Quick Child Onboarding" data-bn="দ্রুত Child সেটআপ">Quick Child Onboarding</h3>
-              <span style="font-size:0.84rem;color:#94a3b8;" data-en="Takes under 2 minutes" data-bn="২ মিনিটের মধ্যেই সেটআপ সম্পন্ন">Takes under 2 minutes</span>
+        <div class="hero-3d-wrap reveal-3d">
+          <aside class="install-card glass-3d" data-tilt-3d data-tilt-max="5.5">
+            <div class="install-card-head">
+              <div class="shield-orb-3d">
+                <img src="./assets/shieldguard-icon.png" alt="ShieldGuard" />
+              </div>
+              <div>
+                <h3 style="margin:0;" data-en="Quick Child Onboarding" data-bn="দ্রুত Child সেটআপ">Quick Child Onboarding</h3>
+                <span style="font-size:0.84rem;color:#94a3b8;" data-en="Takes under 2 minutes" data-bn="২ মিনিটের মধ্যেই সেটআপ সম্পন্ন">Takes under 2 minutes</span>
+              </div>
             </div>
-          </div>
-          <ul class="install-checklist">
-            <li><span class="step-dot">1</span><span data-en="Tap Download APK & install (allow 'Install unknown apps' once)." data-bn="Download APK চেপে ইনস্টল করুন ('Allow from this source' অন করুন)।">Tap Download APK &amp; install (allow &lsquo;Install unknown apps&rsquo; once).</span></li>
-            <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' from your invite link or open app -> For remote control -> Child Mode." data-bn="ইনভাইট লিংকের 'Open in ShieldGuard App' চাপুন অথবা অ্যাপ খুলে For remote control -> Child Mode দিন।">Tap &lsquo;Open in ShieldGuard App&rsquo; from your invite link or open app &rarr; For remote control &rarr; Child Mode.</span></li>
-            <li><span class="step-dot">3</span><span data-en="Scan Parent QR / paste Invite URL / enter 6-digit code & Bind." data-bn="Parent QR স্ক্যান করুন অথবা ৬ সংখ্যার কোড / লিংক দিয়ে Bind করুন।">Scan Parent QR / paste Invite URL / enter 6-digit code &amp; Bind.</span></li>
-            <li><span class="step-dot">4</span><span data-en="Grant required permissions & slide to activate Child Protection." data-bn="প্রয়োজনীয় পারমিশনগুলো অন করে Slide করে Child Protection চালু করুন।">Grant required permissions &amp; slide to activate Child Protection.</span></li>
-          </ul>
-        </aside>
+            <ul class="install-checklist">
+              <li><span class="step-dot">1</span><span data-en="Tap Download APK & install (allow 'Install unknown apps' once)." data-bn="Download APK চেপে ইনস্টল করুন ('Allow from this source' অন করুন)।">Tap Download APK &amp; install (allow &lsquo;Install unknown apps&rsquo; once).</span></li>
+              <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' from your invite link or open app -> For remote control -> Child Mode." data-bn="ইনভাইট লিংকের 'Open in ShieldGuard App' চাপুন অথবা অ্যাপ খুলে For remote control -> Child Mode দিন।">Tap &lsquo;Open in ShieldGuard App&rsquo; from your invite link or open app &rarr; For remote control &rarr; Child Mode.</span></li>
+              <li><span class="step-dot">3</span><span data-en="Scan Parent QR / auto-fill Invite URL / enter 6-digit code & Bind." data-bn="Parent QR স্ক্যান করুন অথবা ৬ সংখ্যার কোড / অটো-ফিল লিংক দিয়ে Bind করুন।">Scan Parent QR / auto-fill Invite URL / enter 6-digit code &amp; Bind.</span></li>
+              <li><span class="step-dot">4</span><span data-en="Grant required permissions & slide to activate Child Protection." data-bn="প্রয়োজনীয় পারমিশনগুলো অন করে Slide করে Child Protection চালু করুন।">Grant required permissions &amp; slide to activate Child Protection.</span></li>
+            </ul>
+          </aside>
+        </div>
       </div>
     </section>
 
-    <section class="section" id="setup-tour">
+    <section class="section reveal-3d" id="setup-tour">
       <div class="container">
         <div class="section-head">
-          <h2 data-en="Step-by-Step Child Device Setup Tour" data-bn="ছবি সহ Child Device কানেক্ট করার গাইডলাইন">Step-by-Step Child Device Setup Tour</h2>
-          <p data-en="Tap any step below or enlarge any screenshot to verify exact buttons on Android." data-bn="নিচের যেকোনো ধাপ বা স্ক্রিনশটে ট্যাপ করে বড় করে দেখুন এবং সেই অনুযায়ী ফোনে সেটআপ করুন।">Tap any step below or enlarge any screenshot to verify exact buttons on Android.</p>
+          <h2 data-en="Interactive 6-Step Setup Tour" data-bn="ছবি সহ ৬ ধাপের সেটআপ ট্যুর">Interactive 6-Step Setup Tour</h2>
+          <p data-en="Select any step tab below to preview the exact screen in 3D, or tap the phone to zoom." data-bn="উপরের যেকোনো ধাপে ক্লিক করে ৩ডি ফোনে আসল স্ক্রিন দেখুন — বড় করে দেখতে স্ক্রিনশটে ট্যাপ করুন।">Select any step tab below to preview the exact screen in 3D, or tap the phone to zoom.</p>
         </div>
 
-        <div class="tour-controls" id="tour-pills"></div>
-        <div class="tour-spotlight" id="tour-spotlight"></div>
-        <div class="steps-grid" id="steps-grid"></div>
+        <div class="tour-dock">
+          <div class="tour-controls" id="tour-pills"></div>
+          <div class="tour-progress-track"><div class="tour-progress-fill" id="tour-progress-fill"></div></div>
+        </div>
+
+        <div class="tour-spotlight glass-3d" id="tour-spotlight" data-tilt-3d data-tilt-max="2.2"></div>
       </div>
     </section>
 
-    <section class="section" id="features">
+    <section class="section reveal-3d" id="features">
       <div class="container">
         <div class="section-head">
           <h2 data-en="Why ShieldGuard Stands Apart" data-bn="ShieldGuard-এর অনন্য ফিচারসমূহ">Why ShieldGuard Stands Apart</h2>
           <p data-en="Built specifically to solve limitations of existing Play Store parental controls." data-bn="প্রচলিত Play Store অ্যাপগুলোর সীমাবদ্ধতা দূর করতে তৈরি।">Built specifically to solve limitations of existing Play Store parental controls.</p>
         </div>
         <div class="features-grid">
-          <div class="feature-card">
+          <div class="feature-card glass-3d" data-tilt-3d data-tilt-max="4.5">
+            <div class="feature-icon-3d">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            </div>
             <h3 data-en="Topic-Aware YouTube Study Mode" data-bn="টপিক-ভিত্তিক YouTube Study Mode">Topic-Aware YouTube Study Mode</h3>
             <p data-en="Allows educational lectures & tutorials to play while automatically pausing gaming, entertainment, and distracting Shorts (unlockable only with Parent PIN)." data-bn="লেকচার ও টিউটোরিয়াল ভিডিও চলতে দেয়, কিন্তু গেমিং, ভ্লগ বা Shorts প্লে হলে অটো পজ করে PIN চায়।">Allows educational lectures &amp; tutorials to play while automatically pausing gaming, entertainment, and distracting Shorts (unlockable only with Parent PIN).</p>
           </div>
-          <div class="feature-card">
+          <div class="feature-card glass-3d" data-tilt-3d data-tilt-max="4.5">
+            <div class="feature-icon-3d">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><polygon points="10 9 16 12 10 15 10 9"/></svg>
+            </div>
             <h3 data-en="Reels & Long Video Dual Controls" data-bn="Reels ও Long Video ডুয়াল লিমিট">Reels &amp; Long Video Dual Controls</h3>
             <p data-en="Set overall Daily Reels caps, individual short-form counts, and Long Video time limits on YouTube and Facebook with instant enforcement." data-bn="মোট Daily Reels লিমিটের পাশাপাশি YouTube/Facebook-এ আলাদা Reels এবং Long Video টাইম লিমিট সেট করা যায়।">Set overall Daily Reels caps, individual short-form counts, and Long Video time limits on YouTube and Facebook with instant enforcement.</p>
           </div>
-          <div class="feature-card">
+          <div class="feature-card glass-3d" data-tilt-3d data-tilt-max="4.5">
+            <div class="feature-icon-3d">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
             <h3 data-en="Bangla & Banglish Safe Filtering" data-bn="বাংলা ও বাংলিশ Safe Browsing">Bangla &amp; Banglish Safe Filtering</h3>
             <p data-en="On-device DNS + browser URL/text filtering catches harmful Bangla, Banglish, and English queries cleanly across browsers." data-bn="ডিভাইসের ভেতরেই বাংলা, বাংলিশ ও ইংরেজি ক্ষতিকর সার্চ ও সাইট ব্লক করে।">On-device DNS + browser URL/text filtering catches harmful Bangla, Banglish, and English queries cleanly across browsers.</p>
           </div>
-          <div class="feature-card">
+          <div class="feature-card glass-3d" data-tilt-3d data-tilt-max="4.5">
+            <div class="feature-icon-3d">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
             <h3 data-en="Anti-Tamper, Boot PIN & Stealth Mode" data-bn="Anti-Tamper, Boot PIN ও Stealth Mode">Anti-Tamper, Boot PIN &amp; Stealth Mode</h3>
             <p data-en="Protects ShieldGuard from uninstall or accessibility disable attempts, enforces PIN on reboot, and optionally hides behind a calculator alias." data-bn="PIN ছাড়া ShieldGuard uninstall বা Accessibility বন্ধ করতে দেয় না এবং রিস্টার্টের পর লক রাখে।">Protects ShieldGuard from uninstall or accessibility disable attempts, enforces PIN on reboot, and optionally hides behind a calculator alias.</p>
           </div>
@@ -133,7 +159,7 @@
       </div>
     </section>
 
-    <section class="section" id="faq">
+    <section class="section reveal-3d" id="faq">
       <div class="container">
         <div class="section-head">
           <h2 data-en="Installation & Permission FAQ" data-bn="ইনস্টলেশন ও সেটআপ সম্পর্কিত সাধারণ প্রশ্ন">Installation &amp; Permission FAQ</h2>
@@ -149,7 +175,7 @@
           </details>
           <details class="faq-item">
             <summary data-en="What happens when the Child taps the Parent Invite URL?" data-bn="Child ইনভাইট URL-এ ক্লিক করলে কী হয়?">What happens when the Child taps the Parent Invite URL?</summary>
-            <p data-en="It opens this landing page with the 6-digit pairing code attached. If ShieldGuard isn't installed yet, download & install the APK right here, then tap 'Open in ShieldGuard App' to bind automatically." data-bn="ইনভাইট লিংকে ক্লিক করলে কোডসহ এই পেজটি খুলবে। ফোনে অ্যাপ না থাকলে এখান থেকেই APK ইনস্টল করে 'Open in ShieldGuard App' চাপলে অটোমেটিক কোড বসে পেয়ারিং করা যাবে।">It opens this landing page with the 6-digit pairing code attached. If ShieldGuard isn&rsquo;t installed yet, download &amp; install the APK right here, then tap &ldquo;Open in ShieldGuard App&rdquo; to bind automatically.</p>
+            <p data-en="It opens this landing page with the 6-digit pairing code attached. Download & install the APK right here, then tap 'Open in ShieldGuard App' (or open For remote control -> Child Mode) to bind directly to that Parent profile." data-bn="ইনভাইট লিংকে ক্লিক করলে কোডসহ এই পেজটি খুলবে। এখান থেকে APK ইনস্টল করে 'Open in ShieldGuard App' (অথবা For remote control -> Child Mode) দিলে সরাসরি ওই Parent প্রোফাইলে যুক্ত হবে।">It opens this landing page with the 6-digit pairing code attached. Download &amp; install the APK right here, then tap &ldquo;Open in ShieldGuard App&rdquo; (or open For remote control &rarr; Child Mode) to bind directly to that Parent profile.</p>
           </details>
         </div>
       </div>
