@@ -149,11 +149,28 @@
 
   let currentLang = localStorage.getItem("sg_lang") === "bn" ? "bn" : "en";
   let activeStepIndex = 0;
-  let hasRenderedStepOnce = false;
+  let prevStepIndex = -1;
+  let tourDomReady = false;
   let activeInviteUrl = "";
 
   const basePath = document.body.dataset.assetBase || ".";
   const resolveAsset = (rel) => `${basePath}/${rel}`;
+
+  function preloadStepScreenshots() {
+    STEPS.forEach((step) => {
+      const preload = new Image();
+      preload.src = resolveAsset(step.img);
+    });
+  }
+
+  function runAppBootSplash() {
+    const splash = document.getElementById("boot-splash");
+    if (!splash) return;
+    const hideSplash = () => splash.classList.add("is-hidden");
+    splash.addEventListener("click", hideSplash, { once: true });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setTimeout(hideSplash, reducedMotion ? 220 : 1080);
+  }
 
   function parseInviteParams() {
     const params = new URLSearchParams(window.location.search);
@@ -264,63 +281,34 @@
     });
   }
 
-  function renderTour() {
-    const pillsWrap = document.getElementById("tour-pills");
-    const progressFill = document.getElementById("tour-progress-fill");
-    const spotlight = document.getElementById("tour-spotlight");
-    if (!pillsWrap || !spotlight) return;
-
-    pillsWrap.innerHTML = "";
-    STEPS.forEach((step, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `tour-pill${idx === activeStepIndex ? " active" : ""}`;
-      btn.textContent = currentLang === "bn" ? `ধাপ ${step.id}` : `Step ${step.id}`;
-      btn.addEventListener("click", () => {
-        activeStepIndex = idx;
-        renderTour();
-      });
-      pillsWrap.appendChild(btn);
-    });
-
-    if (progressFill) {
-      progressFill.style.width = `${((activeStepIndex + 1) / STEPS.length) * 100}%`;
-    }
-
-    const active = STEPS[activeStepIndex];
-    const copy = active[currentLang];
-    const prevText = currentLang === "bn" ? "← আগের ধাপ" : "← Previous";
-    const nextText = currentLang === "bn" ? "পরের ধাপ →" : "Next Step →";
-    const zoomText = currentLang === "bn" ? "বড় করে দেখুন" : "Tap to zoom";
-    const imgSrc = resolveAsset(active.img);
-    const animClass = hasRenderedStepOnce ? "anim-flip" : "";
-    const textAnimClass = hasRenderedStepOnce ? "anim-step" : "";
-    hasRenderedStepOnce = true;
-
+  function initSpotlightDom(spotlight) {
+    if (tourDomReady) return;
+    tourDomReady = true;
     spotlight.innerHTML = `
-      <div class="tour-copy ${textAnimClass}">
-        <span class="tour-step-tag">${copy.tag}</span>
-        <h3>${copy.title}</h3>
-        <ul class="tour-bullets">
-          ${copy.bullets.map((b) => `<li>${b}</li>`).join("")}
-        </ul>
-        <div class="tour-tip">💡 ${copy.tip}</div>
+      <div id="tour-copy-wrap">
+        <div class="tour-copy" id="tour-copy-inner">
+          <span class="tour-step-tag" id="tour-step-tag"></span>
+          <h3 id="tour-step-title"></h3>
+          <ul class="tour-bullets" id="tour-step-bullets"></ul>
+          <div class="tour-tip" id="tour-step-tip"></div>
+        </div>
         <div class="tour-nav">
-          <button type="button" class="btn btn-ghost btn-sm" id="tour-prev" ${activeStepIndex === 0 ? "disabled" : ""}>${prevText}</button>
-          <button type="button" class="btn btn-primary btn-sm" id="tour-next" ${activeStepIndex === STEPS.length - 1 ? "disabled" : ""}>${nextText}</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="tour-prev"></button>
+          <button type="button" class="btn btn-primary btn-sm" id="tour-next"></button>
         </div>
       </div>
       <div class="phone-stage-3d">
-        <div class="emulator-float-wrap ${animClass}">
-          <div class="phone-frame" data-zoom-src="${imgSrc}" data-zoom-cap="${copy.title}" data-tilt-3d data-tilt-max="7">
+        <div class="emulator-float-wrap">
+          <div class="phone-frame" id="tour-zoom-trigger">
             <div class="emulator-depth-edge" aria-hidden="true"></div>
             <div class="emulator-key-power" aria-hidden="true"></div>
             <div class="emulator-key-vol" aria-hidden="true"></div>
             <div class="emulator-screen">
               <div class="emulator-camera" aria-hidden="true"></div>
-              <img src="${imgSrc}" alt="${copy.title}" />
+              <img class="emulator-screen-img is-prev" id="tour-img-prev" src="" alt="" />
+              <img class="emulator-screen-img is-curr" id="tour-img-curr" src="" alt="" />
               <div class="emulator-glass-glare" aria-hidden="true"></div>
-              <span class="zoom-hint">${zoomText}</span>
+              <span class="zoom-hint" id="tour-zoom-hint"></span>
             </div>
           </div>
         </div>
@@ -340,12 +328,99 @@
         renderTour();
       }
     });
-
-    spotlight.querySelector("[data-zoom-src]")?.addEventListener("click", (e) => {
-      const target = e.currentTarget;
-      openLightbox(target.dataset.zoomSrc, target.dataset.zoomCap);
+    spotlight.querySelector("#tour-zoom-trigger")?.addEventListener("click", () => {
+      const active = STEPS[activeStepIndex];
+      openLightbox(resolveAsset(active.img), active[currentLang].title);
     });
-    setup3DTiltAndGlow(spotlight);
+  }
+
+  function renderTour() {
+    const pillsWrap = document.getElementById("tour-pills");
+    const progressFill = document.getElementById("tour-progress-fill");
+    const spotlight = document.getElementById("tour-spotlight");
+    if (!pillsWrap || !spotlight) return;
+
+    initSpotlightDom(spotlight);
+
+    pillsWrap.innerHTML = "";
+    STEPS.forEach((step, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `tour-pill${idx === activeStepIndex ? " active" : ""}`;
+      btn.textContent = currentLang === "bn" ? `ধাপ ${step.id}` : `Step ${step.id}`;
+      btn.addEventListener("click", () => {
+        if (activeStepIndex === idx) return;
+        activeStepIndex = idx;
+        renderTour();
+      });
+      pillsWrap.appendChild(btn);
+    });
+
+    if (progressFill) {
+      progressFill.style.width = `${((activeStepIndex + 1) / STEPS.length) * 100}%`;
+    }
+
+    const active = STEPS[activeStepIndex];
+    const copy = active[currentLang];
+    const prevText = currentLang === "bn" ? "← আগের ধাপ" : "← Previous";
+    const nextText = currentLang === "bn" ? "পরের ধাপ →" : "Next Step →";
+    const zoomText = currentLang === "bn" ? "বড় করে দেখুন" : "Tap to zoom";
+    const imgSrc = resolveAsset(active.img);
+
+    const copyInner = document.getElementById("tour-copy-inner");
+    const tagEl = document.getElementById("tour-step-tag");
+    const titleEl = document.getElementById("tour-step-title");
+    const bulletsEl = document.getElementById("tour-step-bullets");
+    const tipEl = document.getElementById("tour-step-tip");
+    const prevBtn = document.getElementById("tour-prev");
+    const nextBtn = document.getElementById("tour-next");
+    const zoomHintEl = document.getElementById("tour-zoom-hint");
+
+    if (tagEl) tagEl.textContent = copy.tag;
+    if (titleEl) titleEl.textContent = copy.title;
+    if (bulletsEl) bulletsEl.innerHTML = copy.bullets.map((b) => `<li>${b}</li>`).join("");
+    if (tipEl) tipEl.textContent = `💡 ${copy.tip}`;
+    if (zoomHintEl) zoomHintEl.textContent = zoomText;
+
+    if (prevBtn) {
+      prevBtn.textContent = prevText;
+      prevBtn.disabled = activeStepIndex === 0;
+    }
+    if (nextBtn) {
+      nextBtn.textContent = nextText;
+      nextBtn.disabled = activeStepIndex === STEPS.length - 1;
+    }
+
+    const prevImgEl = document.getElementById("tour-img-prev");
+    const currImgEl = document.getElementById("tour-img-curr");
+    const stepChanged = prevStepIndex !== -1 && prevStepIndex !== activeStepIndex;
+    const isForward = activeStepIndex > prevStepIndex;
+
+    if (currImgEl && prevImgEl) {
+      if (stepChanged) {
+        prevImgEl.src = currImgEl.getAttribute("src") || resolveAsset(STEPS[prevStepIndex].img);
+        prevImgEl.style.removeProperty("opacity");
+        prevImgEl.classList.remove("slide-out-next", "slide-out-prev");
+        currImgEl.classList.remove("slide-in-next", "slide-in-prev");
+        void currImgEl.offsetWidth;
+        currImgEl.src = imgSrc;
+        currImgEl.alt = copy.title;
+        prevImgEl.classList.add(isForward ? "slide-out-next" : "slide-out-prev");
+        currImgEl.classList.add(isForward ? "slide-in-next" : "slide-in-prev");
+
+        if (copyInner) {
+          copyInner.classList.remove("anim-step");
+          void copyInner.offsetWidth;
+          copyInner.classList.add("anim-step");
+        }
+      } else {
+        currImgEl.src = imgSrc;
+        currImgEl.alt = copy.title;
+        prevImgEl.style.opacity = "0";
+      }
+    }
+
+    prevStepIndex = activeStepIndex;
   }
 
   function setup3DTiltAndGlow(scope = document) {
@@ -425,11 +500,13 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    preloadStepScreenshots();
     setupInviteBanner();
     wireDownloadLinks();
     setupLanguageSwitcher();
     setupLightbox();
     applyStaticTranslations();
+    runAppBootSplash();
     renderTour();
     setup3DTiltAndGlow();
     setupScrollReveal();

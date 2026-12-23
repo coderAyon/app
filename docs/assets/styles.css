@@ -52,6 +52,129 @@ img {
   display: block;
 }
 
+/* Actual App-Like Boot Splash Preloader */
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(640px circle at 50% 42%, rgba(79, 70, 229, 0.28), rgba(9, 16, 33, 0.96) 58%, #050811 100%);
+  transition: opacity 0.42s var(--ease-out-expo), transform 0.42s var(--ease-out-expo), visibility 0.42s;
+}
+
+.boot-splash.is-hidden {
+  opacity: 0;
+  transform: scale(1.03);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.boot-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.boot-logo-stage {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+}
+
+.boot-pulse-ring {
+  position: absolute;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  border: 2px solid rgba(129, 140, 248, 0.5);
+  animation: bootRingPulse 1.15s ease-in-out infinite alternate;
+}
+
+.boot-logo-img {
+  width: 84px;
+  height: 84px;
+  border-radius: 22px;
+  box-shadow: 0 18px 44px rgba(79, 70, 229, 0.48);
+  animation: bootLogoPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.boot-title {
+  margin: 14px 0 6px;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  animation: bootTextRise 0.42s var(--ease-out-expo) 0.1s both;
+}
+
+.boot-subtitle {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+  animation: bootTextRise 0.42s var(--ease-out-expo) 0.16s both;
+}
+
+.boot-progress-track {
+  margin-top: 30px;
+  width: 148px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  overflow: hidden;
+}
+
+.boot-progress-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4f46e5, #10b981);
+  animation: bootBarLoad 0.95s var(--ease-out-expo) 0.08s forwards;
+}
+
+@keyframes bootRingPulse {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0.1;
+  }
+}
+
+@keyframes bootLogoPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bootTextRise {
+  0% {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bootBarLoad {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+
 /* Minimal Spatial 3D Backdrop */
 .spatial-backdrop {
   position: fixed;
@@ -732,14 +855,13 @@ img {
   margin-top: 20px;
 }
 
-/* 3D Floating Android Emulator Showcase */
+/* Fixed Front-Facing Android Emulator Showcase */
 .phone-stage-3d {
-  perspective: 1400px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: 18px 0 12px;
+  padding: 12px 0 8px;
   position: relative;
 }
 
@@ -749,7 +871,7 @@ img {
   width: 280px;
   height: 280px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(79, 70, 229, 0.34), rgba(16, 185, 129, 0.16), transparent 72%);
+  background: radial-gradient(circle, rgba(79, 70, 229, 0.26), rgba(16, 185, 129, 0.12), transparent 72%);
   filter: blur(42px);
   z-index: 0;
   pointer-events: none;
@@ -758,59 +880,41 @@ img {
 .emulator-float-wrap {
   position: relative;
   z-index: 2;
-  transform-style: preserve-3d;
-  animation: emulatorFloat3d 5.6s ease-in-out infinite;
-  transition: transform 0.35s var(--ease-out-expo);
-}
-
-.emulator-float-wrap:hover {
-  animation-play-state: paused;
-}
-
-.emulator-float-wrap.anim-flip {
-  animation:
-    emulatorFlipIn 0.52s var(--ease-out-expo),
-    emulatorFloat3d 5.6s ease-in-out 0.52s infinite;
 }
 
 .phone-frame {
   width: min(286px, 100%);
   position: relative;
-  background: linear-gradient(155deg, #27324b 0%, #0b1120 42%, #192238 100%);
+  background: linear-gradient(180deg, #27324b 0%, #0b1120 42%, #192238 100%);
   border-radius: 38px;
-  padding: 11px;
-  border: 1.5px solid rgba(203, 213, 225, 0.32);
+  padding: 10px;
+  border: 1.5px solid rgba(203, 213, 225, 0.28);
   box-shadow:
-    -10px 18px 40px rgba(0, 0, 0, 0.72),
-    -1px 0 0 rgba(255, 255, 255, 0.18) inset,
-    0 1px 0 rgba(255, 255, 255, 0.22) inset,
-    0 -2px 0 rgba(0, 0, 0, 0.7) inset;
+    0 22px 48px -12px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(255, 255, 255, 0.18) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.65) inset;
   cursor: zoom-in;
-  transform-style: preserve-3d;
-  transition: transform 0.32s var(--ease-out-expo), border-color 0.25s ease;
 }
 
-/* 3D extruded metallic chassis side thickness */
+/* Subtle metallic frame rim */
 .emulator-depth-edge {
   position: absolute;
-  inset: 2px -7px 2px 6px;
-  border-radius: 38px;
-  background: linear-gradient(180deg, #475569 0%, #1e293b 50%, #334155 100%);
-  transform: translateZ(-14px);
-  z-index: -1;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.65);
+  inset: -1px;
+  border-radius: 39px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  pointer-events: none;
 }
 
 /* Physical Android Emulator side keys */
 .emulator-key-power,
 .emulator-key-vol {
   position: absolute;
-  right: -10px;
+  right: -5px;
   width: 4px;
   border-radius: 0 3px 3px 0;
-  background: linear-gradient(180deg, #cbd5e1, #475569);
-  box-shadow: 2px 1px 4px rgba(0, 0, 0, 0.55);
-  transform: translateZ(-8px);
+  background: linear-gradient(180deg, #94a3b8, #475569);
+  box-shadow: 1px 1px 3px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
 }
 
 .emulator-key-power {
@@ -829,95 +933,135 @@ img {
   overflow: hidden;
   background: #04070f;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  transform: translateZ(4px);
+  aspect-ratio: 1080 / 2424;
+  width: 100%;
+}
+
+.emulator-screen-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 26px;
+  background: #04070f;
+  will-change: transform, opacity;
+}
+
+.emulator-screen-img.is-prev {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.emulator-screen-img.is-curr {
+  z-index: 2;
+}
+
+.emulator-screen-img.slide-in-next {
+  animation: screenSlideInNext 0.38s var(--ease-out-expo) both;
+}
+
+.emulator-screen-img.slide-in-prev {
+  animation: screenSlideInPrev 0.38s var(--ease-out-expo) both;
+}
+
+.emulator-screen-img.slide-out-next {
+  animation: screenSlideOutNext 0.38s var(--ease-out-expo) both;
+}
+
+.emulator-screen-img.slide-out-prev {
+  animation: screenSlideOutPrev 0.38s var(--ease-out-expo) both;
+}
+
+@keyframes screenSlideInNext {
+  0% {
+    opacity: 0;
+    transform: translateX(22px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes screenSlideOutNext {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.985);
+  }
+}
+
+@keyframes screenSlideInPrev {
+  0% {
+    opacity: 0;
+    transform: translateX(-22px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes screenSlideOutPrev {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
 }
 
 .emulator-glass-glare {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(125deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 56%);
-  z-index: 2;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.015) 30%, transparent 55%);
+  z-index: 3;
 }
 
 .emulator-camera {
   position: absolute;
-  top: 8px;
+  top: 7px;
   left: 50%;
   transform: translateX(-50%);
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #334155, #020617 70%);
   border: 1px solid rgba(148, 163, 184, 0.25);
-  z-index: 3;
+  z-index: 4;
   pointer-events: none;
 }
 
+/* Grounded soft contact shadow under the fixed phone */
 .emulator-floor-shadow {
-  width: 230px;
-  height: 34px;
-  margin-top: 18px;
+  width: 224px;
+  height: 24px;
+  margin-top: 8px;
   border-radius: 50%;
   background: radial-gradient(
     ellipse at center,
     rgba(0, 0, 0, 0.85) 0%,
-    rgba(2, 6, 23, 0.56) 44%,
-    rgba(79, 70, 229, 0.18) 68%,
-    transparent 82%
+    rgba(2, 6, 23, 0.55) 48%,
+    rgba(79, 70, 229, 0.16) 72%,
+    transparent 85%
   );
-  filter: blur(11px);
-  transform: perspective(600px) rotateX(68deg);
-  animation: emulatorShadow3d 5.6s ease-in-out infinite;
+  filter: blur(9px);
   pointer-events: none;
   z-index: 1;
-}
-
-@keyframes emulatorFloat3d {
-  0%, 100% {
-    transform: perspective(1200px) rotateY(-12deg) rotateX(4deg) translateY(0px);
-  }
-  50% {
-    transform: perspective(1200px) rotateY(-7deg) rotateX(1deg) translateY(-13px);
-  }
-}
-
-@keyframes emulatorShadow3d {
-  0%, 100% {
-    transform: perspective(600px) rotateX(68deg) scale(1);
-    opacity: 0.92;
-  }
-  50% {
-    transform: perspective(600px) rotateX(68deg) scale(0.84);
-    opacity: 0.58;
-  }
-}
-
-@keyframes emulatorFlipIn {
-  0% {
-    opacity: 0.22;
-    transform: perspective(1200px) rotateY(18deg) rotateX(4deg) scale(0.93);
-  }
-  100% {
-    opacity: 1;
-    transform: perspective(1200px) rotateY(-12deg) rotateX(4deg) scale(1);
-  }
-}
-
-.phone-frame img {
-  border-radius: 26px;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1080 / 2424;
-  object-fit: contain;
-  background: #04070f;
 }
 
 .zoom-hint {
   position: absolute;
   bottom: 12px;
   right: 12px;
-  z-index: 4;
+  z-index: 5;
   background: rgba(5, 8, 17, 0.82);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border);
@@ -1218,29 +1362,29 @@ img {
     padding: 9px;
   }
   .emulator-depth-edge {
-    border-radius: 32px;
-    inset: 2px -6px 2px 5px;
+    border-radius: 33px;
+    inset: -1px;
   }
   .emulator-screen {
     border-radius: 24px;
   }
-  .phone-frame img {
+  .emulator-screen-img {
     border-radius: 22px;
   }
   .emulator-key-power {
     top: 88px;
     height: 30px;
-    right: -8px;
+    right: -4px;
   }
   .emulator-key-vol {
     top: 128px;
     height: 50px;
-    right: -8px;
+    right: -4px;
   }
   .emulator-floor-shadow {
-    width: 190px;
-    height: 26px;
-    margin-top: 14px;
+    width: 186px;
+    height: 20px;
+    margin-top: 7px;
   }
   .tour-spotlight h3 {
     font-size: 1.2rem;
@@ -1284,8 +1428,9 @@ img {
 @media (prefers-reduced-motion: reduce) {
   .spatial-orb,
   .install-card,
-  .emulator-float-wrap,
-  .emulator-floor-shadow {
+  .boot-pulse-ring,
+  .boot-logo-img,
+  .boot-progress-bar {
     animation: none !important;
   }
   .reveal-3d {
