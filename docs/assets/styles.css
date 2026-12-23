@@ -101,7 +101,7 @@ img {
   height: 84px;
   border-radius: 22px;
   box-shadow: 0 18px 44px rgba(79, 70, 229, 0.48);
-  animation: bootLogoPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: bootLogoPop 0.48s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 .boot-title {
@@ -110,14 +110,14 @@ img {
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--text-primary);
-  animation: bootTextRise 0.42s var(--ease-out-expo) 0.1s both;
+  animation: bootTextRise 0.36s var(--ease-out-expo) both;
 }
 
 .boot-subtitle {
   margin: 0;
   font-size: 0.92rem;
   color: var(--text-secondary);
-  animation: bootTextRise 0.42s var(--ease-out-expo) 0.16s both;
+  animation: bootTextRise 0.4s var(--ease-out-expo) 0.06s both;
 }
 
 .boot-progress-track {
@@ -134,7 +134,7 @@ img {
   width: 0%;
   border-radius: 999px;
   background: linear-gradient(90deg, #4f46e5, #10b981);
-  animation: bootBarLoad 0.95s var(--ease-out-expo) 0.08s forwards;
+  animation: bootBarLoad 1.25s var(--ease-out-expo) 0.05s forwards;
 }
 
 @keyframes bootRingPulse {
@@ -150,8 +150,8 @@ img {
 
 @keyframes bootLogoPop {
   0% {
-    opacity: 0;
-    transform: scale(0.55);
+    opacity: 0.65;
+    transform: scale(0.76);
   }
   100% {
     opacity: 1;
@@ -161,8 +161,8 @@ img {
 
 @keyframes bootTextRise {
   0% {
-    opacity: 0;
-    transform: translateY(16px);
+    opacity: 0.5;
+    transform: translateY(10px);
   }
   100% {
     opacity: 1;

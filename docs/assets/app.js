@@ -166,10 +166,25 @@
   function runAppBootSplash() {
     const splash = document.getElementById("boot-splash");
     if (!splash) return;
-    const hideSplash = () => splash.classList.add("is-hidden");
+    let dismissed = false;
+    const hideSplash = () => {
+      if (dismissed) return;
+      dismissed = true;
+      splash.classList.add("is-hidden");
+    };
     splash.addEventListener("click", hideSplash, { once: true });
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setTimeout(hideSplash, reducedMotion ? 220 : 1080);
+    if (reducedMotion) {
+      setTimeout(hideSplash, 260);
+      return;
+    }
+    const startAfterPaint = () => setTimeout(hideSplash, 1300);
+    if (document.readyState === "complete") {
+      startAfterPaint();
+    } else {
+      window.addEventListener("load", startAfterPaint, { once: true });
+      setTimeout(hideSplash, 2400);
+    }
   }
 
   function parseInviteParams() {
