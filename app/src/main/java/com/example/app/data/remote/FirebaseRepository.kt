@@ -2805,7 +2805,7 @@ class FirebaseRepository(
         private const val EVENT_EMERGENCY_UNLOCK = "EMERGENCY_UNLOCK"
         private const val EVENT_TAMPER_ALERT = "TAMPER_ALERT"
         private const val EVENT_SECURITY_ALERT = "SECURITY_ALERT"
-        private const val PAIRING_CODE_TTL_MS = 15 * 60_000L
+        private const val PAIRING_CODE_TTL_MS = 2 * 60 * 60_000L
         private const val PAIRING_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000L
         private const val FIRESTORE_WRITE_TIMEOUT_MS = 6_500L
         private const val FIRESTORE_TRANSACTION_TIMEOUT_MS = 10_000L

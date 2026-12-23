@@ -79,11 +79,40 @@ fun ChildPairingScreen(
     var pairingCode by rememberSaveable { mutableStateOf("") }
     var inviteUrl by rememberSaveable { mutableStateOf(initialInviteUrl) }
     var showFullScannerDialog by rememberSaveable { mutableStateOf(false) }
+    var hasCheckedClipboard by rememberSaveable { mutableStateOf(false) }
+    var autoDetectedFromClipboard by rememberSaveable { mutableStateOf(false) }
+    var lastAutoSubmittedSeq by rememberSaveable { mutableStateOf(0L) }
 
     LaunchedEffect(initialInviteUrl, inviteEventSeq) {
         if (initialInviteUrl.isNotBlank()) {
+            hasCheckedClipboard = true
             inviteUrl = initialInviteUrl
             pairingCode = ""
+            autoDetectedFromClipboard = false
+            if (inviteEventSeq > 0L &&
+                inviteEventSeq != lastAutoSubmittedSeq &&
+                PairingPayloadParser.extractPairingCode(initialInviteUrl) != null &&
+                !uiState.isPairingLoading
+            ) {
+                lastAutoSubmittedSeq = inviteEventSeq
+                onPairSubmitted(initialInviteUrl.trim())
+            }
+        } else if (!hasCheckedClipboard) {
+            hasCheckedClipboard = true
+            if (inviteUrl.isBlank() && pairingCode.isBlank()) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                val pasted = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                } else {
+                    ""
+                }
+                val detected = PairingPayloadParser.extractVerifiedInviteUrl(pasted)
+                if (detected != null) {
+                    inviteUrl = detected
+                    autoDetectedFromClipboard = true
+                }
+            }
         }
     }
 
@@ -228,6 +257,7 @@ fun ChildPairingScreen(
                     value = inviteUrl,
                     onValueChange = { raw ->
                         inviteUrl = raw
+                        autoDetectedFromClipboard = false
                         if (PairingPayloadParser.extractPairingCode(raw) != null) {
                             pairingCode = ""
                         }
@@ -237,7 +267,10 @@ fun ChildPairingScreen(
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (inviteUrl.isNotBlank()) {
-                                IconButton(onClick = { inviteUrl = "" }) {
+                                IconButton(onClick = {
+                                    inviteUrl = ""
+                                    autoDetectedFromClipboard = false
+                                }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Clear Invite URL",
@@ -256,6 +289,7 @@ fun ChildPairingScreen(
                                     }
                                     if (pasted.isNotBlank()) {
                                         inviteUrl = pasted.trim()
+                                        autoDetectedFromClipboard = false
                                         if (PairingPayloadParser.extractPairingCode(inviteUrl) != null) {
                                             pairingCode = ""
                                         }
@@ -284,7 +318,11 @@ fun ChildPairingScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (urlExtractedCode != null) {
-                            "Valid invite link • Code $urlExtractedCode"
+                            if (autoDetectedFromClipboard) {
+                                "Invite link detected from browser • Code $urlExtractedCode"
+                            } else {
+                                "Valid invite link • Code $urlExtractedCode"
+                            }
                         } else {
                             "Invite URL must include ?code=123456"
                         },

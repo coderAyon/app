@@ -405,6 +405,16 @@ class PinAndPolicyDomainTest {
         )
         assertNull(PairingPayloadParser.extractPairingCode("https://coderayon.github.io/app/pair?code=1234567"))
         assertNull(PairingPayloadParser.extractPairingCode("https://coderayon.github.io/app/pair?pid=123456"))
+
+        assertEquals(url, PairingPayloadParser.extractVerifiedInviteUrl("  $url  "))
+        assertEquals(
+            "guardian://pair?code=482910&pid=p1",
+            PairingPayloadParser.extractVerifiedInviteUrl("guardian://pair?code=482910&pid=p1")
+        )
+        assertNull(PairingPayloadParser.extractVerifiedInviteUrl("482910"))
+        assertNull(PairingPayloadParser.extractVerifiedInviteUrl("https://example.com/pair?code=482910"))
+        assertEquals("05:00", com.example.app.ui.components.Formatters.formatCountdownMs(5 * 60_000L))
+        assertEquals("1h 59m", com.example.app.ui.components.Formatters.formatCountdownMs(119 * 60_000L))
     }
 
     @Test

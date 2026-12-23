@@ -163,6 +163,42 @@
     };
   }
 
+  let activeInviteUrl = "";
+
+  function tryCopyToClipboardSilently(text) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (_) {
+      // Ignore clipboard failures when browser blocks programmatic copy
+    }
+  }
+
+  function showInviteStatusNote() {
+    const note = document.getElementById("invite-status-note");
+    if (!note) return;
+    note.textContent = currentLang === "bn"
+      ? "✓ ইনভাইট লিংক অটো কপি হয়েছে। APK ইনস্টল পর এই পেজের 'Open in ShieldGuard App' চাপুন অথবা ShieldGuard খুলে For remote control -> Child Mode সিলেক্ট করুন।"
+      : "✓ Invite link saved to clipboard. After APK install, tap 'Open in ShieldGuard App' above — or open ShieldGuard -> For remote control -> Child Mode.";
+    note.classList.add("visible");
+  }
+
   function setupInviteBanner() {
     const { code, pid } = parseInviteParams();
     const section = document.getElementById("invite-section");
@@ -173,6 +209,7 @@
       ? `guardian://pair?code=${encodeURIComponent(code)}&pid=${encodeURIComponent(pid)}`
       : `guardian://pair?code=${encodeURIComponent(code)}`;
     const fullInviteUrl = window.location.href;
+    activeInviteUrl = fullInviteUrl;
 
     card.classList.add("visible");
     const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -197,13 +234,21 @@
       btn.textContent = okLabel;
       setTimeout(() => { btn.textContent = original; }, 1800);
     } catch {
-      btn.textContent = text;
+      fallbackCopy(text);
+      btn.textContent = okLabel;
+      setTimeout(() => { btn.textContent = original; }, 1800);
     }
   }
 
   function wireDownloadLinks() {
     document.querySelectorAll("[data-apk-download]").forEach((el) => {
       el.setAttribute("href", APK_URL);
+      el.addEventListener("click", () => {
+        if (activeInviteUrl) {
+          tryCopyToClipboardSilently(activeInviteUrl);
+          showInviteStatusNote();
+        }
+      });
     });
     document.querySelectorAll("[data-repo-link]").forEach((el) => {
       el.setAttribute("href", REPO_URL);
@@ -337,8 +382,8 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    wireDownloadLinks();
     setupInviteBanner();
+    wireDownloadLinks();
     setupLanguageSwitcher();
     setupLightbox();
     applyStaticTranslations();

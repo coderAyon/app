@@ -254,6 +254,22 @@ img {
   font-size: 0.88rem;
 }
 
+.invite-status-note {
+  display: none;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: var(--emerald-soft);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.invite-status-note.visible {
+  display: block;
+}
+
 /* Hero Section */
 .hero {
   padding: 46px 0 38px;

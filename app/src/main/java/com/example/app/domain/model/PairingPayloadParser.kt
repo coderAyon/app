@@ -40,4 +40,14 @@ object PairingPayloadParser {
         if (rawText.isNullOrBlank()) return null
         return PID_PARAM_REGEX.find(rawText.trim())?.groupValues?.getOrNull(1)
     }
+
+    fun extractVerifiedInviteUrl(rawText: String?): String? {
+        if (rawText.isNullOrBlank()) return null
+        val trimmed = rawText.trim()
+        val hasTrustedPrefix = trimmed.startsWith(SCHEME_PREFIX, ignoreCase = true) ||
+            trimmed.startsWith(INVITE_URL_PREFIX, ignoreCase = true) ||
+            trimmed.startsWith("https://shieldguard.app/pair", ignoreCase = true)
+        if (!hasTrustedPrefix) return null
+        return if (extractPairingCode(trimmed) != null) trimmed else null
+    }
 }

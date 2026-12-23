@@ -51,8 +51,13 @@ object Formatters {
 
     fun formatCountdownMs(remainingMs: Long): String {
         val sec = (remainingMs.coerceAtLeast(0L) / 1_000L)
-        val min = sec / 60L
+        val hours = sec / 3_600L
+        val min = (sec % 3_600L) / 60L
         val remSec = sec % 60L
-        return String.format(Locale.US, "%02d:%02d", min, remSec)
+        return if (hours > 0L) {
+            String.format(Locale.US, "%dh %02dm", hours, min)
+        } else {
+            String.format(Locale.US, "%02d:%02d", min, remSec)
+        }
     }
 }
