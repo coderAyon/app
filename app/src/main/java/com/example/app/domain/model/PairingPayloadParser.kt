@@ -2,7 +2,7 @@ package com.example.app.domain.model
 
 object PairingPayloadParser {
     private const val SCHEME_PREFIX = "guardian://pair"
-    private const val INVITE_URL_PREFIX = "https://shieldguard.app/pair"
+    private const val INVITE_URL_PREFIX = "https://coderayon.github.io/app/pair"
     private val SIX_DIGITS_REGEX = Regex("""\b(\d{6})\b""")
     private val CODE_PARAM_REGEX = Regex("""[?&]code=(\d{6})(?=&|#|$)""", RegexOption.IGNORE_CASE)
     private val PID_PARAM_REGEX = Regex("""[?&]pid=([^&#\s]+)""", RegexOption.IGNORE_CASE)
@@ -27,7 +27,10 @@ object PairingPayloadParser {
             return compactDigits
         }
         CODE_PARAM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
-        if (URL_PREFIX_REGEX.containsMatchIn(trimmed) || trimmed.contains("shieldguard.app/pair", ignoreCase = true)) {
+        if (URL_PREFIX_REGEX.containsMatchIn(trimmed) ||
+            trimmed.contains("coderayon.github.io/app", ignoreCase = true) ||
+            trimmed.contains("shieldguard.app/pair", ignoreCase = true)
+        ) {
             return null
         }
         return SIX_DIGITS_REGEX.find(trimmed)?.groupValues?.getOrNull(1)

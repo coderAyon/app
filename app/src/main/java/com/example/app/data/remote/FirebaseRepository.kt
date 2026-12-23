@@ -1921,15 +1921,27 @@ class FirebaseRepository(
                             }
                         }
                         val currentCustom = if (canonicalTarget.isNotBlank()) customLimits[canonicalTarget] else null
-                        if (currentCustom != null) {
-                            customLimits[canonicalTarget] = (currentCustom + reqReels).coerceIn(1, 500)
-                            updates["perAppReelsLimits"] = customLimits
+                        val serverTotalWatched = (deviceSnap.getLong("dailyReelsCount") ?: 0L).toInt().coerceAtLeast(0)
+                        val rawPerAppCounts = deviceSnap.get("perAppReelsCount") as? Map<*, *>
+                        val appWatchedCount = if (canonicalTarget.isNotBlank() && rawPerAppCounts != null) {
+                            rawPerAppCounts.entries.maxOfOrNull { (k, v) ->
+                                val key = (k as? String)?.trim().orEmpty()
+                                if (key.isNotBlank() && SocialAppCatalog.canonicalPackageFor(key) == canonicalTarget) {
+                                    (v as? Number)?.toInt() ?: 0
+                                } else 0
+                            } ?: 0
                         } else {
-                            val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
-                            if (serverLimit > 0) {
-                                val newLimit = (serverLimit + reqReels).coerceIn(1, 500)
-                                updates["reelsLimit"] = newLimit
-                            }
+                            0
+                        }
+                        if (currentCustom != null) {
+                            val customBase = maxOf(currentCustom, appWatchedCount)
+                            customLimits[canonicalTarget] = (customBase + reqReels).coerceIn(1, 500)
+                            updates["perAppReelsLimits"] = customLimits
+                        }
+                        val serverLimit = (deviceSnap.getLong("reelsLimit") ?: currentReelsLimit.toLong()).toInt()
+                        if (serverLimit > 0 && (currentCustom == null || serverTotalWatched >= serverLimit)) {
+                            val globalBase = maxOf(serverLimit, serverTotalWatched)
+                            updates["reelsLimit"] = (globalBase + reqReels).coerceIn(1, 500)
                         }
                     }
                 }

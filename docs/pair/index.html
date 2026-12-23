@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShieldGuard · Child Device Invite & Setup Tour</title>
+  <meta name="description" content="Open your ShieldGuard parent pairing invite, download the Android APK, and follow the step-by-step Child setup guide." />
+  <link rel="icon" type="image/png" href="../assets/shieldguard-icon.png" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-asset-base="..">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="../">
+        <img src="../assets/shieldguard-icon.png" alt="ShieldGuard Logo" />
+        <span>ShieldGuard</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#setup-tour" data-en="Setup Tour" data-bn="সেটআপ গাইড">Setup Tour</a>
+        <a href="#faq" data-en="FAQ" data-bn="প্রশ্নোত্তর">FAQ</a>
+        <a data-repo-link href="#" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-toggle" role="group" aria-label="Language toggle">
+          <button type="button" class="lang-btn active" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="bn">বাংলা</button>
+        </div>
+        <a data-apk-download href="#" class="btn btn-primary btn-sm" data-en="Get APK" data-bn="APK ডাউনলোড">Get APK</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="container invite-section" id="invite-section">
+      <div class="invite-card" id="invite-card">
+        <div class="invite-header">
+          <div>
+            <span class="invite-pill" data-en="Parent Invite Link Detected" data-bn="প্যারেন্ট ইনভাইট লিংক পাওয়া গেছে">Parent Invite Link Detected</span>
+            <h1 style="margin:8px 0 4px;font-size:1.65rem;" data-en="Connect This Child Phone to Parent Console" data-bn="এই ফোনটি Parent Console-এর সাথে কানেক্ট করুন">Connect This Child Phone to Parent Console</h1>
+            <p class="invite-hint" data-en="First download & install ShieldGuard APK if not installed, then tap 'Open in ShieldGuard App' to bind automatically." data-bn="ফোনে অ্যাপ না থাকলে আগে নিচ থেকে APK ডাউনলোড করে ইনস্টল করুন, তারপর 'Open in ShieldGuard App' চাপলেই কোড অটো বসে যাবে।">First download &amp; install ShieldGuard APK if not installed, then tap &ldquo;Open in ShieldGuard App&rdquo; to bind automatically.</p>
+          </div>
+          <div class="invite-code-box">
+            <span style="font-size:0.78rem;color:#94a3b8;font-weight:700;" data-en="PAIRING CODE" data-bn="পেয়ারিং কোড">PAIRING CODE</span>
+            <span class="invite-code-digits" id="invite-code-display">000 000</span>
+          </div>
+        </div>
+        <div class="invite-actions">
+          <a id="open-in-app-btn" href="#" class="btn btn-emerald" data-en="Open in ShieldGuard App" data-bn="ShieldGuard অ্যাপে ওপেন করুন">Open in ShieldGuard App</a>
+          <a data-apk-download href="#" class="btn btn-primary" data-en="Download APK First" data-bn="আগে APK ডাউনলোড করুন">Download APK First</a>
+          <button type="button" id="copy-code-btn" class="btn btn-ghost btn-sm" data-en="Copy Code" data-bn="কোড কপি করুন">Copy Code</button>
+          <button type="button" id="copy-url-btn" class="btn btn-ghost btn-sm" data-en="Copy Invite URL" data-bn="লিংক কপি করুন">Copy Invite URL</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="badge" data-en="Child Onboarding · Android 8.0+" data-bn="Child অনবোর্ডিং · Android 8.0+">Child Onboarding · Android 8.0+</span>
+          <h1>
+            <span data-en="Install & Connect with " data-bn="ইনস্টল ও কানেক্ট করুন — ">Install &amp; Connect with </span>
+            <span class="gradient-text">ShieldGuard</span>
+          </h1>
+          <p class="hero-lead" data-en="Download the official ShieldGuard APK and follow the illustrated 6-step Child Setup Tour right below to link this phone safely." data-bn="এখান থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন এবং নিচের ৬ ধাপের ছবিসহ গাইড অনুসরণ করে Child ফোন কানেক্ট করুন।">Download the official ShieldGuard APK and follow the illustrated 6-step Child Setup Tour right below to link this phone safely.</p>
+          <div class="hero-cta">
+            <a data-apk-download href="#" class="btn btn-primary" data-en="Download ShieldGuard APK" data-bn="ShieldGuard APK ডাউনলোড করুন">Download ShieldGuard APK</a>
+            <a href="#setup-tour" class="btn btn-ghost" data-en="Step-by-Step Setup Tour ↓" data-bn="সেটআপ ট্যুর দেখুন ↓">Step-by-Step Setup Tour ↓</a>
+          </div>
+          <div class="apk-meta">
+            <span><strong data-en="File:" data-bn="ফাইল:">File:</strong> <code>ShieldGuard-latest.apk</code></span>
+            <span><strong data-en="Size:" data-bn="সাইজ:">Size:</strong> <code id="apk-size-badge">52.71 MB</code></span>
+            <span><strong data-en="SHA-256:" data-bn="SHA-256:">SHA-256:</strong> <code id="apk-sha-badge">40579c273861…fce174</code></span>
+          </div>
+        </div>
+        <aside class="install-card">
+          <div class="install-card-head">
+            <img src="../assets/shieldguard-icon.png" alt="ShieldGuard" />
+            <div>
+              <h3 style="margin:0;" data-en="How Invite Linking Works" data-bn="ইনভাইট লিংক কীভাবে কাজ করে">How Invite Linking Works</h3>
+              <span style="font-size:0.84rem;color:#94a3b8;" data-en="3 quick actions" data-bn="মাত্র ৩টি ধাপ">3 quick actions</span>
+            </div>
+          </div>
+          <ul class="install-checklist">
+            <li><span class="step-dot">1</span><span data-en="Download & install ShieldGuard APK from this page." data-bn="এই পেজ থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন।">Download &amp; install ShieldGuard APK from this page.</span></li>
+            <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' above (or paste this page URL in Child Mode)." data-bn="উপরের 'Open in ShieldGuard App' চাপুন বা অ্যাপে গিয়ে এই URL পেস্ট করুন।">Tap &lsquo;Open in ShieldGuard App&rsquo; above (or paste this page URL in Child Mode).</span></li>
+            <li><span class="step-dot">3</span><span data-en="Bind device & allow the 4 required permissions." data-bn="Bind চাপুন ও ৪টি প্রয়োজনীয় পারমিশন চালু করুন।">Bind device &amp; allow the 4 required permissions.</span></li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="setup-tour">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-en="Step-by-Step Child Device Setup Tour" data-bn="ছবি সহ Child Device কানেক্ট করার গাইডলাইন">Step-by-Step Child Device Setup Tour</h2>
+          <p data-en="Follow each screen below or tap any image to inspect closely." data-bn="প্রতিটি ধাপ নিচে দেখে নিন — যেকোনো ছবিতে ট্যাপ করলে বড় করে দেখা যাবে।">Follow each screen below or tap any image to inspect closely.</p>
+        </div>
+        <div class="tour-controls" id="tour-pills"></div>
+        <div class="tour-spotlight" id="tour-spotlight"></div>
+        <div class="steps-grid" id="steps-grid"></div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-en="Troubleshooting" data-bn="সাধারণ সমস্যার সমাধান">Troubleshooting</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary data-en="Accessibility switch disabled on Android 13+?" data-bn="Android 13+ এ Accessibility অন হচ্ছে না?">Accessibility switch disabled on Android 13+?</summary>
+            <p data-en="Open Settings -> Apps -> ShieldGuard -> top-right ⋮ menu -> Allow restricted settings, then return and enable ShieldGuard Accessibility." data-bn="Settings -> Apps -> ShieldGuard -> উপরের ⋮ মেনু -> Allow restricted settings অন করে আবার Accessibility অন করুন।">Open Settings &rarr; Apps &rarr; ShieldGuard &rarr; top-right &#8942; menu &rarr; Allow restricted settings, then return and enable ShieldGuard Accessibility.</p>
+          </details>
+          <details class="faq-item">
+            <summary data-en="Code expired?" data-bn="কোড এক্সপায়ার হলে কী করবেন?">Code expired?</summary>
+            <p data-en="Ask the parent to tap Regenerate in Pair Child Device and send the new invite link or 6-digit code." data-bn="Parent ফোন থেকে Pair Child Device-এ গিয়ে Regenerate চাপলে নতুন লিংক ও কোড পাবেন।">Ask the parent to tap Regenerate in Pair Child Device and send the new invite link or 6-digit code.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <span>ShieldGuard · Android Parental Control &amp; Study Focus System</span>
+    <span><a href="../" data-en="Home" data-bn="হোম">Home</a> · <a data-repo-link href="#" target="_blank" rel="noopener">GitHub</a></span>
+  </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <p class="lightbox-caption" id="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <script src="../assets/app.js"></script>
+</body>
+</html>

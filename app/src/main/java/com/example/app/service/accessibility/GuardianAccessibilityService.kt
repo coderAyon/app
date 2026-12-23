@@ -139,6 +139,7 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private var timeLimitWatchJob: Job? = null
     private var reelsPolicyWatchJob: Job? = null
+    private var foregroundWatchJob: Job? = null
     private var youtubeStudyPlaybackWatchJob: Job? = null
     private var personalUsageCounterJob: Job? = null
     private var personalUsageCounter: PersonalUsageCounter? = null
@@ -242,6 +243,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
         startAppTimeLimitWatch()
         startReelsPolicyWatch()
+        startForegroundEnforcementWatch()
         startYouTubeStudyPlaybackWatch()
         if (personalUsageCounterJob?.isActive != true) {
             val counter = PersonalUsageCounter(this, container)
@@ -346,33 +348,141 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 val totalCount = todayUsage?.dailyReelsCount ?: 0
                 val perAppMap = todayUsage?.perAppReelsMap().orEmpty()
-                withContext(Dispatchers.Main) {
-                    val targetPkg = currentForegroundPackage.ifBlank {
+                val targetPkg = withContext(Dispatchers.Main) {
+                    currentForegroundPackage.ifBlank {
                         refreshForegroundPackageFromWindows().orEmpty()
                     }
-                    if (targetPkg.isBlank() || !isReelsTrackingPackage(targetPkg)) return@withContext
-                    if (!isPackageInForegroundOrWindow(targetPkg)) return@withContext
-                    if (!policy.isReelsLimitExceededForApp(targetPkg, totalCount, perAppMap)) return@withContext
+                }
+                if (targetPkg.isBlank() || !isReelsTrackingPackage(targetPkg)) return@collectLatest
+                if (!withContext(Dispatchers.Main) { isPackageInForegroundOrWindow(targetPkg) }) return@collectLatest
+                val now = System.currentTimeMillis()
+                if (!policy.isReelsLimitExceededForApp(targetPkg, totalCount, perAppMap, now)) return@collectLatest
 
-                    val nowElapsed = SystemClock.elapsedRealtime()
-                    val confirmedShortForm = if (reelsDetector.isRecentlyInShortFormContext(targetPkg, nowElapsed)) {
-                        true
-                    } else {
-                        val root = runCatching { rootInActiveWindow }.getOrNull()
-                        try {
-                            val uiContext = extractReelsUiContext(targetPkg = targetPkg, root = root)
-                            reelsDetector.updateConfirmedContext(targetPkg, uiContext, nowElapsed)
-                        } finally {
-                            if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                @Suppress("DEPRECATION")
-                                runCatching { root.recycle() }
-                            }
-                        }
-                    }
-                    if (confirmedShortForm) {
-                        val effectiveLimit = policy.effectiveReelsLimitForPackage(targetPkg)
-                        val effectiveCount = policy.currentReelsCountForApp(targetPkg, totalCount, perAppMap)
-                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, targetPkg)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (confirmShortFormScreen(targetPkg, nowElapsed)) {
+                    val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                        targetPkg,
+                        totalCount,
+                        perAppMap,
+                        now
+                    )
+                    enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, targetPkg)
+                }
+            }
+        }
+    }
+
+    private suspend fun confirmShortFormScreen(targetPkg: String, nowElapsed: Long): Boolean {
+        if (reelsDetector.isRecentlyInShortFormContext(targetPkg, nowElapsed)) return true
+        return withContext(Dispatchers.Main) {
+            if (!isPackageInForegroundOrWindow(targetPkg)) return@withContext false
+            val root = runCatching { rootInActiveWindow }.getOrNull()
+            try {
+                val uiContext = extractReelsUiContext(targetPkg = targetPkg, root = root)
+                reelsDetector.updateConfirmedContext(targetPkg, uiContext, nowElapsed)
+            } finally {
+                if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                }
+            }
+        }
+    }
+
+    private fun showAppBlockedOverlay(
+        policy: com.example.app.domain.model.ChildDevicePolicy,
+        pkg: String,
+        canonicalPkg: String,
+        appName: String,
+        studyModeActive: Boolean
+    ) {
+        val lockMgr = container.policyEnforcementCoordinator.overlayLockManager
+        mainHandler.post {
+            if (!isPackageInForegroundOrWindow(pkg)) return@post
+            val alreadyShowingThisBlock = lockMgr.isShowing() &&
+                lockMgr.currentMode() == com.example.app.service.monitor.LockOverlayMode.APP_BLOCKED &&
+                lockMgr.currentTargetKey() == canonicalPkg
+            if (alreadyShowingThisBlock) return@post
+            stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
+            lockMgr.showAppBlocked(
+                appName = appName,
+                targetPackage = canonicalPkg,
+                studyModeActive = studyModeActive,
+                onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
+                onRequestBonusReels = { customAmount, customReason ->
+                    container.policyEnforcementCoordinator.requestCustomExtension(
+                        childDeviceId = policy.childDeviceId,
+                        requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
+                        requestedReels = 0,
+                        requestedMinutes = customAmount,
+                        reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
+                        targetPackage = pkg
+                    )
+                },
+                onParentOverride = {
+                    container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                }
+            )
+        }
+    }
+
+    private fun startForegroundEnforcementWatch() {
+        foregroundWatchJob?.cancel()
+        foregroundWatchJob = serviceScope.launch {
+            val prefs = container.preferences
+            val power = getSystemService(PowerManager::class.java)
+            val keyguard = getSystemService(KeyguardManager::class.java)
+            while (true) {
+                delay(1_500L)
+                if (power?.isInteractive == false || keyguard?.isKeyguardLocked == true) continue
+                val lockMgr = container.policyEnforcementCoordinator.overlayLockManager
+                if (lockMgr.isMandatoryLockActive() || prefs.isContentOverrideActive()) continue
+                val snapshot = loadActiveLocalPolicySnapshot() ?: continue
+                val fgPkg = withContext(Dispatchers.Main) {
+                    currentForegroundPackage.ifBlank { refreshForegroundPackageFromWindows().orEmpty() }
+                }
+                if (fgPkg.isBlank() ||
+                    fgPkg == packageName ||
+                    AntiTamperDetector.isLauncherPackage(fgPkg) ||
+                    AntiTamperDetector.isTamperSurfacePackage(fgPkg)
+                ) {
+                    continue
+                }
+                val policy = snapshot.policy
+                val now = System.currentTimeMillis()
+                val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
+                if (policy.isAnyDeviceLockActive(now, scheduleState.isBedtimeLocked)) {
+                    container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
+                    continue
+                }
+                val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
+                val canonicalPkg = SocialAppCatalog.canonicalPackageFor(fgPkg)
+                if (fgPkg in blockedSet || canonicalPkg in blockedSet) {
+                    val appName = container.usageStatsCollector.resolveAppLabel(fgPkg)
+                    showAppBlockedOverlay(
+                        policy = policy,
+                        pkg = fgPkg,
+                        canonicalPkg = canonicalPkg,
+                        appName = appName,
+                        studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
+                    )
+                    continue
+                }
+                if (enforceExceededTimeLimitIfNeeded(policy, fgPkg, now)) continue
+                if (isReelsTrackingPackage(fgPkg)) {
+                    val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
+                    val totalCount = today?.dailyReelsCount ?: 0
+                    val perAppMap = today?.perAppReelsMap().orEmpty()
+                    if (policy.isReelsLimitExceededForApp(fgPkg, totalCount, perAppMap, now) &&
+                        confirmShortFormScreen(fgPkg, SystemClock.elapsedRealtime())
+                    ) {
+                        val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                            fgPkg,
+                            totalCount,
+                            perAppMap,
+                            now
+                        )
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, fgPkg)
                     }
                 }
             }
@@ -681,14 +791,16 @@ class GuardianAccessibilityService : AccessibilityService() {
                         val lockMgr = container.policyEnforcementCoordinator.overlayLockManager
                         val activeMode = lockMgr.currentMode()
                         val canonicalEventPkg = SocialAppCatalog.canonicalPackageFor(eventPkg)
+                        val lockedTargetPackage = lockMgr.currentTargetKey().substringBefore(':')
                         val shouldDismissStaleOverlay = when (activeMode) {
                             com.example.app.service.monitor.LockOverlayMode.APP_BLOCKED,
                             com.example.app.service.monitor.LockOverlayMode.APP_TIME_LIMIT_REACHED ->
-                                lockMgr.currentTargetKey().isNotBlank() && lockMgr.currentTargetKey() != canonicalEventPkg
+                                lockedTargetPackage.isNotBlank() && lockedTargetPackage != canonicalEventPkg
                             com.example.app.service.monitor.LockOverlayMode.BROWSER_BLOCKED ->
                                 !BrowserGuardDetector.isBrowserOrSearchPackage(eventPkg)
                             com.example.app.service.monitor.LockOverlayMode.REELS_LIMIT_REACHED ->
-                                !isReelsTrackingPackage(eventPkg)
+                                !isReelsTrackingPackage(eventPkg) ||
+                                    (lockedTargetPackage.contains('.') && lockedTargetPackage != canonicalEventPkg)
                             else -> false
                         }
                         if (shouldDismissStaleOverlay) {
@@ -1095,7 +1207,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         return matches(activePkg)
     }
 
-    private fun scheduleDelayedReelsRescan(pkg: String, delayMs: Long) {
+    private fun scheduleDelayedReelsRescan(pkg: String, delayMs: Long, remainingPasses: Int = 2) {
         if (pkg.isBlank() || !isReelsTrackingPackage(pkg)) return
         pendingReelsRescanRunnable?.let { mainHandler.removeCallbacks(it) }
         val task = Runnable {
@@ -1124,6 +1236,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             ) || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
             if (inShortForm) {
                 checkReelsLimitReachedAsync(pkg)
+            } else if (remainingPasses > 1) {
+                scheduleDelayedReelsRescan(pkg, 600L, remainingPasses - 1)
             }
         }
         pendingReelsRescanRunnable = task
@@ -1182,30 +1296,13 @@ class GuardianAccessibilityService : AccessibilityService() {
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
             if ((pkg in blockedSet || canonicalPkg in blockedSet) && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
-                mainHandler.post {
-                    if (!isPackageInForegroundOrWindow(pkg)) return@post
-                    if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
-                    stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
-                    container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
-                        appName = appName,
-                        targetPackage = canonicalPkg,
-                        studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
-                        onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
-                        onRequestBonusReels = { customAmount, customReason ->
-                            container.policyEnforcementCoordinator.requestCustomExtension(
-                                childDeviceId = policy.childDeviceId,
-                                requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
-                                requestedReels = 0,
-                                requestedMinutes = customAmount,
-                                reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
-                                targetPackage = pkg
-                            )
-                        },
-                        onParentOverride = {
-                            container.policyEnforcementCoordinator.grantShortOverrideBypass()
-                        }
-                    )
-                }
+                showAppBlockedOverlay(
+                    policy = policy,
+                    pkg = pkg,
+                    canonicalPkg = canonicalPkg,
+                    appName = appName,
+                    studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
+                )
                 return@launch
             }
 
@@ -1220,14 +1317,19 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
 
             if (isReelsTrackingPackage(pkg) && !container.preferences.isContentOverrideActive()) {
-                val inShortForm = reelsDetector.updateConfirmedContext(
+                val confirmedNow = reelsDetector.updateConfirmedContext(
                     packageName = pkg,
                     uiContext = reelsUiContext,
                     nowElapsedMs = nowElapsed
                 )
-                if (inShortForm && policy.isReelsLimitExceededForApp(pkg, currentReels, perAppCounts)) {
-                    val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
-                    val effectiveCount = policy.currentReelsCountForApp(pkg, currentReels, perAppCounts)
+                val inShortForm = confirmedNow || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
+                if (inShortForm && policy.isReelsLimitExceededForApp(pkg, currentReels, perAppCounts, now)) {
+                    val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                        pkg,
+                        currentReels,
+                        perAppCounts,
+                        now
+                    )
                     enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
                     return@launch
                 }
@@ -2311,52 +2413,43 @@ class GuardianAccessibilityService : AccessibilityService() {
             val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
             if ((pkg in blockedSet || canonicalPkg in blockedSet) && !container.preferences.isContentOverrideActive()) {
                 val appName = container.usageStatsCollector.resolveAppLabel(pkg)
-                mainHandler.post {
-                    if (!isPackageInForegroundOrWindow(pkg)) return@post
-                    if (container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return@post
-                    stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
-                    container.policyEnforcementCoordinator.overlayLockManager.showAppBlocked(
-                        appName = appName,
-                        targetPackage = canonicalPkg,
-                        studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive,
-                        onReturnHome = { stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false) },
-                        onRequestBonusReels = { customAmount, customReason ->
-                            container.policyEnforcementCoordinator.requestCustomExtension(
-                                childDeviceId = policy.childDeviceId,
-                                requestType = com.example.app.domain.model.BonusRequestType.APP_ACCESS_MINUTES,
-                                requestedReels = 0,
-                                requestedMinutes = customAmount,
-                                reason = customReason.ifBlank { "Requested +$customAmount min access to $appName" },
-                                targetPackage = pkg
-                            )
-                        },
-                        onParentOverride = {
-                            container.policyEnforcementCoordinator.grantShortOverrideBypass()
-                        }
-                    )
-                }
+                showAppBlockedOverlay(
+                    policy = policy,
+                    pkg = pkg,
+                    canonicalPkg = canonicalPkg,
+                    appName = appName,
+                    studyModeActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
+                )
                 return@launch
             }
             if (!AntiTamperDetector.isSettingsOrInstallerPackage(pkg) &&
                 !AntiTamperDetector.isPlayStorePackage(pkg)
             ) {
                 if (enforceExceededTimeLimitIfNeeded(policy, pkg, now)) return@launch
-                val inShortFormContext = isReelsTrackingPackage(pkg) &&
-                    reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime())
+                val trackingReels = isReelsTrackingPackage(pkg)
+                val today = if (trackingReels) snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now)) else null
+                val totalReels = today?.dailyReelsCount ?: 0
+                val perAppMap = today?.perAppReelsMap().orEmpty()
+                val reelsExceeded = trackingReels &&
+                    !container.preferences.isContentOverrideActive() &&
+                    policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap, now)
+                val inShortFormContext = trackingReels && (
+                    reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime()) ||
+                        (reelsExceeded && confirmShortFormScreen(pkg, SystemClock.elapsedRealtime()))
+                    )
                 val isPureShortForm = SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS
                 if ((inShortFormContext || isPureShortForm) &&
                     !container.preferences.isContentOverrideActive()
                 ) {
-                    if (inShortFormContext) {
-                        val today = snapshot.usageDao.getByDate(AppPreferences.todayDateKey(now))
-                        val totalReels = today?.dailyReelsCount ?: 0
-                        val perAppMap = today?.perAppReelsMap().orEmpty()
-                        if (policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap)) {
-                            val effectiveLimit = policy.effectiveReelsLimitForPackage(pkg)
-                            val effectiveCount = policy.currentReelsCountForApp(pkg, totalReels, perAppMap)
-                            enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
-                            return@launch
-                        }
+                    if (inShortFormContext && reelsExceeded) {
+                        val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                            pkg,
+                            totalReels,
+                            perAppMap,
+                            now
+                        )
+                        enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
+                        return@launch
                     }
                     val activeSalah = policy.activeSalahPause(now)
                     if (activeSalah != null) {
@@ -2367,6 +2460,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                         enforceMindfulBreak(policy.mindfulBreakUntilMs)
                         return@launch
                     }
+                } else if (reelsExceeded) {
+                    mainHandler.post { scheduleDelayedReelsRescan(pkg, 300L) }
                 } else if (!container.preferences.isContentOverrideActive() &&
                     container.usageStatsCollector.isInstalledGame(pkg)
                 ) {
@@ -3052,9 +3147,13 @@ class GuardianAccessibilityService : AccessibilityService() {
             val totalCount = today?.dailyReelsCount ?: 0
             val perAppMap = today?.perAppReelsMap().orEmpty()
             val checkPkg = sourcePkg.ifBlank { currentForegroundPackage }
-            if (policy.isReelsLimitExceededForApp(checkPkg, totalCount, perAppMap)) {
-                val effectiveLimit = policy.effectiveReelsLimitForPackage(checkPkg)
-                val effectiveCount = policy.currentReelsCountForApp(checkPkg, totalCount, perAppMap)
+            if (policy.isReelsLimitExceededForApp(checkPkg, totalCount, perAppMap, now)) {
+                val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                    checkPkg,
+                    totalCount,
+                    perAppMap,
+                    now
+                )
                 enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, checkPkg)
                 return@launch
             }
@@ -3105,13 +3204,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val overrideActive = prefs.isContentOverrideActive()
                 if (policy != null && !overrideActive && existingUsage != null) {
                     val prevPerApp = existingUsage.perAppReelsMap()
-                    if (policy.isReelsLimitExceededForApp(canonicalPkg, existingUsage.dailyReelsCount, prevPerApp)) {
-                        val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
-                        val effectiveCount = policy.currentReelsCountForApp(
+                    if (policy.isReelsLimitExceededForApp(canonicalPkg, existingUsage.dailyReelsCount, prevPerApp, now)) {
+                        val (effectiveLimit, rawCount) = policy.resolvedReelsLimitAndCount(
                             canonicalPkg,
                             existingUsage.dailyReelsCount,
-                            prevPerApp
-                        ).coerceAtMost(effectiveLimit.coerceAtLeast(1))
+                            prevPerApp,
+                            now
+                        )
+                        val effectiveCount = rawCount.coerceAtMost(effectiveLimit.coerceAtLeast(1))
                         enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, canonicalPkg)
                         return@withLock
                     }
@@ -3128,9 +3228,13 @@ class GuardianAccessibilityService : AccessibilityService() {
 
                 if (policy != null && !overrideActive) {
                     val perAppMap = updated.perAppReelsMap()
-                    val exceeded = policy.isReelsLimitExceededForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
-                    val effectiveLimit = policy.effectiveReelsLimitForPackage(canonicalPkg)
-                    val effectiveCount = policy.currentReelsCountForApp(canonicalPkg, updated.dailyReelsCount, perAppMap)
+                    val exceeded = policy.isReelsLimitExceededForApp(canonicalPkg, updated.dailyReelsCount, perAppMap, now)
+                    val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
+                        canonicalPkg,
+                        updated.dailyReelsCount,
+                        perAppMap,
+                        now
+                    )
                     val appLabel = container.usageStatsCollector.resolveAppLabel(canonicalPkg)
 
                     if (exceeded) {
@@ -3467,8 +3571,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                         explicitPkg.isNotBlank() &&
                         !container.policyEnforcementCoordinator.overlayLockManager.isShowing()
                     ) {
-                        val effLimit = policy.effectiveReelsLimitForPackage(offendingPkg)
-                        val effCount = policy.currentReelsCountForApp(offendingPkg, totalReels, perAppMap)
+                        val (effLimit, effCount) = policy.resolvedReelsLimitAndCount(
+                            offendingPkg,
+                            totalReels,
+                            perAppMap,
+                            now
+                        )
                         enforceReelsLimitExceeded(policy.childDeviceId, effLimit, effCount, offendingPkg)
                     }
                 }
@@ -4285,6 +4393,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         pendingYouTubeStudyRescanRunnable = null
         timeLimitWatchJob?.cancel()
         reelsPolicyWatchJob?.cancel()
+        foregroundWatchJob?.cancel()
         youtubeStudyPlaybackWatchJob?.cancel()
         personalUsageCounterJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)

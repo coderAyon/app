@@ -215,15 +215,34 @@ data class ChildDevicePolicy(
         return DailyAppTimeLimit(minutes, perAppTempUnlockUntilMs[canonical] ?: 0L)
     }
 
+    fun resolvedReelsLimitAndCount(
+        packageName: String,
+        totalDailyReels: Int = 0,
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<Int, Int> {
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return 0 to 0
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        val customBase = customReelsLimitForPackage(canonical)
+        val effectiveCustom = customBase?.let { effectiveExamAdjustedReelsLimit(it, nowMs) }
+        val effectiveGlobal = if (hasGlobalReelsLimit()) effectiveExamAdjustedReelsLimit(reelsLimit, nowMs) else null
+        val appCount = perAppReelsCount[canonical] ?: 0
+        val customExceeded = effectiveCustom != null && appCount >= effectiveCustom
+        val globalExceeded = effectiveGlobal != null && totalDailyReels >= effectiveGlobal
+        return when {
+            effectiveCustom != null && (customExceeded || !globalExceeded) -> effectiveCustom to appCount
+            effectiveGlobal != null -> effectiveGlobal to totalDailyReels
+            effectiveCustom != null -> effectiveCustom to appCount
+            else -> 0 to 0
+        }
+    }
+
     fun effectiveReelsLimitForPackage(
         packageName: String,
-        nowMs: Long = System.currentTimeMillis()
-    ): Int {
-        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return 0
-        val base = customReelsLimitForPackage(packageName)
-            ?: if (hasGlobalReelsLimit()) reelsLimit.coerceIn(1, 500) else 0
-        return effectiveExamAdjustedReelsLimit(base, nowMs)
-    }
+        nowMs: Long = System.currentTimeMillis(),
+        totalDailyReels: Int = 0,
+        perAppReelsCount: Map<String, Int> = emptyMap()
+    ): Int = resolvedReelsLimitAndCount(packageName, totalDailyReels, perAppReelsCount, nowMs).first
 
     fun isReelsLimitExceededForApp(
         packageName: String,
@@ -234,11 +253,9 @@ data class ChildDevicePolicy(
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         val customLimit = customReelsLimitForPackage(canonical)
-        return if (customLimit != null) {
+        val customExceeded = customLimit != null &&
             (perAppReelsCount[canonical] ?: 0) >= effectiveExamAdjustedReelsLimit(customLimit, nowMs)
-        } else {
-            isGlobalReelsLimitExceeded(totalDailyReels, nowMs)
-        }
+        return customExceeded || isGlobalReelsLimitExceeded(totalDailyReels, nowMs)
     }
 
     fun isAnyReelsLimitExceeded(
@@ -266,15 +283,9 @@ data class ChildDevicePolicy(
     fun currentReelsCountForApp(
         packageName: String,
         totalDailyReels: Int,
-        perAppReelsCount: Map<String, Int> = emptyMap()
-    ): Int {
-        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
-        return if (customReelsLimitForPackage(canonical) != null) {
-            perAppReelsCount[canonical] ?: 0
-        } else {
-            totalDailyReels
-        }
-    }
+        perAppReelsCount: Map<String, Int> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = resolvedReelsLimitAndCount(packageName, totalDailyReels, perAppReelsCount, nowMs).second
     fun isEffectiveProtectionOn(): Boolean = childSetupComplete && protectionEnabled
 
     fun effectiveHideAppMode(): HideAppMode {

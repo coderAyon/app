@@ -395,12 +395,16 @@ class PinAndPolicyDomainTest {
     @Test
     fun `pairing parser builds and extracts HTTPS invite URL and rejects invalid URL codes`() {
         val url = PairingPayloadParser.buildInviteUrl("482910", "parent_uid_99")
-        assertTrue(url.startsWith("https://shieldguard.app/pair?"))
+        assertTrue(url.startsWith("https://coderayon.github.io/app/pair?"))
         assertEquals("482910", PairingPayloadParser.extractPairingCode(url))
         assertEquals("parent_uid_99", PairingPayloadParser.extractParentId(url))
         assertEquals("482910", PairingPayloadParser.extractPairingCode("482 910"))
-        assertNull(PairingPayloadParser.extractPairingCode("https://shieldguard.app/pair?code=1234567"))
-        assertNull(PairingPayloadParser.extractPairingCode("https://shieldguard.app/pair?pid=123456"))
+        assertEquals(
+            "482910",
+            PairingPayloadParser.extractPairingCode("https://shieldguard.app/pair?code=482910&pid=legacy_parent")
+        )
+        assertNull(PairingPayloadParser.extractPairingCode("https://coderayon.github.io/app/pair?code=1234567"))
+        assertNull(PairingPayloadParser.extractPairingCode("https://coderayon.github.io/app/pair?pid=123456"))
     }
 
     @Test

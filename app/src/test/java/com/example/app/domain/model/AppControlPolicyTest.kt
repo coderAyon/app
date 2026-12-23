@@ -176,4 +176,38 @@ class AppControlPolicyTest {
         assertTrue(timeLimit.remainingMs(6 * 60_000L) <= 0L)
         assertTrue(timeLimit.appliesAt(System.currentTimeMillis()))
     }
+
+    @Test
+    fun globalReelsLimitAndLongVideoTimeLimitBothEnforceAlongsideCustomReelsCaps() {
+        val yt = "com.google.android.youtube"
+        val fb = "com.facebook.katana"
+        val policy = ChildDevicePolicy(
+            childDeviceId = "c1",
+            parentId = "p1",
+            reelsLimit = 10,
+            perAppReelsLimits = mapOf(yt to 5),
+            perAppTimeLimitsMinutes = mapOf(yt to 15, fb to 20)
+        )
+
+        // Custom YouTube cap exceeded even though global total is still below 10
+        val countsCustomHit = mapOf(yt to 5, fb to 2)
+        assertTrue(policy.isReelsLimitExceededForApp(yt, 7, countsCustomHit))
+        assertEquals(5 to 5, policy.resolvedReelsLimitAndCount(yt, 7, countsCustomHit))
+        assertFalse(policy.isReelsLimitExceededForApp(fb, 7, countsCustomHit))
+
+        // Global cap 10 exceeded must lock YouTube even when YouTube's custom count is only 2/5
+        val countsGlobalHit = mapOf(yt to 2, fb to 8)
+        assertTrue(policy.isReelsLimitExceededForApp(yt, 10, countsGlobalHit))
+        assertEquals(10 to 10, policy.resolvedReelsLimitAndCount(yt, 10, countsGlobalHit))
+        assertTrue(policy.isReelsLimitExceededForApp(fb, 10, countsGlobalHit))
+        assertEquals(10 to 10, policy.resolvedReelsLimitAndCount(fb, 10, countsGlobalHit))
+
+        // Long Video / daily watch time limits work independently on YouTube and Facebook
+        val ytTime = requireNotNull(policy.dailyAppTimeLimit(yt))
+        val fbTime = requireNotNull(policy.dailyAppTimeLimit(fb))
+        assertEquals(15, ytTime.minutes)
+        assertEquals(20, fbTime.minutes)
+        assertTrue(ytTime.remainingMs(15 * 60_000L) <= 0L)
+        assertTrue(fbTime.remainingMs(19 * 60_000L) > 0L)
+    }
 }

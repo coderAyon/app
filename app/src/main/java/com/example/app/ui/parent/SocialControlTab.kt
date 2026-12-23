@@ -170,14 +170,27 @@ fun SocialControlTab(
             game || pkg in socialPackages || pkg in timeLimitedPackages || pkg in reelsLimitedPackages
         }
     }
-    val limits = remember(rows, policy.perAppReelsLimits, policy.perAppTimeLimitsMinutes) {
+    val reelsLimits = remember(rows, policy.perAppReelsLimits) {
         buildMap {
             for (app in rows) {
+                if (!app.countsReels) continue
                 val pkg = app.packageName
-                val limit = if (app.countsReels) policy.customReelsLimitForPackage(pkg) else policy.timeLimitForPackage(pkg)
+                val limit = policy.customReelsLimitForPackage(pkg)
                 if (limit != null) put(pkg, limit)
             }
         }
+    }
+    val timeLimits = remember(rows, policy.perAppTimeLimitsMinutes) {
+        buildMap {
+            for (app in rows) {
+                val pkg = app.packageName
+                val limit = policy.timeLimitForPackage(pkg)
+                if (limit != null) put(pkg, limit)
+            }
+        }
+    }
+    val globalReelsExceeded = remember(policy.reelsLimit, policy.examModeEnabled, policy.examDateMs, policy.protectionEnabled, policy.childSetupComplete, child.dailyReelsCount) {
+        policy.isGlobalReelsLimitExceeded(child.dailyReelsCount)
     }
     val games = remember(rows) { rows.filter(AppControlRow::isGame) }
     val regular = remember(rows, socialPackages) {
@@ -186,8 +199,11 @@ fun SocialControlTab(
             else app
         }
     }
-    val otherLimits = remember(rows, socialPackages, limits) {
-        rows.filter { !it.isGame && it.packageName !in socialPackages && it.packageName in limits }
+    val otherLimits = remember(rows, socialPackages, reelsLimits, timeLimits) {
+        rows.filter {
+            !it.isGame && it.packageName !in socialPackages &&
+                (it.packageName in reelsLimits || it.packageName in timeLimits)
+        }
     }
     val popular = remember(regular) {
         val byPackage = regular.associateBy(AppControlRow::packageName)
@@ -212,7 +228,9 @@ fun SocialControlTab(
             syncedIcon = child.installedAppIcons[pkg],
             usage = child.socialAppUsageMs[pkg] ?: 0L,
             count = child.perAppReelsCount[pkg] ?: 0,
-            limit = limits[pkg],
+            reelsLimit = reelsLimits[pkg],
+            timeLimit = timeLimits[pkg],
+            globalReelsExceeded = app.countsReels && globalReelsExceeded,
             explicitlyLocked = pkg in blockedPackages,
             studyLocked = pkg in studyBlockedPackages,
             onEdit = { onEditApp(pkg) },
@@ -322,16 +340,24 @@ fun SocialControlTab(
     val editing = editingPackage?.let { pkg -> rows.firstOrNull { it.packageName == pkg } }
     if (editing != null) {
         val pkg = editing.packageName
-        val initialValue = limits[pkg] ?: if (editing.countsReels) {
-            preferences.getCustomReelsDraftLimits(policy.childDeviceId)[pkg]
+        val savedReelsLimit = reelsLimits[pkg]
+        val draftReelsLimit = if (editing.countsReels) {
+            savedReelsLimit ?: preferences.getCustomReelsDraftLimits(policy.childDeviceId)[pkg]
         } else null
-        val currentUsage = if (editing.countsReels) "${child.perAppReelsCount[pkg] ?: 0} Reels today" else
-            "${Formatters.formatDurationMs(child.socialAppUsageMs[pkg] ?: 0L)} used today"
+        val savedTimeLimit = timeLimits[pkg]
+        val usageStr = Formatters.formatDurationMs(child.socialAppUsageMs[pkg] ?: 0L)
+        val currentUsage = if (editing.countsReels) {
+            "${child.perAppReelsCount[pkg] ?: 0} Reels · $usageStr today"
+        } else {
+            "$usageStr used today"
+        }
         AppLimitSheet(
             app = editing,
             syncedIcon = child.installedAppIcons[pkg],
             currentUsage = currentUsage,
-            initialValue = initialValue,
+            savedReelsLimit = savedReelsLimit,
+            initialReelsLimit = draftReelsLimit,
+            savedTimeLimit = savedTimeLimit,
             globalLimit = policy.reelsLimit.takeIf { editing.countsReels && policy.hasGlobalReelsLimit() },
             isAppLocked = pkg in blockedPackages,
             onToggleAppLock = { locked ->
@@ -339,15 +365,14 @@ fun SocialControlTab(
                 onToggleAppLock(pkg, locked)
             },
             onDismiss = { editingPackage = null },
-            onSave = { value ->
-                editingPackage = null
-                if (editing.countsReels) {
-                    preferences.setCustomReelsDraftLimit(policy.childDeviceId, pkg, value)
-                    onSetAppReelsLimit(pkg, value)
-                } else {
-                    onSetAppTimeLimit(pkg, value)
-                }
-            }
+            onSaveReels = { value ->
+                preferences.setCustomReelsDraftLimit(policy.childDeviceId, pkg, value)
+                onSetAppReelsLimit(pkg, value)
+            },
+            onSaveTime = { value ->
+                onSetAppTimeLimit(pkg, value)
+            },
+            onCloseSheet = { editingPackage = null }
         )
     } else if (group != null) {
         val groupApps = if (group == AppGroup.GAMES) games else otherLimits
@@ -430,33 +455,47 @@ private fun AppControlCard(
     syncedIcon: String?,
     usage: Long,
     count: Int,
-    limit: Int?,
+    reelsLimit: Int?,
+    timeLimit: Int?,
+    globalReelsExceeded: Boolean,
     explicitlyLocked: Boolean,
     studyLocked: Boolean,
     onEdit: () -> Unit,
     onLock: ((Boolean) -> Unit)?
 ) {
-    val reached = if (app.countsReels) limit != null && count >= limit else limit != null && usage >= limit * 60_000L
+    val usedMin = (usage / 60_000L).toInt()
+    val customReelsReached = app.countsReels && reelsLimit != null && count >= reelsLimit
+    val reelsReached = customReelsReached || (app.countsReels && globalReelsExceeded)
+    val timeReached = timeLimit != null && usage >= timeLimit * 60_000L
+    val reached = reelsReached || timeReached
     val limitText = when {
         explicitlyLocked -> "App locked"
         studyLocked -> "Paused by Study Mode"
-        app.countsReels && limit != null -> "$count / $limit Reels"
-        app.countsReels -> "$count Reels today"
-        limit != null -> "Daily limit · $limit min"
+        app.countsReels -> {
+            val parts = buildList {
+                when {
+                    reelsLimit != null -> add("$count / $reelsLimit Reels")
+                    globalReelsExceeded -> add("$count Reels today · Global cap hit")
+                    else -> add("$count Reels today")
+                }
+                if (timeLimit != null) {
+                    add("Long videos · ${usedMin}m / ${timeLimit}m")
+                }
+            }
+            parts.joinToString(" · ")
+        }
+        timeLimit != null -> "Daily limit · $timeLimit min"
         else -> null
     }
     val rightBadgeText = when {
         explicitlyLocked -> "Locked"
         studyLocked -> "Study Lock"
-        app.countsReels && limit != null -> {
-            val remaining = (limit - count).coerceAtLeast(0)
-            if (reached) "0 left · Hit" else "$remaining left"
-        }
-        !app.countsReels && limit != null -> {
-            val usedMin = (usage / 60_000L).toInt()
-            val leftMin = (limit - usedMin).coerceAtLeast(0)
-            if (reached) "0m left" else "${leftMin}m left"
-        }
+        timeReached && app.countsReels -> "Long Hit"
+        timeReached -> "0m left"
+        customReelsReached -> "0 left · Hit"
+        app.countsReels && globalReelsExceeded -> "Cap hit"
+        app.countsReels && reelsLimit != null -> "${(reelsLimit - count).coerceAtLeast(0)} left"
+        timeLimit != null -> "${(timeLimit - usedMin).coerceAtLeast(0)}m left"
         else -> null
     }
     val hasActiveRule = rightBadgeText != null
@@ -475,7 +514,7 @@ private fun AppControlCard(
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .clickable(onClickLabel = if (app.countsReels) "Edit Reels limit" else "Edit time limit", onClick = onEdit)
+                    .clickable(onClickLabel = if (app.countsReels) "Edit Reels & Long video limits" else "Edit time limit", onClick = onEdit)
                     .heightIn(min = 58.dp).padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -521,28 +560,65 @@ private fun AppControlCard(
     }
 }
 
+private enum class LimitTargetTab(val label: String) {
+    REELS("Reels & Shorts"),
+    LONG_VIDEOS("Long Videos")
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AppLimitSheet(
     app: AppControlRow,
     syncedIcon: String?,
     currentUsage: String,
-    initialValue: Int?,
+    savedReelsLimit: Int?,
+    initialReelsLimit: Int?,
+    savedTimeLimit: Int?,
     globalLimit: Int?,
     isAppLocked: Boolean = false,
     onToggleAppLock: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
-    onSave: (Int?) -> Unit
+    onSaveReels: (Int?) -> Unit,
+    onSaveTime: (Int?) -> Unit,
+    onCloseSheet: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val maximum = if (app.countsReels) 500 else 1440
-    val sliderCap = if (app.countsReels) 200 else 240
-    val unit = if (app.countsReels) "Reels" else "Minutes"
-    val shortUnit = if (app.countsReels) "Reels" else "min"
-    var input by rememberSaveable(app.packageName) { mutableStateOf(initialValue?.toString().orEmpty()) }
-    val value = input.toIntOrNull()?.takeIf { it in 1..maximum }
-    val presets = if (app.countsReels) listOf(15, 30, 50, 100) else listOf(15, 30, 60, 120)
+    var selectedTab by rememberSaveable(app.packageName) {
+        mutableStateOf(
+            if (app.countsReels && savedReelsLimit == null && savedTimeLimit != null) {
+                LimitTargetTab.LONG_VIDEOS
+            } else if (app.countsReels) {
+                LimitTargetTab.REELS
+            } else {
+                LimitTargetTab.LONG_VIDEOS
+            }
+        )
+    }
+    var reelsInput by rememberSaveable(app.packageName) {
+        mutableStateOf(initialReelsLimit?.toString().orEmpty())
+    }
+    var timeInput by rememberSaveable(app.packageName) {
+        mutableStateOf(savedTimeLimit?.toString().orEmpty())
+    }
+    var reelsEdited by rememberSaveable(app.packageName) { mutableStateOf(false) }
+    var timeEdited by rememberSaveable(app.packageName) { mutableStateOf(false) }
+
+    val isReelsMode = app.countsReels && selectedTab == LimitTargetTab.REELS
+    val maximum = if (isReelsMode) 500 else 1440
+    val sliderCap = if (isReelsMode) 200 else 240
+    val unit = if (isReelsMode) "Reels" else "Minutes"
+    val shortUnit = if (isReelsMode) "Reels" else "min"
+    val presets = if (isReelsMode) listOf(5, 15, 30, 50, 100) else listOf(5, 15, 30, 60, 120)
+
+    val parsedReels = reelsInput.toIntOrNull()?.takeIf { it in 1..500 }
+    val parsedTime = timeInput.toIntOrNull()?.takeIf { it in 1..1440 }
+    val activeInput = if (isReelsMode) reelsInput else timeInput
+    val activeValue = if (isReelsMode) parsedReels else parsedTime
+    val activeModeHasSavedLimit = if (isReelsMode) savedReelsLimit != null else savedTimeLimit != null
+    val canApply = (activeValue != null) ||
+        (app.countsReels && reelsEdited && parsedReels != null && parsedReels != savedReelsLimit) ||
+        (timeEdited && parsedTime != null && parsedTime != savedTimeLimit)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -602,6 +678,52 @@ private fun AppLimitSheet(
 
             HorizontalDivider(color = SlateBorder)
 
+            if (app.countsReels) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MidnightSlate,
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LimitTargetTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            val activeSaved = if (tab == LimitTargetTab.REELS) savedReelsLimit else savedTimeLimit
+                            val suffix = when {
+                                activeSaved == null -> ""
+                                tab == LimitTargetTab.REELS -> " · $activeSaved"
+                                else -> " · ${activeSaved}m"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (selected) IndigoTintBg else Color.Transparent,
+                                border = if (selected) BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .clickable { selectedTab = tab }
+                            ) {
+                                Text(
+                                    text = "${tab.label}$suffix",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) ElectricIndigo else TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = SlateCardElevated,
@@ -624,13 +746,17 @@ private fun AppLimitSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (app.countsReels) Icons.Rounded.PlayCircleOutline else Icons.Rounded.Timer,
+                                imageVector = if (isReelsMode) Icons.Rounded.PlayCircleOutline else Icons.Rounded.Timer,
                                 contentDescription = null,
                                 tint = ElectricIndigo,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = if (app.countsReels) "Daily Reels Limit" else "Daily Time Limit",
+                                text = when {
+                                    isReelsMode -> "Daily Reels Limit"
+                                    app.countsReels -> "Daily Long Video Limit"
+                                    else -> "Daily Time Limit"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
@@ -638,36 +764,51 @@ private fun AppLimitSheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (value != null) IndigoTintBg else SlateCard,
+                            color = if (activeValue != null) IndigoTintBg else SlateCard,
                             border = BorderStroke(
                                 1.dp,
-                                if (value != null) ElectricIndigo.copy(alpha = 0.4f) else SlateBorder
+                                if (activeValue != null) ElectricIndigo.copy(alpha = 0.4f) else SlateBorder
                             )
                         ) {
                             Text(
-                                text = if (value != null) "$value $shortUnit / day" else "No custom limit",
+                                text = if (activeValue != null) "$activeValue $shortUnit / day" else "No custom limit",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (value != null) ElectricIndigo else TextSecondary,
+                                color = if (activeValue != null) ElectricIndigo else TextSecondary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
 
-                    if (globalLimit != null) {
+                    if (isReelsMode && globalLimit != null) {
                         Text(
                             text = "Defaults to your $globalLimit Reels global cap when custom limit is off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    } else if (!isReelsMode && app.countsReels) {
+                        Text(
+                            text = "Limits daily watch time including full-length videos on ${app.name}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
 
                     OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it.filter(Char::isDigit).take(if (app.countsReels) 3 else 4) },
+                        value = activeInput,
+                        onValueChange = { raw ->
+                            val clean = raw.filter(Char::isDigit).take(if (isReelsMode) 3 else 4)
+                            if (isReelsMode) {
+                                reelsInput = clean
+                                reelsEdited = true
+                            } else {
+                                timeInput = clean
+                                timeEdited = true
+                            }
+                        },
                         placeholder = { Text("Enter $unit (1–$maximum)") },
                         suffix = { Text(unit, color = TextSecondary, style = MaterialTheme.typography.bodySmall) },
-                        isError = input.isNotEmpty() && value == null,
+                        isError = activeInput.isNotEmpty() && activeValue == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -683,10 +824,17 @@ private fun AppLimitSheet(
                     )
 
                     Slider(
-                        value = (value ?: 0).coerceIn(0, sliderCap).toFloat(),
+                        value = (activeValue ?: 0).coerceIn(0, sliderCap).toFloat(),
                         onValueChange = { raw ->
                             val rounded = raw.roundToInt().coerceIn(0, sliderCap)
-                            input = if (rounded > 0) rounded.toString() else ""
+                            val updated = if (rounded > 0) rounded.toString() else ""
+                            if (isReelsMode) {
+                                reelsInput = updated
+                                reelsEdited = true
+                            } else {
+                                timeInput = updated
+                                timeEdited = true
+                            }
                         },
                         valueRange = 0f..sliderCap.toFloat(),
                         colors = SliderDefaults.colors(
@@ -703,13 +851,21 @@ private fun AppLimitSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         presets.forEach { preset ->
-                            val selected = value == preset
+                            val selected = activeValue == preset
                             FilterChip(
                                 selected = selected,
-                                onClick = { input = preset.toString() },
+                                onClick = {
+                                    if (isReelsMode) {
+                                        reelsInput = preset.toString()
+                                        reelsEdited = true
+                                    } else {
+                                        timeInput = preset.toString()
+                                        timeEdited = true
+                                    }
+                                },
                                 label = {
                                     Text(
-                                        text = if (app.countsReels) "$preset" else "${preset}m",
+                                        text = if (isReelsMode) "$preset" else "${preset}m",
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     )
                                 },
@@ -736,9 +892,12 @@ private fun AppLimitSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (initialValue != null) {
+                if (activeModeHasSavedLimit) {
                     OutlinedButton(
-                        onClick = { onSave(null) },
+                        onClick = {
+                            if (isReelsMode) onSaveReels(null) else onSaveTime(null)
+                            onCloseSheet()
+                        },
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -749,8 +908,20 @@ private fun AppLimitSheet(
                     }
                 }
                 Button(
-                    onClick = { value?.let(onSave) },
-                    enabled = value != null,
+                    onClick = {
+                        if (app.countsReels && (isReelsMode || reelsEdited) && parsedReels != null &&
+                            (isReelsMode || parsedReels != savedReelsLimit)
+                        ) {
+                            onSaveReels(parsedReels)
+                        }
+                        if ((!isReelsMode || timeEdited) && parsedTime != null &&
+                            (!isReelsMode || parsedTime != savedTimeLimit)
+                        ) {
+                            onSaveTime(parsedTime)
+                        }
+                        onCloseSheet()
+                    },
+                    enabled = canApply,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricIndigo,
@@ -759,11 +930,11 @@ private fun AppLimitSheet(
                         disabledContentColor = TextMuted
                     ),
                     modifier = Modifier
-                        .weight(if (initialValue != null) 1.4f else 1f)
+                        .weight(if (activeModeHasSavedLimit) 1.4f else 1f)
                         .height(48.dp)
                 ) {
                     Text(
-                        text = if (initialValue != null) "Update Limit" else "Apply Limit",
+                        text = if (activeModeHasSavedLimit) "Update Limit" else "Apply Limit",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )

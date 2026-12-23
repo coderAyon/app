@@ -40,6 +40,14 @@ internal data class ReelsUsage(val label: String, val count: Int, val limit: Int
     }
 }
 
+internal fun selectOverviewReelsSummary(
+    globalReels: ReelsUsage,
+    perAppReels: List<ReelsUsage>
+): ReelsUsage {
+    if (globalReels.limit != null) return globalReels
+    return perAppReels.firstOrNull { it.limit != null } ?: globalReels
+}
+
 @Composable
 internal fun WellbeingSummary(
     child: ChildDeviceDashboardState,
@@ -78,7 +86,7 @@ internal fun WellbeingSummary(
                 .thenBy { it.label }
         )
     }
-    val reels = perAppReels.firstOrNull { it.limit != null } ?: globalReels
+    val reels = selectOverviewReelsSummary(globalReels = globalReels, perAppReels = perAppReels)
     val timeScale = when {
         child.totalScreenTimeMs <= 3_600_000L -> 3_600_000f
         child.totalScreenTimeMs <= 7_200_000L -> 7_200_000f

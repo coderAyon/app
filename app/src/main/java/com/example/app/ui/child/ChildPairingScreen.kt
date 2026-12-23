@@ -233,7 +233,7 @@ fun ChildPairingScreen(
                         }
                     },
                     label = { Text("Invite URL (from Parent)") },
-                    placeholder = { Text("https://shieldguard.app/pair?code=...") },
+                    placeholder = { Text("https://coderayon.github.io/app/pair?code=...") },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (inviteUrl.isNotBlank()) {

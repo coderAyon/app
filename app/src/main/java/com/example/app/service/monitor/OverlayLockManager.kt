@@ -73,6 +73,7 @@ class OverlayLockManager(
 
     @Volatile
     private var activeOverlayTargetKey: String = ""
+    private var pendingTargetKey: String = ""
 
     @Volatile
     private var activeOverlayAttachedOrAdding: Boolean = false
@@ -179,7 +180,10 @@ class OverlayLockManager(
         )
     }
 
-    fun currentTargetKey(): String = synchronized(stateLock) { activeOverlayTargetKey }
+    fun currentTargetKey(): String = synchronized(stateLock) {
+        if (activeMode != null) activeOverlayTargetKey
+        else pendingTargetKey.ifBlank { activeOverlayTargetKey }
+    }
 
     fun showStudyContentPaused(
         videoKey: String,
@@ -408,6 +412,7 @@ class OverlayLockManager(
         val capturedSeq = synchronized(stateLock) {
             overlaySeq++
             pendingMode = null
+            pendingTargetKey = ""
             overlaySeq
         }
         val cleanup = cleanup@{
@@ -418,6 +423,7 @@ class OverlayLockManager(
                 rootOverlayView = null
                 activeMode = null
                 pendingMode = null
+                pendingTargetKey = ""
                 activeOverlayTargetKey = ""
                 activeOverlayAttachedOrAdding = false
                 bonusStatusLabel = null
@@ -461,14 +467,16 @@ class OverlayLockManager(
             ) {
                 return
             }
+            val effectiveKey = if (pendingMode == mode) pendingTargetKey.ifBlank { activeOverlayTargetKey } else activeOverlayTargetKey
             val alreadyShowingSame = existingMode == mode &&
-                activeOverlayTargetKey == targetKey &&
+                effectiveKey == targetKey &&
                 (activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true || pendingMode == mode)
             if (alreadyShowingSame) {
                 return
             }
             overlaySeq++
             pendingMode = mode
+            pendingTargetKey = targetKey
             if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) {
                 activeOverlayTargetKey = targetKey
             }
@@ -478,7 +486,10 @@ class OverlayLockManager(
         mainHandler.post {
             if (!Settings.canDrawOverlays(appContext)) {
                 synchronized(stateLock) {
-                    if (overlaySeq == capturedSeq) pendingMode = null
+                    if (overlaySeq == capturedSeq) {
+                        pendingMode = null
+                        pendingTargetKey = ""
+                    }
                 }
                 return@post
             }
@@ -507,6 +518,7 @@ class OverlayLockManager(
                 synchronized(stateLock) {
                     if (overlaySeq == capturedSeq && pendingMode == mode && activeMode != mode) {
                         pendingMode = null
+                        pendingTargetKey = ""
                     }
                 }
                 return@post
@@ -596,6 +608,7 @@ class OverlayLockManager(
                     rootOverlayView = view
                     activeMode = mode
                     pendingMode = null
+                    pendingTargetKey = ""
                     activeOverlayTargetKey = targetKey
                     activeOverlayAttachedOrAdding = true
                 }
@@ -603,6 +616,7 @@ class OverlayLockManager(
                 synchronized(stateLock) {
                     if (overlaySeq == capturedSeq) {
                         pendingMode = null
+                        pendingTargetKey = ""
                         activeMode = null
                         activeOverlayTargetKey = ""
                         activeOverlayAttachedOrAdding = false
