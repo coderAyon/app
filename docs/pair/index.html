@@ -20,7 +20,7 @@
     .boot-progress-track{margin-top:30px;width:148px;height:4px;border-radius:999px;background:rgba(148,163,184,0.24);overflow:hidden;}
     .boot-progress-bar{height:100%;width:45%;border-radius:999px;background:linear-gradient(90deg,#4f46e5,#10b981);}
   </style>
-  <link rel="stylesheet" href="../assets/styles.css?v=3d8" />
+  <link rel="stylesheet" href="../assets/styles.css?v=3d9" />
 </head>
 <body data-asset-base="..">
   <div class="boot-splash" id="boot-splash" role="status" aria-label="Loading ShieldGuard">
@@ -90,51 +90,29 @@
     </section>
 
     <section class="hero">
-      <div class="container hero-grid">
-        <div class="reveal-3d">
-          <span class="badge" data-en="Child Onboarding · Android 8.0+" data-bn="Child অনবোর্ডিং · Android 8.0+">Child Onboarding · Android 8.0+</span>
-          <h1>
-            <span data-en="Install & Connect with " data-bn="ইনস্টল ও কানেক্ট করুন — ">Install &amp; Connect with </span>
-            <span class="gradient-text">ShieldGuard</span>
-          </h1>
-          <p class="hero-lead" data-en="Download the official ShieldGuard APK and follow the interactive 6-step Child Setup Tour right below to link this phone safely." data-bn="এখান থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন এবং নিচের ৬ ধাপের ইন্টারঅ্যাক্টিভ গাইড অনুসরণ করে Child ফোন কানেক্ট করুন।">Download the official ShieldGuard APK and follow the interactive 6-step Child Setup Tour right below to link this phone safely.</p>
-          <div class="hero-cta">
-            <a data-apk-download href="#" class="btn btn-primary" data-en="Download ShieldGuard APK" data-bn="ShieldGuard APK ডাউনলোড করুন">Download ShieldGuard APK</a>
-            <a href="#setup-tour" class="btn btn-ghost" data-en="Step-by-Step Setup Tour ↓" data-bn="সেটআপ ট্যুর দেখুন ↓">Step-by-Step Setup Tour ↓</a>
-          </div>
-          <div class="apk-meta">
-            <span><strong data-en="File:" data-bn="ফাইল:">File:</strong> <code>ShieldGuard-latest.apk</code></span>
-            <span><strong data-en="Size:" data-bn="সাইজ:">Size:</strong> <code id="apk-size-badge">52.71 MB</code></span>
-            <span><strong data-en="SHA-256:" data-bn="SHA-256:">SHA-256:</strong> <code id="apk-sha-badge">e51e974d663b…c0c7d5</code></span>
-          </div>
+      <div class="container hero-single">
+        <span class="badge" data-en="Child Onboarding · Android 8.0+" data-bn="Child অনবোর্ডিং · Android 8.0+">Child Onboarding · Android 8.0+</span>
+        <h1>
+          <span data-en="Install & Connect " data-bn="ইনস্টল ও কানেক্ট — ">Install &amp; Connect </span>
+          <span class="gradient-text">ShieldGuard</span>
+        </h1>
+        <p class="hero-lead" data-en="Download the APK below and follow the 6-step guide to link this phone." data-bn="নিচ থেকে APK ডাউনলোড করে ৬ ধাপের গাইড দেখে ফোনটি লিংক করুন।">Download the APK below and follow the 6-step guide to link this phone.</p>
+        <div class="hero-cta">
+          <a data-apk-download href="#" class="btn btn-primary" data-en="Download APK" data-bn="APK ডাউনলোড করুন">Download APK</a>
+          <a href="#setup-tour" class="btn btn-ghost" data-en="Setup Tour ↓" data-bn="সেটআপ ট্যুর ↓">Setup Tour ↓</a>
         </div>
-
-        <div class="hero-3d-wrap reveal-3d">
-          <aside class="install-card glass-3d" data-tilt-3d data-tilt-max="5.5">
-            <div class="install-card-head">
-              <div class="shield-orb-3d">
-                <img src="../assets/shieldguard-icon.png" alt="ShieldGuard" />
-              </div>
-              <div>
-                <h3 style="margin:0;" data-en="How Invite Linking Works" data-bn="ইনভাইট লিংক কীভাবে কাজ করে">How Invite Linking Works</h3>
-                <span style="font-size:0.84rem;color:#94a3b8;" data-en="3 quick actions" data-bn="মাত্র ৩টি ধাপ">3 quick actions</span>
-              </div>
-            </div>
-            <ul class="install-checklist">
-              <li><span class="step-dot">1</span><span data-en="Download & install ShieldGuard APK from this page." data-bn="এই পেজ থেকেই ShieldGuard APK ডাউনলোড ও ইনস্টল করুন।">Download &amp; install ShieldGuard APK from this page.</span></li>
-              <li><span class="step-dot">2</span><span data-en="Tap 'Open in ShieldGuard App' above (or open app -> For remote control -> Child Mode)." data-bn="উপরের 'Open in ShieldGuard App' চাপুন অথবা অ্যাপে গিয়ে For remote control -> Child Mode খুলুন।">Tap &lsquo;Open in ShieldGuard App&rsquo; above (or open app &rarr; For remote control &rarr; Child Mode).</span></li>
-              <li><span class="step-dot">3</span><span data-en="Bind device, allow required permissions & slide to activate." data-bn="Bind চাপুন, প্রয়োজনীয় পারমিশন চালু করে Slide করে Activate করুন।">Bind device, allow required permissions &amp; slide to activate.</span></li>
-            </ul>
-          </aside>
+        <div class="apk-meta">
+          <span><code>ShieldGuard-latest.apk</code></span>
+          <span><strong data-en="Size:" data-bn="সাইজ:">Size:</strong> <code id="apk-size-badge">52.71 MB</code></span>
         </div>
       </div>
     </section>
 
-    <section class="section reveal-3d" id="setup-tour">
+    <section class="section" id="setup-tour">
       <div class="container">
         <div class="section-head">
           <h2 data-en="Interactive 6-Step Setup Tour" data-bn="ছবি সহ ৬ ধাপের সেটআপ ট্যুর">Interactive 6-Step Setup Tour</h2>
-          <p data-en="Select any step tab below to preview the exact Android screen, or tap the phone to zoom." data-bn="উপরের যেকোনো ধাপে ক্লিক করে ফোনের স্ক্রিন প্রিভিউ দেখুন — বড় করে দেখতে স্ক্রিনশটে ট্যাপ করুন।">Select any step tab below to preview the exact screen in 3D, or tap the phone to zoom.</p>
+          <p data-en="Tap any step tab below or swipe the Android screen to preview each step." data-bn="যেকোনো ধাপে ট্যাপ করুন অথবা ফোনের স্ক্রিন সোয়াইপ করে প্রতিটি ধাপ দেখুন।">Tap any step tab below or swipe the Android screen to preview each step.</p>
         </div>
 
         <div class="tour-dock">
@@ -177,6 +155,6 @@
     </div>
   </div>
 
-  <script src="../assets/app.js?v=3d8"></script>
+  <script src="../assets/app.js?v=3d9"></script>
 </body>
 </html>

@@ -539,15 +539,16 @@ img {
   display: block;
 }
 
-/* Hero Section */
+/* Compact Centered Hero Section */
 .hero {
-  padding: 54px 0 42px;
+  padding: 40px 0 26px;
 }
 
-.hero-grid {
-  display: grid;
-  grid-template-columns: 1.12fr 0.88fr;
-  gap: 38px;
+.hero-single {
+  max-width: 740px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
   align-items: center;
 }
 
@@ -558,17 +559,17 @@ img {
   background: rgba(79, 70, 229, 0.14);
   border: 1px solid rgba(129, 140, 248, 0.34);
   color: #c7d2fe;
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   font-weight: 700;
-  padding: 6px 13px;
+  padding: 5px 13px;
   border-radius: 999px;
   letter-spacing: 0.01em;
 }
 
 .hero h1 {
-  margin: 16px 0 14px;
-  font-size: clamp(2.05rem, 4.4vw, 3.15rem);
-  line-height: 1.1;
+  margin: 14px 0 10px;
+  font-size: clamp(1.95rem, 4vw, 2.9rem);
+  line-height: 1.12;
   letter-spacing: -0.035em;
 }
 
@@ -581,22 +582,24 @@ img {
 
 .hero-lead {
   color: var(--text-secondary);
-  font-size: 1.03rem;
-  max-width: 55ch;
-  margin: 0 0 24px;
+  font-size: 1rem;
+  max-width: 52ch;
+  margin: 0 0 20px;
 }
 
 .hero-cta {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 12px;
 }
 
 .apk-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 18px;
+  justify-content: center;
+  gap: 8px 14px;
+  margin-top: 14px;
   font-size: 0.82rem;
   color: var(--text-muted);
 }
@@ -609,97 +612,6 @@ img {
   border: 1px solid var(--border);
   font-size: 0.77rem;
   word-break: break-all;
-}
-
-/* Spatial 3D Onboarding Card in Hero */
-.hero-3d-wrap {
-  perspective: 1200px;
-}
-
-.install-card {
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  animation: floatHero3d 7s ease-in-out infinite;
-}
-
-@keyframes floatHero3d {
-  0%, 100% {
-    transform: perspective(1200px) rotateY(-4deg) rotateX(2deg) translateY(0px);
-  }
-  50% {
-    transform: perspective(1200px) rotateY(-1deg) rotateX(-1.5deg) translateY(-7px);
-  }
-}
-
-.install-card.is-tilting {
-  animation: none;
-}
-
-.install-card-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 18px;
-  transform: translateZ(26px);
-}
-
-.shield-orb-3d {
-  width: 52px;
-  height: 52px;
-  border-radius: 15px;
-  padding: 4px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.35), rgba(16, 185, 129, 0.25));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 12px 26px rgba(79, 70, 229, 0.38);
-  flex-shrink: 0;
-}
-
-.shield-orb-3d img {
-  width: 100%;
-  height: 100%;
-  border-radius: 11px;
-}
-
-.install-checklist {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 10px;
-  transform: translateZ(14px);
-}
-
-.install-checklist li {
-  display: flex;
-  gap: 11px;
-  align-items: flex-start;
-  background: rgba(5, 8, 17, 0.52);
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  padding: 11px 13px;
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  transition: transform 0.25s var(--ease-out-expo), border-color 0.2s ease, background 0.2s ease;
-}
-
-.install-checklist li:hover {
-  transform: translateZ(10px) translateX(3px);
-  border-color: rgba(129, 140, 248, 0.38);
-  background: rgba(15, 23, 42, 0.78);
-}
-
-.step-dot {
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  background: rgba(79, 70, 229, 0.22);
-  border: 1px solid rgba(129, 140, 248, 0.42);
-  color: #c7d2fe;
-  font-size: 0.76rem;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
 }
 
 /* Sections */
@@ -880,10 +792,13 @@ img {
 .emulator-float-wrap {
   position: relative;
   z-index: 2;
+  width: 286px;
+  max-width: 100%;
+  margin-inline: auto;
 }
 
 .phone-frame {
-  width: min(286px, 100%);
+  width: 100%;
   position: relative;
   background: linear-gradient(180deg, #27324b 0%, #0b1120 42%, #192238 100%);
   border-radius: 38px;
@@ -894,6 +809,7 @@ img {
     0 1px 0 rgba(255, 255, 255, 0.18) inset,
     0 -1px 0 rgba(0, 0, 0, 0.65) inset;
   cursor: zoom-in;
+  touch-action: pan-y;
 }
 
 /* Subtle metallic frame rim */
@@ -933,27 +849,32 @@ img {
   overflow: hidden;
   background: #04070f;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  aspect-ratio: 1080 / 2424;
   width: 100%;
 }
 
 .emulator-screen-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
   border-radius: 26px;
   background: #04070f;
   will-change: transform, opacity;
 }
 
 .emulator-screen-img.is-prev {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   z-index: 1;
   pointer-events: none;
 }
 
 .emulator-screen-img.is-curr {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1080 / 2424;
+  object-fit: contain;
   z-index: 2;
 }
 
@@ -1237,20 +1158,15 @@ img {
 
 @media (max-width: 920px) {
   .hero {
-    padding: 36px 0 30px;
+    padding: 32px 0 22px;
   }
-  .hero-grid,
   .tour-spotlight {
     grid-template-columns: 1fr;
     gap: 24px;
   }
   .phone-stage-3d {
     order: -1;
-    padding: 12px 0 6px;
-  }
-  .install-card {
-    animation: none;
-    transform: none;
+    padding: 10px 0 6px;
   }
   .tour-spotlight {
     padding: 24px 20px;
@@ -1324,10 +1240,6 @@ img {
   .hero-cta .btn {
     width: 100%;
   }
-  .install-card {
-    padding: 18px 16px;
-    border-radius: 20px;
-  }
   .section {
     padding: 34px 0;
   }
@@ -1356,8 +1268,11 @@ img {
     width: 220px;
     height: 220px;
   }
+  .emulator-float-wrap {
+    width: min(244px, 76vw);
+  }
   .phone-frame {
-    width: min(238px, 72vw);
+    width: 100%;
     border-radius: 32px;
     padding: 9px;
   }
@@ -1416,8 +1331,7 @@ img {
 @media (hover: none), (pointer: coarse) {
   .btn:hover,
   .glass-3d:hover,
-  .faq-item:hover,
-  .install-checklist li:hover {
+  .faq-item:hover {
     transform: none;
   }
   .btn::after {
@@ -1427,7 +1341,6 @@ img {
 
 @media (prefers-reduced-motion: reduce) {
   .spatial-orb,
-  .install-card,
   .boot-pulse-ring,
   .boot-logo-img,
   .boot-progress-bar {

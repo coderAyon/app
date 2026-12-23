@@ -343,7 +343,35 @@
         renderTour();
       }
     });
-    spotlight.querySelector("#tour-zoom-trigger")?.addEventListener("click", () => {
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let ignoreNextClick = false;
+    const phoneEl = spotlight.querySelector("#tour-zoom-trigger");
+    phoneEl?.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    phoneEl?.addEventListener("touchend", (e) => {
+      if (e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        ignoreNextClick = true;
+        if (dx < 0 && activeStepIndex < STEPS.length - 1) {
+          activeStepIndex += 1;
+          renderTour();
+        } else if (dx > 0 && activeStepIndex > 0) {
+          activeStepIndex -= 1;
+          renderTour();
+        }
+      }
+    }, { passive: true });
+    phoneEl?.addEventListener("click", () => {
+      if (ignoreNextClick) {
+        ignoreNextClick = false;
+        return;
+      }
       const active = STEPS[activeStepIndex];
       openLightbox(resolveAsset(active.img), active[currentLang].title);
     });
