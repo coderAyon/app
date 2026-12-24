@@ -38,6 +38,13 @@ class YouTubeStudySessionState {
     @Volatile
     private var sawPausedAfterDismiss: Boolean = false
 
+    // The screen and the media session can name one video differently. Names seen right after
+    // "Close" belong to the video that was just closed.
+    private val dismissedAliases: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    @Volatile
+    private var dismissSettling: Boolean = false
+
     @Volatile
     var pendingNonStudyVideoKey: String = ""
         private set
@@ -71,21 +78,18 @@ class YouTubeStudySessionState {
     // apply only until the next confirmed page change.
     fun onShortAdvanced() {
         latestScan.incrementAndGet()
+        dismissSettling = false
         val key = StudyContentClassifier.UNTITLED_SHORT_KEY
         allowedVideoKeys.remove(key)
-        if (dismissedVideoKey == key) {
-            dismissedVideoKey = ""
-            sawPausedAfterDismiss = false
-        }
+        if (dismissedVideoKey == key) forgetDismissal()
         pendingNonStudyVideoKey = ""
     }
 
     fun clearTransientState() {
         latestScan.incrementAndGet()
         allowedVideoKeys.remove(StudyContentClassifier.UNTITLED_SHORT_KEY)
-        dismissedVideoKey = ""
+        forgetDismissal()
         lastDismissedElapsedMs = 0L
-        sawPausedAfterDismiss = false
         pendingNonStudyVideoKey = ""
         lastPausedVideoKey = ""
         lastPauseActionElapsedMs = 0L
@@ -112,18 +116,24 @@ class YouTubeStudySessionState {
         dismissedVideoKey = videoKey
         lastDismissedElapsedMs = nowElapsedMs
         sawPausedAfterDismiss = false
+        dismissedAliases.clear()
+        dismissSettling = true
         pendingNonStudyVideoKey = ""
         holdStudyAudioFocus = true
+    }
+
+    private fun forgetDismissal() {
+        dismissedVideoKey = ""
+        sawPausedAfterDismiss = false
+        dismissedAliases.clear()
+        dismissSettling = false
     }
 
     fun onAllowVideoWithPin(videoKey: String, nowElapsedMs: Long) {
         if (videoKey.isNotBlank()) {
             allowedVideoKeys[videoKey] = nowElapsedMs + PIN_UNLOCK_VIDEO_MS
         }
-        if (dismissedVideoKey == videoKey) {
-            dismissedVideoKey = ""
-            sawPausedAfterDismiss = false
-        }
+        if (dismissedVideoKey == videoKey || videoKey in dismissedAliases) forgetDismissal()
         lastPausedVideoKey = ""
         pendingNonStudyVideoKey = ""
         holdStudyAudioFocus = false
@@ -158,8 +168,7 @@ class YouTubeStudySessionState {
         }
         when (decision.verdict) {
             ContentVerdict.STUDY -> {
-                dismissedVideoKey = ""
-                sawPausedAfterDismiss = false
+                forgetDismissal()
                 lastPausedVideoKey = ""
                 pendingNonStudyVideoKey = ""
                 holdStudyAudioFocus = false
@@ -184,26 +193,33 @@ class YouTubeStudySessionState {
                     allowedVideoKeys.remove(key)
                 }
 
-                val wasDismissed = dismissedVideoKey.isNotBlank() && dismissedVideoKey == key
+                val hasDismissal = dismissedVideoKey.isNotBlank()
+                val msSinceDismiss = nowElapsedMs - lastDismissedElapsedMs
+                if (msSinceDismiss >= DISMISS_SETTLE_MS) dismissSettling = false
+                if (hasDismissal && dismissSettling && key != dismissedVideoKey) dismissedAliases += key
+                val wasDismissed = hasDismissal && (dismissedVideoKey == key || key in dismissedAliases)
                 if (wasDismissed) {
-                    val msSinceDismiss = nowElapsedMs - lastDismissedElapsedMs
                     if (msSinceDismiss < CLICK_BLEED_GUARD_MS) {
                         return StudySessionOutcome.NoOp
                     }
                     // After "Close & Scroll", ignore lingering YouTube "Pause video" accessibility
-                    // labels; only real OS audio resuming after an observed pause, an explicit
-                    // Play tap, or audio focus theft (handled via onAudioFocusStolen) should re-pop.
+                    // labels; only audio that really starts again should bring the popup back.
+                    // A tap alone may just be a scroll that began on the player.
                     if (!audioCurrentlyPlaying) {
                         sawPausedAfterDismiss = true
-                        if (!fromPlayOrTap) return StudySessionOutcome.NoOp
-                    } else if (!fromPlayOrTap) {
-                        if (msSinceDismiss < DISMISS_PLAY_GRACE_MS || !sawPausedAfterDismiss) {
-                            return StudySessionOutcome.SilentRePauseOnly
+                        return if (fromPlayOrTap) {
+                            StudySessionOutcome.ScheduleConfirmationScan(key, PLAY_TAP_RECHECK_MS)
+                        } else {
+                            StudySessionOutcome.NoOp
                         }
                     }
-                } else if (dismissedVideoKey.isNotBlank() && dismissedVideoKey != key) {
-                    dismissedVideoKey = ""
-                    sawPausedAfterDismiss = false
+                    if (msSinceDismiss < DISMISS_SETTLE_MS || (!fromPlayOrTap && !sawPausedAfterDismiss)) {
+                        return StudySessionOutcome.SilentRePauseOnly
+                    }
+                } else if (hasDismissal) {
+                    // Scrolling the page can bring up another title while the video is still paused.
+                    if (!audioCurrentlyPlaying && !fromPlayOrTap) return StudySessionOutcome.NoOp
+                    forgetDismissal()
                 }
 
                 // A generic title can arrive before its channel or description. Give it
@@ -238,6 +254,9 @@ class YouTubeStudySessionState {
         const val PIN_UNLOCK_VIDEO_MS = 15 * 60_000L
         const val CLICK_BLEED_GUARD_MS = 350L
         const val DISMISS_PLAY_GRACE_MS = 900L
+        /** Right after "Close" YouTube may still be stopping; keep it paused without a new popup. */
+        const val DISMISS_SETTLE_MS = 2_500L
+        const val PLAY_TAP_RECHECK_MS = 450L
         const val PAUSE_THROTTLE_MS = 2_000L
         const val MAX_PENDING_MS = 2_600L
         private const val PENDING_GAP_MS = 1_800L

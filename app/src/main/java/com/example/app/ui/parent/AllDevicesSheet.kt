@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.ui.components.Formatters
@@ -76,6 +79,7 @@ fun AllDevicesSheet(
 ) {
     val rows = remember(devices) { devices.chunked(2) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -200,8 +204,12 @@ fun AllDevicesSheet(
                                     device = device,
                                     isSelected = device.policy.childDeviceId == selectedChildId,
                                     onSelect = {
-                                        onSelectChild(device.policy.childDeviceId)
-                                        onDismiss()
+                                        // Clear the sheet away first so the switch animation is visible.
+                                        scope.launch {
+                                            sheetState.hide()
+                                            onSelectChild(device.policy.childDeviceId)
+                                            onDismiss()
+                                        }
                                     },
                                     onEdit = {
                                         onDismiss()
@@ -218,16 +226,12 @@ fun AllDevicesSheet(
                 }
             }
 
-            Button(
+            PrimaryButton(
                 onClick = {
                     onDismiss()
                     onAddDevice()
                 },
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricIndigo,
-                    contentColor = Color.White
-                ),
                 contentPadding = PaddingValues(vertical = 13.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -421,13 +425,9 @@ fun CatalogDeviceCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Button(
+            PrimaryButton(
                 onClick = onRelink,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricIndigo,
-                    contentColor = Color.White
-                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.height(34.dp)
             ) {
@@ -439,6 +439,7 @@ fun CatalogDeviceCard(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Re-link",
+                    color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )

@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
+import com.example.app.domain.model.UsageDayDetail
 import com.example.app.ui.components.HeroPhoneIllustration
 import com.example.app.ui.components.PhoneMiniatureThumbnail
 import com.example.app.ui.components.SevenDayTrendCard
@@ -97,7 +98,8 @@ fun OverviewTab(
     onToggleProtection: (Boolean) -> Unit,
     onRequestUnlinkDevice: () -> Unit = {},
     isOverviewVisible: Boolean = true,
-    bottomContentPadding: Dp = 0.dp
+    bottomContentPadding: Dp = 0.dp,
+    loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null
 ) {
     val policy = child.policy
     val devices = allDevices.ifEmpty { listOf(child) }
@@ -149,6 +151,7 @@ fun OverviewTab(
             dailyLogs = sevenDayLogs,
             todayDateKey = todayDateKey,
             openDetail = openWellbeingDetail,
+            loadDayUsage = loadDayUsage,
             onOpenDetailChange = { openWellbeingDetail = it }
         )
 
@@ -339,7 +342,7 @@ fun OverviewTab(
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClickLabel = "Open today's wellbeing report") {
-                    openWellbeingDetail = WellbeingDetail.TODAY
+                    openWellbeingDetail = WellbeingDetail.SCREEN_TIME
                 }
                 .heightIn(min = 48.dp)
                 .padding(horizontal = 4.dp),

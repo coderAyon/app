@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.example.app.GuardianApplication
 import com.example.app.domain.model.PinHasher
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.parent.BiometricAuthHelper
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
@@ -62,6 +63,17 @@ class TamperPinActivity : ComponentActivity() {
                 var isUnlocked by remember { mutableStateOf(false) }
                 var wrongAttempts by remember { mutableIntStateOf(0) }
                 var lockedUntilElapsedMs by remember { mutableLongStateOf(0L) }
+
+                fun unlock() {
+                    prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                    isUnlocked = true
+                    errorMessage = null
+                    Toast.makeText(
+                        this@TamperPinActivity,
+                        "Verified. Unlocked for 3 minutes",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
 
                 BackHandler {
                     navigateHomeAndFinish()
@@ -106,12 +118,23 @@ class TamperPinActivity : ComponentActivity() {
                     ) {
                         PinEntryPanel(
                             title = "$pinLabel Required",
-                            subtitle = "Enter the 4-digit $pinLabel to unlock $actionLabel for 3 minutes.",
+                            subtitle = "Unlocks $actionLabel for 3 minutes.",
                             errorMessage = errorMessage,
                             enabled = !isUnlocked && lockedUntilElapsedMs <= SystemClock.elapsedRealtime(),
                             requireManualSubmit = true,
                             isUnlocked = isUnlocked,
                             submitButtonText = "Slide to Unlock",
+                            onFingerprint = if (prefs.isPersonalUse()) ({
+                                BiometricAuthHelper.promptFingerprint(
+                                    context = this@TamperPinActivity,
+                                    onSuccess = ::unlock,
+                                    onError = { message ->
+                                        if (message != null) {
+                                            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                            }) else null,
                             secondaryActionText = "Cancel & Return Home",
                             onSecondaryAction = { navigateHomeAndFinish() },
                             onPinInputChanged = {
@@ -134,14 +157,7 @@ class TamperPinActivity : ComponentActivity() {
                                     PinHasher.verifyPin(enteredPin, parentId, pinHash)
 
                                 if (valid) {
-                                    prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
-                                    isUnlocked = true
-                                    errorMessage = null
-                                    Toast.makeText(
-                                        this@TamperPinActivity,
-                                        "$pinLabel verified — unlocked for 3 minutes",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    unlock()
                                 } else {
                                     wrongAttempts++
                                     if (wrongAttempts >= 3) {

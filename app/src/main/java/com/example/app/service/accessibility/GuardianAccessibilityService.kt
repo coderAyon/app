@@ -110,6 +110,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastStudyVerdictElapsedMs: Long = 0L
 
+    @Volatile
+    private var lastOwnPauseTapElapsedMs: Long = -10_000L
+
     private val studyPauseRetry = StudyPauseRetry()
     private val studyPauseWatch = Runnable { continueStudyPause() }
     private val feedReelTracker = FeedReelTracker()
@@ -136,6 +139,10 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastTamperAlertElapsedMs: Long = 0L
+
+    // Main thread only.
+    private var lastStoreSoftBlockElapsedMs: Long = 0L
+    private var storeSoftBlockStreak: Int = 0
 
     @Volatile
     private var lastParentAutoUnlinkElapsedMs: Long = 0L
@@ -414,7 +421,11 @@ class GuardianAccessibilityService : AccessibilityService() {
             val alreadyShowingThisBlock = lockMgr.isShowing() &&
                 lockMgr.currentMode() == com.example.app.service.monitor.LockOverlayMode.APP_BLOCKED &&
                 lockMgr.currentTargetKey() == canonicalPkg
-            if (alreadyShowingThisBlock) return@post
+            if (alreadyShowingThisBlock) {
+                // Reopened from Recents while the popup was up: the app must not stay behind it.
+                stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = false)
+                return@post
+            }
             stopMediaAndExitToHome(targetPackage = pkg, sendBackFirst = true)
             lockMgr.showAppBlocked(
                 appName = appName,
@@ -720,6 +731,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (event.isPassword) return
 
         if (eventPkg == packageName) {
+            // Only window changes matter below. Looking up windows for every content event of our own
+            // screens would run on the UI thread and make the app stutter while scrolling.
+            if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+            if (com.example.app.service.monitor.FingerprintGateActivity.isActive) return
             val eventCls = event.className?.toString().orEmpty()
             val windowType = runCatching {
                 windows?.firstOrNull { it.id == event.windowId }?.type
@@ -739,7 +754,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             ) {
                 return
             }
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isOwnActivityWindow) {
+            if (isOwnActivityWindow) {
                 if (prefs.isPersonalUse() && prefs.personalUsageCounterEnabled.value) {
                     // A non-focusable counter can report a window change while another app is still active.
                     val focused = windows?.firstOrNull { it.id == event.windowId }?.isFocused
@@ -1501,7 +1516,13 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Instagram marks a Reel post in the home feed only by its view ids. */
+    private fun isFeedReelViewId(resId: String?): Boolean =
+        resId != null && resId.startsWith("com.instagram.android:id/clips_") && !resId.endsWith("clips_tab")
+
     private fun isLikelyYouTubePlayTap(event: AccessibilityEvent): Boolean {
+        // Our own tap on the pause button is reported like one from the user.
+        if (SystemClock.elapsedRealtime() - lastOwnPauseTapElapsedMs < 900L) return false
         val clickedTexts = (extractEventTexts(event) + extractClickedNodeTexts(event))
             .map { it.trim().lowercase() }
             .filter { it.isNotBlank() }
@@ -1650,6 +1671,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         }
                     }
                     if (pausedViaNode) {
+                        lastOwnPauseTapElapsedMs = SystemClock.elapsedRealtime()
                         if (shouldRecycle && (!isRootNode || targetRoot !== root)) {
                             @Suppress("DEPRECATION")
                             runCatching { node.recycle() }
@@ -1909,7 +1931,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                     lockManager.showStudyContentPaused(
                         videoKey = key,
                         categoryLabel = lockedDecision.categoryLabel,
-                        detailText = lockedDecision.reason,
                         isHarmful = lockedDecision.verdict == ContentVerdict.HARMFUL,
                         onDismissToScroll = {
                             val dismissNow = SystemClock.elapsedRealtime()
@@ -1918,6 +1939,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         onAllowVideoWithPin = {
                             studySessionState.onAllowVideoWithPin(key, SystemClock.elapsedRealtime())
                             abandonPendingAudioFocus()
+                            resumeYouTubeAfterUnlock()
                         }
                     )
                 }
@@ -1941,6 +1963,28 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private fun pauseYouTubeMediaSession() {
         runCatching { youTubeControllers().forEach { it.transportControls.pause() } }
+    }
+
+    /** The button says "Play", so start the video instead of leaving it paused for a second tap. */
+    private fun resumeYouTubeAfterUnlock(attemptsLeft: Int = 6) {
+        // The popup and the fingerprint screen need a moment to close before YouTube accepts the
+        // command, so repeat it until the video plays. A repeated PLAY never pauses.
+        mainHandler.postDelayed({
+            val overlayMode = container.policyEnforcementCoordinator.overlayLockManager.currentMode()
+            if (overlayMode != null || !isPackageInForegroundOrWindow(ChildDevicePolicy.YOUTUBE_PACKAGE)) {
+                return@postDelayed
+            }
+            if (!com.example.app.service.monitor.FingerprintGateActivity.isActive) {
+                if (isYouTubePlaying()) return@postDelayed
+                val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@postDelayed
+                val now = SystemClock.uptimeMillis()
+                runCatching {
+                    audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+                    audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+                }
+            }
+            if (attemptsLeft > 1) resumeYouTubeAfterUnlock(attemptsLeft - 1)
+        }, 600L)
     }
 
     private fun isYouTubeWindowVisible(): Boolean {
@@ -2082,7 +2126,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     when (val outcome = studySessionState.evaluate(
                         decision = decision,
                         nowElapsedMs = evalElapsed,
-                        fromPlayOrTap = true,
+                        // After "Close" this must not look like a tap on Play.
+                        fromPlayOrTap = studySessionState.dismissedVideoKey.isBlank(),
                         audioCurrentlyPlaying = true
                     )) {
                         StudySessionOutcome.AllowStudyAndReleaseFocus -> abandonPendingAudioFocus()
@@ -2101,7 +2146,6 @@ class GuardianAccessibilityService : AccessibilityService() {
                             lockManager.showStudyContentPaused(
                                 videoKey = key,
                                 categoryLabel = lockedDecision.categoryLabel,
-                                detailText = lockedDecision.reason,
                                 isHarmful = lockedDecision.verdict == ContentVerdict.HARMFUL,
                                 onDismissToScroll = {
                                     studySessionState.onDismissToScroll(key, SystemClock.elapsedRealtime())
@@ -2109,6 +2153,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 onAllowVideoWithPin = {
                                     studySessionState.onAllowVideoWithPin(key, SystemClock.elapsedRealtime())
                                     abandonPendingAudioFocus()
+                                    resumeYouTubeAfterUnlock()
                                 }
                             )
                         }
@@ -2765,10 +2810,20 @@ class GuardianAccessibilityService : AccessibilityService() {
             isActivelyTyping = isActivelyTyping
         )
         if (!decision.blocked) return
+        if (BrowserGuardDetector.isTabOverview(uiContext)) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        // Until the replacement page has loaded, the screen can still show the page that was just left.
+        if (nowElapsed < browserDismissSettleUntilElapsedMs &&
+            (decision.isAdultContent || decision.matchedTarget == lastDismissedBrowserTarget)
+        ) {
+            return
+        }
 
         if (decision.isAdultContent) {
-            val nowElapsed = SystemClock.elapsedRealtime()
-            if (nowElapsed < browserDismissSettleUntilElapsedMs && decision.matchedTarget == lastDismissedBrowserTarget) {
+            // A half-typed query or its suggestions are not a page yet; act once the search is opened.
+            if (decision.matchedTarget.startsWith("search:", ignoreCase = true) &&
+                (isActivelyTyping || withContext(Dispatchers.Main) { isKeyboardVisible() })
+            ) {
                 return
             }
             if (!decision.matchedTarget.startsWith("search:", ignoreCase = true)) {
@@ -2786,34 +2841,13 @@ class GuardianAccessibilityService : AccessibilityService() {
                     lastBrowserBackPkg = pkg
                     lastBrowserBackElapsedMs = nowElapsed
                     lastDismissedBrowserTarget = decision.matchedTarget
-                    browserDismissSettleUntilElapsedMs = nowElapsed + 900L
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    // Redirect real browsers straight to Chrome/browser's own native offline/NXDOMAIN page
-                    // (0 KB APK bloat, no floating popup overlay). Fall back to overlay only if unsupported.
-                    if (pkg != "com.google.android.googlequicksearchbox") {
-                        mainHandler.postDelayed({
-                            if (!container.preferences.isProtectionEnabled() ||
-                                container.preferences.isContentOverrideActive() ||
-                                !isPackageInForegroundOrWindow(pkg)
-                            ) {
-                                return@postDelayed
-                            }
-                            val offlineIntent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse(BrowserGuardDetector.OFFLINE_BLOCK_URL)
-                            ).apply {
-                                setPackage(pkg)
-                                putExtra(Browser.EXTRA_APPLICATION_ID, packageName)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            val openedNative = runCatching {
-                                startActivity(offlineIntent)
-                                true
-                            }.getOrDefault(false)
-                            if (!openedNative) {
-                                showAdultBrowserFallbackOverlay(decision.matchedTarget)
-                            }
-                        }, 120L)
+                    browserDismissSettleUntilElapsedMs = nowElapsed + 2_000L
+                    if (leaveBlockedBrowserPage(pkg)) {
+                        Toast.makeText(
+                            applicationContext,
+                            "Blocked by Safe Browsing. Search for something else.",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         showAdultBrowserFallbackOverlay(decision.matchedTarget)
                     }
@@ -2829,13 +2863,16 @@ class GuardianAccessibilityService : AccessibilityService() {
                     return@post
                 }
                 stopActiveMediaPlayback()
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                performGlobalAction(GLOBAL_ACTION_HOME)
                 container.policyEnforcementCoordinator.overlayLockManager.showBrowserBlocked(
                     blockedTarget = decision.matchedTarget,
                     isAdultContent = decision.isAdultContent,
                     isStudyFiltered = decision.isStudyFiltered,
-                    onReturnHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                    navigateHome = false,
+                    onReturnHome = {
+                        lastDismissedBrowserTarget = decision.matchedTarget
+                        browserDismissSettleUntilElapsedMs = SystemClock.elapsedRealtime() + 2_500L
+                        if (!leaveBlockedBrowserPage(pkg)) performGlobalAction(GLOBAL_ACTION_HOME)
+                    },
                     onParentOverride = {
                         container.policyEnforcementCoordinator.grantShortOverrideBypass()
                     }
@@ -3124,9 +3161,76 @@ class GuardianAccessibilityService : AccessibilityService() {
             isTamperBypassActive = false,
             appLabel = appLabel
         )
-        if (bypass.blocked) {
+        if (!bypass.blocked) return
+        if (AntiTamperDetector.isPlayStorePackage(pkg)) {
+            softBlockPlayStorePage(bypass, nowElapsed)
+        } else {
             triggerAntiTamperPrompt(pkg, bypass.actionLabel, nowElapsed)
         }
+    }
+
+    /**
+     * Takes the user off a VPN / cloner page but leaves them in the Play Store: clears the search
+     * text, else steps back one page, else restarts the store on its home page.
+     */
+    private fun softBlockPlayStorePage(bypass: BypassAttemptDecision, nowElapsed: Long) {
+        if (nowElapsed - lastStoreSoftBlockElapsedMs < STORE_SOFT_BLOCK_INTERVAL_MS) return
+        val cleared = clearBypassStoreQuery()
+        // While typing, the suggestions underneath can mention anything; wait for the actual search.
+        if (!cleared && isKeyboardVisible()) return
+        storeSoftBlockStreak = if (nowElapsed - lastStoreSoftBlockElapsedMs < 6_000L) storeSoftBlockStreak + 1 else 1
+        lastStoreSoftBlockElapsedMs = nowElapsed
+        if (!cleared) {
+            val restarted = storeSoftBlockStreak >= 3 && openAppFresh("com.android.vending")
+            if (restarted) storeSoftBlockStreak = 0 else performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+        Toast.makeText(
+            applicationContext,
+            "VPN and app cloners are blocked. Search for something else.",
+            Toast.LENGTH_SHORT
+        ).show()
+        pushTamperAlert(
+            title = "Play Store: ${bypass.actionLabel.replaceFirstChar { it.uppercase() }}",
+            detail = bypass.detail,
+            nowElapsed = nowElapsed
+        )
+    }
+
+    private fun clearBypassStoreQuery(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (!AntiTamperDetector.isPlayStorePackage(root.packageName?.toString())) return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        if (!field.isEditable || !AntiBypassDetector.isBypassAppSearchOrTitle(field.text?.toString().orEmpty())) return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        }
+        return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun isKeyboardVisible(): Boolean =
+        runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
+
+    /** Reopens [pkg] on its first screen, dropping whatever page it was on. */
+    private fun openAppFresh(pkg: String): Boolean = runCatching {
+        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        true
+    }.getOrDefault(false)
+
+    /** Swaps a blocked page for a clean start page inside the same app. */
+    private fun leaveBlockedBrowserPage(pkg: String): Boolean {
+        if (pkg == "com.google.android.googlequicksearchbox") return openAppFresh(pkg)
+        return runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(BrowserGuardDetector.SAFE_START_URL)).apply {
+                    setPackage(pkg)
+                    // Browsers reuse one tab per calling app, so repeated blocks do not pile up tabs.
+                    putExtra(Browser.EXTRA_APPLICATION_ID, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            true
+        }.getOrDefault(false) || openAppFresh(pkg)
     }
 
     private fun scheduleDelayedTamperRescan(targetPkg: String) {
@@ -3215,8 +3319,16 @@ class GuardianAccessibilityService : AccessibilityService() {
             }, if (hasOverlay) 180L else 40L)
         }
 
-        val isChildRole = prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()
-        if (!isChildRole) return
+        pushTamperAlert(
+            title = "PIN Required: ${actionLabel.replaceFirstChar { it.uppercase() }}",
+            detail = "Blocked $actionLabel attempt until Parent PIN verification ($pkg)",
+            nowElapsed = nowElapsed
+        )
+    }
+
+    private fun pushTamperAlert(title: String, detail: String, nowElapsed: Long) {
+        val prefs = container.preferences
+        if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) return
         if (nowElapsed - lastTamperAlertElapsedMs < TAMPER_ALERT_COOLDOWN_MS) return
         lastTamperAlertElapsedMs = nowElapsed
 
@@ -3226,8 +3338,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                 childDeviceId = childId,
                 alert = SecurityAlert(
                     type = SecurityAlertType.TAMPER_ATTEMPT,
-                    title = "PIN Required: ${actionLabel.replaceFirstChar { it.uppercase() }}",
-                    detail = "Blocked $actionLabel attempt until Parent PIN verification ($pkg)",
+                    title = title,
+                    detail = detail,
                     timestamp = System.currentTimeMillis()
                 )
             )
@@ -4164,9 +4276,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         event.className?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let {
             classes.add(it)
         }
+        // In a browser only typed text is a query. A tapped link or a page announcement is not.
+        val eventTextIsInput = !isBrowserContext || event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         extractEventTexts(event).forEach {
             texts.add(it)
-            inputs.add(it)
+            if (eventTextIsInput) inputs.add(it)
         }
 
         val rootBudget = when {
@@ -4442,7 +4556,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (feedNodes != null) {
                     node.getBoundsInScreen(bounds)
                     // Unlabelled nodes are kept because the video itself usually has no text.
-                    feedNodes.add(FeedNode((desc ?: txt).orEmpty(), bounds.left, bounds.top, bounds.right, bounds.bottom, node.isScrollable))
+                    feedNodes.add(FeedNode((desc ?: txt).orEmpty(), bounds.left, bounds.top, bounds.right, bounds.bottom, node.isScrollable, isFeedReelViewId(resId)))
                     if (txt != null && desc != null && txt != desc) {
                         feedNodes.add(FeedNode(txt, bounds.left, bounds.top, bounds.right, bounds.bottom))
                     }
@@ -4502,6 +4616,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         return pkg == "com.android.systemui" ||
             pkg == "com.samsung.android.app.cocktailbarservice" ||
             pkg == "com.samsung.android.app.aodservice" ||
+            pkg.contains("biometrics") ||
             pkg in cachedImePackages ||
             pkg.contains("inputmethod") ||
             pkg.contains("gboard") ||
@@ -4738,6 +4853,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val FOREGROUND_BLOCK_CHECK_MS = 500L
         private const val MINDFUL_BREAK_DURATION_MS = 5 * 60_000L
         private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
+        private const val STORE_SOFT_BLOCK_INTERVAL_MS = 700L
         private const val TAMPER_ALERT_COOLDOWN_MS = 15_000L
         private const val BROWSER_ALERT_COOLDOWN_MS = 60_000L
         private val COMMENT_HEADER_COUNT_REGEX = Regex("""^(?:comments?|মন্তব্য)\s+[\d০-৯.,]+[kmb]?(?:\s|$).*""")

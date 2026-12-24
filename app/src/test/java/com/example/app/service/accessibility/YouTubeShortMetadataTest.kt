@@ -113,9 +113,10 @@ class YouTubeShortMetadataTest {
         assertTrue(state.evaluate(gaming, 2000, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
         assertTrue(state.evaluate(gaming, 2350, false, true) is StudySessionOutcome.PauseAndShowLock)
         state.onDismissToScroll(gaming.videoKey, 2400)
-        assertTrue(state.evaluate(gaming, 3000, true, false) is StudySessionOutcome.PauseAndShowLock)
-        state.onDismissToScroll(gaming.videoKey, 3100)
-        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(study, 3200, false, true))
+        assertTrue(state.evaluate(gaming, 3000, true, false) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(gaming, 5000, false, true) is StudySessionOutcome.PauseAndShowLock)
+        state.onDismissToScroll(gaming.videoKey, 5100)
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(study, 5200, false, true))
         assertFalse(state.holdStudyAudioFocus)
         assertEquals("", state.dismissedVideoKey)
     }

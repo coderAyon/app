@@ -52,12 +52,13 @@ val GuardianTypography = Typography(
         lineHeight = 20.sp,
         color = TextPrimary
     ),
+    // No colour here: Material uses this style as the base of all text, so a fixed colour would
+    // also replace the white label of every filled button.
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp,
-        color = TextPrimary
+        lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,

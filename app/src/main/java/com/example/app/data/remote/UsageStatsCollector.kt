@@ -17,6 +17,9 @@ import android.os.Process
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.InstalledAppInventory
+import com.example.app.domain.model.UsageDayAggregator
+import com.example.app.domain.model.UsageDayDetail
+import com.example.app.domain.model.UsageSignal
 import java.util.Calendar
 import java.util.Locale
 
@@ -206,6 +209,42 @@ class UsageStatsCollector(private val context: Context) {
             currentForegroundName = appName,
             packageUsageMs = canonicalUsage
         )
+    }
+
+    /** App-by-app detail for the local day starting at [dayStartMs], or null when Android has none. */
+    fun collectDayDetail(dayStartMs: Long, nowMs: Long = System.currentTimeMillis()): UsageDayDetail? {
+        if (!hasUsageAccessPermission()) return null
+        val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val nextDayMs = Calendar.getInstance().apply {
+            timeInMillis = dayStartMs
+            add(Calendar.DATE, 1)
+        }.timeInMillis
+        val endMs = minOf(nextDayMs, nowMs)
+        val sessionStartMs = com.example.app.data.local.AppPreferences(context).getChildUsageSessionStartMs()
+        val countFromMs = maxOf(dayStartMs, sessionStartMs)
+        if (countFromMs >= endMs) return null
+        val events = runCatching {
+            manager.queryEvents((dayStartMs - LOOKBACK_WINDOW_MS).coerceAtLeast(0L), endMs)
+        }.getOrNull() ?: return null
+        val day = UsageDayAggregator(dayStartMs, countFromMs, endMs) { pkg ->
+            if (pkg == context.packageName || isInfrastructurePackage(pkg)) null
+            else SocialAppCatalog.canonicalPackageFor(pkg)
+        }
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val signal = when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> UsageSignal.RESUMED
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> UsageSignal.PAUSED
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> UsageSignal.SCREEN_OFF
+                UsageEvents.Event.KEYGUARD_HIDDEN -> UsageSignal.UNLOCKED
+                else -> continue
+            }
+            day.add(signal, event.timeStamp, event.packageName.orEmpty(), event.className.orEmpty())
+        }
+        return day.finish()
     }
 
     fun listInstalledUserPackages(): List<Pair<String, String>> {

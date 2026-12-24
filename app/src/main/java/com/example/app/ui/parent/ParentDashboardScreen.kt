@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -116,6 +118,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -134,6 +139,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -152,6 +159,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
@@ -307,8 +315,10 @@ fun ParentDashboardScreen(
         onDismissBanner()
     }
 
+    val pagesToPreload = rememberPagerPreloadCount()
     val bottomNavVisibility = rememberBottomBarScrollVisibilityState(
-        resetKey = nav.selectedTab to uiState.selectedChild?.policy?.childDeviceId
+        nav = nav,
+        resetKey = uiState.selectedChild?.policy?.childDeviceId
     )
 
     Scaffold(
@@ -553,11 +563,25 @@ fun ParentDashboardScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
+                    val deviceSwitch = rememberDeviceSwitchMotion(
+                        deviceId = activeChild.policy.childDeviceId,
+                        position = uiState.pairedDevices.indexOfFirst {
+                            it.policy.childDeviceId == activeChild.policy.childDeviceId
+                        }
+                    )
                     HorizontalPager(
                         state = nav.pagerState,
-                        beyondViewportPageCount = 3,
+                        beyondViewportPageCount = pagesToPreload,
                         key = { it },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val progress = deviceSwitch.progress.value
+                            if (progress != 1f) {
+                                translationX = (1f - progress) * size.width * 0.55f * deviceSwitch.direction
+                                scaleX = 0.88f + 0.12f * progress
+                                scaleY = scaleX
+                                alpha = progress.coerceIn(0f, 1f)
+                            }
+                        }
                     ) { page ->
                         Box(modifier = Modifier.fillMaxSize()) {
                             when (page) {
@@ -658,6 +682,10 @@ fun ParentDashboardScreen(
                             }
                         }
                     }
+                }
+
+                if (activeChild != null) {
+                    DeviceSwitchedPill(activeChild, Modifier.align(Alignment.Center))
                 }
 
                 val liveNotice = uiState.activeLiveNotification
@@ -1326,12 +1354,109 @@ private fun ParentTamperGuardDialog(
     }
 }
 
+/**
+ * Holds the tab state without reading it, so a tab change redraws only the pieces that use it
+ * (the bottom bar, the open page) and not the whole dashboard in the middle of the animation.
+ */
+@Stable
 internal class DashboardPagerController(
     val pagerState: PagerState,
-    val selectedTab: Int,
-    val isOverviewActive: Boolean,
+    selectedTabState: State<Int>,
+    isOverviewActiveState: State<Boolean>,
     val selectTab: (Int) -> Unit
-)
+) {
+    val selectedTab: Int by selectedTabState
+    val isOverviewActive: Boolean by isOverviewActiveState
+}
+
+/** Builds the other tabs one at a time after the first is on screen, instead of all in one frame. */
+@Composable
+internal fun rememberPagerPreloadCount(): Int {
+    var count by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        delay(450L)
+        repeat(3) {
+            count++
+            delay(220L)
+        }
+    }
+    return count
+}
+
+internal class DeviceSwitchMotion(val progress: Animatable<Float, AnimationVector1D>, val direction: Int)
+
+/** Slides the dashboard in from the side whenever another linked phone is selected. */
+@Composable
+private fun rememberDeviceSwitchMotion(deviceId: String, position: Int): DeviceSwitchMotion {
+    val previousPosition = remember { intArrayOf(-1) }
+    val motion = remember(deviceId) {
+        val firstDevice = previousPosition[0] == -1
+        val direction = if (position >= previousPosition[0]) 1 else -1
+        DeviceSwitchMotion(Animatable(if (firstDevice) 1f else 0f), direction)
+    }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(motion) {
+        previousPosition[0] = position.coerceAtLeast(0)
+        if (motion.progress.value < 1f) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            motion.progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 260f))
+        }
+    }
+    return motion
+}
+
+@Composable
+private fun DeviceSwitchedPill(child: ChildDeviceDashboardState, modifier: Modifier = Modifier) {
+    val deviceId = child.policy.childDeviceId
+    val lastDevice = remember { arrayOf(deviceId) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(deviceId) {
+        if (lastDevice[0] == deviceId) return@LaunchedEffect
+        lastDevice[0] = deviceId
+        visible = true
+        delay(1_400L)
+        visible = false
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = 420f), initialScale = 0.7f),
+        exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.92f),
+        modifier = modifier
+    ) {
+        val profile = child.policy.resolvePhoneProfile()
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = SlateCard,
+            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                com.example.app.ui.components.PhoneMiniatureThumbnail(
+                    profile = profile,
+                    photoBase64 = child.policy.devicePhotoBase64,
+                    isOnline = child.presence.online,
+                    showOnlineDot = true,
+                    width = 74.dp,
+                    height = 88.dp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Switched to", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text(
+                    text = profile.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 240.dp)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 internal fun rememberDashboardPagerController(): DashboardPagerController {
@@ -1342,7 +1467,7 @@ internal fun rememberDashboardPagerController(): DashboardPagerController {
             pendingClickTab = null
         }
     }
-    val selectedTab by remember {
+    val selectedTab = remember {
         derivedStateOf {
             pendingClickTab ?: if (pagerState.isScrollInProgress && pagerState.targetPage != pagerState.settledPage) {
                 pagerState.targetPage
@@ -1351,7 +1476,7 @@ internal fun rememberDashboardPagerController(): DashboardPagerController {
             }
         }
     }
-    val isOverviewActive by remember {
+    val isOverviewActive = remember {
         derivedStateOf { !pagerState.isScrollInProgress && pagerState.settledPage == 0 }
     }
     val navigationScope = rememberCoroutineScope()
@@ -1365,23 +1490,19 @@ internal fun rememberDashboardPagerController(): DashboardPagerController {
             }
         }
     }
-    return DashboardPagerController(
-        pagerState = pagerState,
-        selectedTab = selectedTab,
-        isOverviewActive = isOverviewActive,
-        selectTab = selectTab
-    )
+    return remember(pagerState, selectTab) {
+        DashboardPagerController(pagerState, selectedTab, isOverviewActive, selectTab)
+    }
 }
 
 internal suspend fun PagerState.animateToDashboardTab(page: Int) {
     val distance = kotlin.math.abs(page - currentPage)
-    if (distance > 1) {
-        val anchorPage = if (page > currentPage) page - 1 else page + 1
-        scrollToPage(anchorPage)
-    }
     animateScrollToPage(
         page = page,
-        animationSpec = spring(dampingRatio = 0.96f, stiffness = 520f)
+        animationSpec = tween(
+            durationMillis = 260 + 50 * (distance - 1).coerceAtLeast(0),
+            easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+        )
     )
 }
 
@@ -1450,6 +1571,7 @@ internal class BottomBarScrollVisibilityState(
 
 @Composable
 internal fun rememberBottomBarScrollVisibilityState(
+    nav: DashboardPagerController,
     resetKey: Any? = Unit
 ): BottomBarScrollVisibilityState {
     val density = LocalDensity.current
@@ -1461,8 +1583,8 @@ internal fun rememberBottomBarScrollVisibilityState(
             showThresholdPx = showThresholdPx
         )
     }
-    LaunchedEffect(resetKey) {
-        state.show()
+    LaunchedEffect(nav, resetKey) {
+        snapshotFlow { nav.selectedTab }.collect { state.show() }
     }
     return state
 }
@@ -2189,10 +2311,9 @@ private fun EmptyPairedDevicesState(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(
+                PrimaryButton(
                     onClick = onPairNow,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)

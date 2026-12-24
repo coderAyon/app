@@ -109,7 +109,7 @@ private fun rememberAppIcon(packageName: String, syncedIcon: String?): ImageBitm
         }
         val decoded = withContext(Dispatchers.IO) {
             runCatching {
-                context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).asImageBitmap()
+                context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).apply { prepareToDraw() }.asImageBitmap()
             }.getOrNull()
         }
         if (revision == localIconRevision) {

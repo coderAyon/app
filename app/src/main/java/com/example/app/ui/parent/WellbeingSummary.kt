@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.SocialAppCatalog
+import com.example.app.domain.model.UsageDayDetail
 import com.example.app.ui.components.CircularGauge
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.theme.AmberWarn
@@ -25,10 +26,8 @@ import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoBright
 
 internal enum class WellbeingDetail(val label: String) {
-    TODAY("Today"),
-    SCREEN_TIME("Apps"),
-    REELS("Reels"),
-    HISTORY("7 days")
+    SCREEN_TIME("Screen time"),
+    REELS("Reels")
 }
 
 internal data class ReelsUsage(val label: String, val count: Int, val limit: Int?, val packageName: String? = null) {
@@ -54,6 +53,7 @@ internal fun WellbeingSummary(
     dailyLogs: List<DailyLogPoint>,
     todayDateKey: String,
     openDetail: WellbeingDetail?,
+    loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null,
     onOpenDetailChange: (WellbeingDetail?) -> Unit
 ) {
     val policy = child.policy
@@ -150,6 +150,7 @@ internal fun WellbeingSummary(
             perAppReels = perAppReels,
             dailyLogs = dailyLogs,
             todayDateKey = todayDateKey,
+            loadDayUsage = loadDayUsage,
             onSelect = { onOpenDetailChange(it) },
             onDismiss = { onOpenDetailChange(null) }
         )

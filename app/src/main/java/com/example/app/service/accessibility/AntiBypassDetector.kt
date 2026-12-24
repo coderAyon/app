@@ -20,6 +20,7 @@ data class BypassAttemptDecision(
 object AntiBypassDetector {
 
     private const val OWN_PACKAGE = "com.example.app"
+    private const val RESULTS_QUERY_TEXTS = 4
     private val WORD_BOUNDARY = Regex("(?<=[a-z])(?=[A-Z])|[^\\p{L}\\p{N}]+")
 
     private val KNOWN_VPN_PROXY_PACKAGES = setOf(
@@ -52,6 +53,8 @@ object AntiBypassDetector {
         "com.github.shadowsocks",
         "com.v2ray.ang",
         "com.github.kr328.clash",
+        "com.github.metacubex.clash.meta",
+        "com.follow.clash",
         "io.nekohasekai.sfa",
         "com.adguard.android",
         "com.hotspotshield.aff.android",
@@ -116,7 +119,7 @@ object AntiBypassDetector {
         "vpn", "turbovpn", "supervpn", "thundervpn", "protonvpn", "nordvpn",
         "surfshark", "expressvpn", "windscribe", "mullvad", "psiphon", "orbot",
         "torbrowser", "shadowsocks", "wireguard", "openvpn", "v2ray", "nekobox",
-        "hotspotshield", "onedotonedotone", "clash", "proxy"
+        "hotspotshield", "onedotonedotone", "proxy"
     )
 
     private val CLONER_PACKAGE_TOKENS = setOf(
@@ -290,20 +293,26 @@ object AntiBypassDetector {
             )
         }
 
-        val headerSlice = normalizedScreen.take(36)
-        for (text in headerSlice) {
-            val primaryLine = text.substringBefore('\n').trim()
-            if (primaryLine.isBlank() || primaryLine.length > 120) continue
-            if (isBypassAppSearchOrTitle(primaryLine)) {
-                return BypassAttemptDecision(
-                    blocked = true,
-                    categoryLabel = "Play Store bypass app",
-                    actionLabel = "Play Store bypass app install",
-                    detail = "Blocked Play Store bypass app page: ${primaryLine.take(48)}"
-                )
-            }
+        val isDetailPage = normalizedScreen.any {
+            it == "about this app" || it == "rate this app" || it.contains("data safety")
         }
-        return null
+        val titles = normalizedScreen.take(36)
+            .map { it.substringBefore('\n').trim() }
+            .filter { it.isNotBlank() && it.length <= 120 }
+        val matches = titles.filter(::isBypassAppSearchOrTitle).distinct()
+        // An ordinary search (e.g. "browser") can list one app that mentions a VPN. Only treat a
+        // results list as a bypass search when the query itself or several results match.
+        val matched = if (isDetailPage || titles.take(RESULTS_QUERY_TEXTS).any(::isBypassAppSearchOrTitle) || matches.size >= 3) {
+            matches.firstOrNull()
+        } else {
+            null
+        } ?: return null
+        return BypassAttemptDecision(
+            blocked = true,
+            categoryLabel = "Play Store bypass app",
+            actionLabel = "Play Store bypass app install",
+            detail = "Blocked Play Store bypass app page: ${matched.take(48)}"
+        )
     }
 
     private fun evaluatePackageInstallerBypass(normalizedScreen: List<String>): BypassAttemptDecision? {
@@ -392,7 +401,7 @@ object AntiBypassDetector {
         return null
     }
 
-    private fun isBypassAppSearchOrTitle(raw: String): Boolean {
+    fun isBypassAppSearchOrTitle(raw: String): Boolean {
         val lower = raw.trim().lowercase(Locale.ROOT)
         if (lower.isBlank() || lower.contains("shieldguard")) return false
         if (STORE_BYPASS_SEARCH_PHRASES.any { lower.contains(it) }) return true

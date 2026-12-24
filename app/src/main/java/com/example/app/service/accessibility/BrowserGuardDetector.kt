@@ -28,6 +28,15 @@ object BrowserGuardDetector {
     const val OFFLINE_BLOCK_HOST = "no-internet.invalid"
     const val OFFLINE_BLOCK_URL = "https://no-internet.invalid/"
 
+    /** Where a blocked page is swapped to, so the user can keep browsing instead of losing the app. */
+    const val SAFE_START_URL = "https://www.google.com/"
+
+    /** The tab overview only shows titles; blocking there would stop the user from closing a bad tab. */
+    fun isTabOverview(uiContext: ScreenUiContext): Boolean =
+        uiContext.inputOrUrlTexts.isEmpty() &&
+            uiContext.viewIds.any { it.contains("tab_list") || it.contains("tab_grid") } &&
+            uiContext.viewIds.none { it.endsWith("url_bar") || it.endsWith("location_bar") }
+
     private val MONITORED_BROWSER_PACKAGES = setOf(
         "com.android.chrome",
         "com.chrome.beta",
@@ -102,7 +111,15 @@ object BrowserGuardDetector {
     private val URL_HOST_PREFIX_REGEX =
         Regex("""(?:^|\s)(?:www|m|web|mobile)\.[a-z0-9-]{2,}\.[a-z]{2,}(?:[/?#\s]|$)""")
     private val SEARCH_TAB_TITLE_REGEX =
-        Regex("""(?i)\s[-–—|]\s*(?:google search|bing|duckduckgo|yahoo search|brave search|yandex)\b|at duckduckgo$""")
+        Regex("""(?i)\s[-–—|]\s*(?:google search|bing|duckduckgo|yahoo search|brave search|yandex)\b|\s[-–—|]\s*google (?:সার্চ|অনুসন্ধান)|at duckduckgo$""")
+    private val NO_PAGE_IDS = listOf("omnibox_suggestions", "omnibox_results", "id/search_box_text", "id/ntp_")
+    private val RESULT_TABS = setOf(
+        "all", "images", "videos", "news", "shopping", "books", "maps",
+        "সমস্ত কিছু", "সব", "ছবি", "ভিডিও", "ছোট ভিডিও", "সংবাদ", "খবর", "ম্যাপ", "ওয়েব"
+    )
+    private val SEARCH_HOME_LABELS = setOf(
+        "google", "i'm feeling lucky", "recent searches", "trending searches", "bing", "duckduckgo"
+    )
     private val SEARCH_APP_UI_NOISE = setOf(
         "all", "images", "videos", "news", "shopping", "books", "flights",
         "finance", "maps", "more", "filters", "safesearch", "sign in", "tools"
@@ -254,7 +271,12 @@ object BrowserGuardDetector {
                 extractNormalizedHosts(lower).any { AdultContentClassifier.isSearchEngineHost(it) }
         }
 
-        for (rawText in candidateTexts) {
+        // On a search page only the query says what the user looked for. Recent searches, suggestions
+        // and result snippets are not theirs, and judging them would block every following search.
+        val searchPage = readSearchPage(uiContext, activeInputHosts, isSearchAppOnly)
+        val judgedTexts = searchPage?.texts ?: candidateTexts
+
+        for (rawText in judgedTexts) {
             if (rawText.isBlank()) continue
             val isBreadcrumb = rawText.contains(" › ")
             val isInputOrUrl = rawText in inputSet || (!isBreadcrumb && looksLikeUrlString(rawText))
@@ -379,7 +401,7 @@ object BrowserGuardDetector {
             }
         }
 
-        if (adultFilteringActive) {
+        if (adultFilteringActive && searchPage?.showsResults != false) {
             val aggregateHit = AdultContentClassifier.findAggregateAdultContent(
                 candidateTexts = candidateTexts,
                 activeUrlIsTrustedReference = activeUrlIsTrustedReference
@@ -395,7 +417,7 @@ object BrowserGuardDetector {
         }
 
         if (youtubeStudyFilterActive || browserStudyFilterActive) {
-            for (rawText in candidateTexts) {
+            for (rawText in judgedTexts) {
                 val lower = rawText.lowercase(java.util.Locale.ROOT)
                 if (lower.contains("youtube.com/shorts") || lower.contains("youtu.be/shorts") || lower.contains("m.youtube.com/shorts")) {
                     return BrowserBlockDecision(
@@ -446,6 +468,41 @@ object BrowserGuardDetector {
         }
 
         return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
+    }
+
+    private class SearchPage(val texts: List<String>, val showsResults: Boolean)
+
+    /** Null when this is not a search page, or when its query cannot be told apart from the results. */
+    private fun readSearchPage(
+        uiContext: ScreenUiContext,
+        activeInputHosts: List<String>,
+        isSearchAppOnly: Boolean
+    ): SearchPage? {
+        val inputs = uiContext.inputOrUrlTexts
+        val texts = uiContext.textsAndDescriptions
+        // A list of suggestions or the new tab page: nothing has been searched yet.
+        val nothingOpened = uiContext.viewIds.any { id -> NO_PAGE_IDS.any { id.contains(it) } }
+        if (nothingOpened) return SearchPage(inputs, showsResults = false)
+
+        val titles = texts.filter { SEARCH_TAB_TITLE_REGEX.containsMatchIn(it) }
+        val onSearchHost = activeInputHosts.any { AdultContentClassifier.isSearchEngineHost(it) }
+        val hiddenUrlBar = activeInputHosts.isEmpty() && titles.isNotEmpty()
+        if (!onSearchHost && !hiddenUrlBar && !isSearchAppOnly) return null
+
+        val typedQuery = inputs.any { extractDecodedQueries(it).isNotEmpty() || extractNormalizedHosts(it).isEmpty() }
+        val labels = texts.map { it.trim().lowercase(java.util.Locale.ROOT) }
+        val hasResultTabs = labels.count { it in RESULT_TABS } >= 2
+        if (typedQuery || titles.isNotEmpty()) {
+            // Without result tabs a search app is still listing suggestions and earlier searches.
+            return SearchPage(inputs + titles, showsResults = !isSearchAppOnly || hasResultTabs)
+        }
+
+        val isHome = if (isSearchAppOnly) {
+            !hasResultTabs
+        } else {
+            labels.any { it in SEARCH_HOME_LABELS }
+        }
+        return if (isHome) SearchPage(inputs, showsResults = false) else null
     }
 
     private fun evaluateBrowserStudyFilter(

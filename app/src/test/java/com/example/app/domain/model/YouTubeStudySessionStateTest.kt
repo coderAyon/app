@@ -77,12 +77,13 @@ class YouTubeStudySessionStateTest {
             state.evaluate(nonStudyDecision, nowElapsedMs = 2_700L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
         )
 
-        // Resuming playback >= 900ms after dismiss OR tapping Play -> immediately re-locks with PIN popup!
-        val relock = state.evaluate(nonStudyDecision, nowElapsedMs = 3_100L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
+        // A tap on the paused player is only checked again; the popup waits for real playback.
+        assertEquals(
+            StudySessionOutcome.ScheduleConfirmationScan("free_fire_gameplay", YouTubeStudySessionState.PLAY_TAP_RECHECK_MS),
+            state.evaluate(nonStudyDecision, nowElapsedMs = 4_600L, fromPlayOrTap = true, audioCurrentlyPlaying = false)
+        )
+        val relock = state.evaluate(nonStudyDecision, nowElapsedMs = 5_000L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
         assertTrue(relock is StudySessionOutcome.PauseAndShowLock)
-
-        val tapRelock = state.evaluate(nonStudyDecision, nowElapsedMs = 2_600L, fromPlayOrTap = true, audioCurrentlyPlaying = false)
-        assertTrue(tapRelock is StudySessionOutcome.PauseAndShowLock)
     }
 
     @Test
@@ -151,18 +152,39 @@ class YouTubeStudySessionStateTest {
         // must only silently re-pause instead of re-popping the popup immediately.
         assertEquals(
             StudySessionOutcome.SilentRePauseOnly,
-            state.evaluate(nonStudyDecision, nowElapsedMs = 3_500L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
+            state.evaluate(nonStudyDecision, nowElapsedMs = 4_800L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
         )
 
         // Once audio actually pauses, subsequent resume >= grace re-pops the lock popup.
         assertEquals(
             StudySessionOutcome.NoOp,
-            state.evaluate(nonStudyDecision, nowElapsedMs = 3_900L, fromPlayOrTap = false, audioCurrentlyPlaying = false)
+            state.evaluate(nonStudyDecision, nowElapsedMs = 5_200L, fromPlayOrTap = false, audioCurrentlyPlaying = false)
         )
         assertTrue(
-            state.evaluate(nonStudyDecision, nowElapsedMs = 4_200L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
+            state.evaluate(nonStudyDecision, nowElapsedMs = 5_600L, fromPlayOrTap = false, audioCurrentlyPlaying = true)
                 is StudySessionOutcome.PauseAndShowLock
         )
+    }
+
+    @Test
+    fun closingThePopupIsNotUndoneByAnotherNameForTheSameVideo() {
+        val state = YouTubeStudySessionState()
+        state.evaluate(nonStudyDecision, 1_000L, true, true)
+        state.onDismissToScroll("free_fire_gameplay", 2_000L)
+        val sameVideo = nonStudyDecision.copy(videoKey = "free_fire_gameplay_ep_12")
+
+        // Still stopping: silence it, whichever path reports it and even if it looks like a tap.
+        assertEquals(StudySessionOutcome.SilentRePauseOnly, state.evaluate(sameVideo, 2_600L, true, true))
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(nonStudyDecision, 3_400L, false, false))
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(sameVideo, 9_000L, false, false))
+        // Another title scrolled into view while everything is paused.
+        val elsewhere = nonStudyDecision.copy(videoKey = "funny_natok")
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(elsewhere, 10_000L, false, false))
+        assertEquals("free_fire_gameplay", state.dismissedVideoKey)
+
+        // Playing it again, or really opening another one, locks as before.
+        assertTrue(state.evaluate(sameVideo, 12_000L, false, true) is StudySessionOutcome.PauseAndShowLock)
+        assertTrue(state.evaluate(elsewhere, 13_000L, true, true) is StudySessionOutcome.PauseAndShowLock)
     }
 
     @Test

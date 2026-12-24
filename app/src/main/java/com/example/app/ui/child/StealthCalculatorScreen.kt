@@ -1,7 +1,7 @@
 package com.example.app.ui.child
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,11 +39,12 @@ import kotlin.math.abs
 /**
  * Functional calculator decoy shown when stealth disguise mode is enabled.
  * Entering the 4-digit Parent PIN and pressing '=' unlocks ShieldGuard without exposing
- * any parental-control UI or hints on failure.
+ * any parental-control UI or hints on failure. In personal use, holding '=' asks for a fingerprint instead.
  */
 @Composable
 fun StealthCalculatorScreen(
     onVerifyParentPin: (String) -> Boolean,
+    onLongPressEquals: (() -> Unit)? = null,
     onPinBruteForceAttempt: () -> Unit = {}
 ) {
     var display by remember { mutableStateOf("0") }
@@ -287,7 +288,9 @@ fun StealthCalculatorScreen(
                                     .aspectRatio(1.08f)
                                     .clip(CircleShape)
                                     .background(bg)
-                                    .clickable {
+                                    .combinedClickable(
+                                        onLongClick = onLongPressEquals.takeIf { label == "=" }
+                                    ) {
                                         when (label) {
                                             "AC" -> onClearAll()
                                             "⌫" -> onBackspace()

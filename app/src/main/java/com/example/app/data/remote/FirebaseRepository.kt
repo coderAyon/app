@@ -1014,27 +1014,18 @@ class FirebaseRepository(
         observeChildPolicyEvents(childDeviceId)
             .mapNotNull { (it as? ChildPolicySyncEvent.Updated)?.policy }
 
-    suspend fun setDeviceLocked(childDeviceId: String, locked: Boolean): Result<Unit> = runCatching {
-        val db = firestore() ?: error("Cloud Firestore is not initialized")
+    suspend fun setDeviceLocked(childDeviceId: String, locked: Boolean): Result<Unit> {
         val now = System.currentTimeMillis()
-        val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
-        withTimeout(FIRESTORE_TRANSACTION_TIMEOUT_MS) {
-            db.runTransaction { tx ->
-                val snap = tx.get(deviceRef)
-                if (!snap.exists()) return@runTransaction
-                val nextSeq = (snap.getLong("lockSequence") ?: 0L) + 1L
-                val fields = mutableMapOf<String, Any>(
-                    "isDeviceLocked" to locked,
-                    "lockUpdatedAt" to now,
-                    "lockSequence" to nextSeq,
-                    "updatedAt" to now
-                )
-                if (locked) {
-                    fields["emergencyUnlockedUntilMs"] = 0L
-                }
-                tx.update(deviceRef, fields)
-            }.await()
-        }
+        val fields = mutableMapOf<String, Any>(
+            "isDeviceLocked" to locked,
+            "lockUpdatedAt" to now,
+            // The server adds one, so there is no need to read the document first. A plain write
+            // reaches the child sooner than a transaction and shows on this phone at once.
+            "lockSequence" to FieldValue.increment(1L),
+            "updatedAt" to now
+        )
+        if (locked) fields["emergencyUnlockedUntilMs"] = 0L
+        return updateDeviceFields(childDeviceId, fields)
     }
 
     suspend fun setStudyMode(
@@ -1752,6 +1743,7 @@ class FirebaseRepository(
         var subReg: ListenerRegistration? = null
         val regLock = Any()
         var subRetryDelayMs = 4_000L
+        var docRetryDelayMs = 4_000L
         var docLatest: BonusRequest? = null
         var subLatest: BonusRequest? = null
 
@@ -1772,7 +1764,22 @@ class FirebaseRepository(
                 docReg = db.collection(COLLECTION_DEVICES)
                     .document(childDeviceId)
                     .addSnapshotListener { docSnap, error ->
-                        if (error != null || docSnap == null || !docSnap.exists()) return@addSnapshotListener
+                        if (error != null) {
+                            // Firestore ends a listener after an error, so attach a new one.
+                            synchronized(regLock) {
+                                docReg?.remove()
+                                docReg = null
+                            }
+                            val waitMs = docRetryDelayMs
+                            docRetryDelayMs = (docRetryDelayMs * 2).coerceAtMost(20_000L)
+                            launch {
+                                delay(waitMs)
+                                if (isActive) attachDocListener()
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (docSnap == null || !docSnap.exists()) return@addSnapshotListener
+                        docRetryDelayMs = 4_000L
                         val pendingMap = docSnap.get("pendingBonusRequest") as? Map<*, *>
                         val parsed = parseBonusRequestMap(pendingMap, fallbackId = "", fallbackChildId = childDeviceId)
                         synchronized(regLock) {
@@ -2620,11 +2627,16 @@ class FirebaseRepository(
     private suspend fun updateDeviceFields(childDeviceId: String, fields: Map<String, Any>): Result<Unit> = runCatching {
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         ensureAnonymousUserSignedIn()
-        withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
-            db.collection(COLLECTION_DEVICES)
-                .document(childDeviceId)
-                .update(fields)
-                .await()
+        try {
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .update(fields)
+                    .await()
+            }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            // Firestore keeps the write and sends it once the connection is back.
+            throw java.io.IOException("Slow connection. The change will be sent as soon as you are online.", e)
         }
     }
 

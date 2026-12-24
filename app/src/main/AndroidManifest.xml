@@ -105,6 +105,14 @@
             android:noHistory="true"
             android:theme="@style/Theme.App" />
 
+        <activity
+            android:name=".service.monitor.FingerprintGateActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.App.Transparent" />
+
         <activity-alias
             android:name=".MainLauncherAlias"
             android:enabled="true"

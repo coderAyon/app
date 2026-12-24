@@ -14,6 +14,10 @@ import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
@@ -152,7 +156,8 @@ class SmartControlVpnService : VpnService() {
                 val packages = policy.effectiveInternetBlockedPackages()
                 val domains = policy.effectiveBlockedDomains(
                     dailyReelsCount = todayUsage?.dailyReelsCount ?: 0,
-                    scheduleStudyActive = scheduleState.isStudyModeActive
+                    scheduleStudyActive = scheduleState.isStudyModeActive,
+                    perAppReelsCount = todayUsage?.perAppReelsMap().orEmpty()
                 )
                 establishOrRebuildTunnelLocked(packages, domains, policy.blockAdultDomains, generation)
             }
@@ -314,6 +319,7 @@ class SmartControlVpnService : VpnService() {
             val input = FileInputStream(tun.fileDescriptor)
             try {
                 while (isActive && vpnInterface === tun) {
+                    if (!awaitTunReadable(tun)) continue
                     val readBytes = input.read(buffer)
                     if (readBytes < 0) break
                 }
@@ -390,6 +396,7 @@ class SmartControlVpnService : VpnService() {
 
             try {
                 while (isActive && vpnInterface === tun) {
+                    if (!awaitTunReadable(tun)) continue
                     val readBytes = input.read(buffer)
                     if (readBytes < 0) break
                     if (readBytes == 0) continue
@@ -431,6 +438,22 @@ class SmartControlVpnService : VpnService() {
                     runCatching { output.close() }
                 }
             }
+        }
+    }
+
+    /**
+     * The TUN descriptor is non-blocking, so read() returns 0 at once when idle. Sleep in poll() instead of
+     * spinning a CPU core; the timeout lets the loop notice a teardown.
+     */
+    private fun awaitTunReadable(tun: ParcelFileDescriptor): Boolean {
+        val pollFd = StructPollfd().apply {
+            fd = tun.fileDescriptor
+            events = OsConstants.POLLIN.toShort()
+        }
+        return try {
+            Os.poll(arrayOf(pollFd), TUN_POLL_TIMEOUT_MS) > 0
+        } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.EINTR) false else throw IOException(e)
         }
     }
 
@@ -904,7 +927,7 @@ class SmartControlVpnService : VpnService() {
             Regex("""^(?:(?:www|html|lite|m)\.)?duckduckgo\.com$""")
         private val YANDEX_SEARCH_DOMAIN_REGEX =
             Regex("""^(?:(?:www|m)\.)?yandex\.(?:com|ru)$""")
-        private val dynamicBlockedDomains = Collections.synchronizedSet(HashSet<String>())
+        private val dynamicBlockedDomains = ConcurrentHashMap.newKeySet<String>()
 
         fun blockAdultHostDynamically(host: String) {
             val clean = com.example.app.domain.model.BlockedDomainsCatalog.normalizeDomain(host)
@@ -925,6 +948,7 @@ class SmartControlVpnService : VpnService() {
         )
         private const val NOTIFICATION_ID = 4202
         private const val DOMAIN_ALERT_COOLDOWN_MS = 120_000L
+        private const val TUN_POLL_TIMEOUT_MS = 2_000
         private const val DNS_QUEUE_CAPACITY = 256
         private const val DNS_WORKER_COUNT = 24
         private const val DNS_SOCKET_TIMEOUT_MS = 900

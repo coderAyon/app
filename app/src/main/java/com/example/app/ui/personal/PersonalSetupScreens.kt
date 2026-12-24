@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -155,6 +156,7 @@ internal fun PersonalProtectionScreen(
     overlayReady: Boolean,
     vpnReady: Boolean,
     adminReady: Boolean,
+    notificationAccessReady: Boolean,
     prayerReminders: Boolean,
     onAccessibility: () -> Unit,
     onAppInfo: () -> Unit,
@@ -162,6 +164,7 @@ internal fun PersonalProtectionScreen(
     onOverlay: () -> Unit,
     onVpn: () -> Unit,
     onAdmin: () -> Unit,
+    onNotificationAccess: () -> Unit,
     onDismiss: () -> Unit,
     onActivate: (() -> Unit)? = null,
     activating: Boolean = false
@@ -225,10 +228,16 @@ internal fun PersonalProtectionScreen(
             }
             item {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = SlateBorder)
-                Text("Recommended for Safe Search & Web", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
+                Text("Recommended", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
             }
             item {
                 PermissionOption("DNS Shield VPN", "Enforces Safe Search & blocks adult websites/images.", Icons.Rounded.VpnLock, vpnReady, onVpn)
+            }
+            item {
+                PermissionOption(
+                    "Notification access", "Lets Study Mode read the playing video's title, even behind an ad.",
+                    Icons.Rounded.Notifications, notificationAccessReady, onNotificationAccess
+                )
             }
             if (prayerReminders) item { PrayerReminderSetup() }
         }

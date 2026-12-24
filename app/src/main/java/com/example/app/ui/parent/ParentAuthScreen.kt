@@ -79,6 +79,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.SavedParentAccount
 import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
@@ -521,7 +522,7 @@ fun ParentAuthScreen(
 
                         Spacer(modifier = Modifier.height(20.dp))
 
-                        Button(
+                        PrimaryButton(
                             onClick = {
                                 if (selectedTab == 0) {
                                     onSignIn(email, password)
@@ -531,7 +532,6 @@ fun ParentAuthScreen(
                             },
                             enabled = !uiState.isAuthLoading && !isProcessingPhoto,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -753,11 +753,10 @@ fun ParentAuthScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Button(
+                                PrimaryButton(
                                     onClick = { launchBiometricPrompt() },
                                     enabled = gateInteractive,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
@@ -1289,14 +1288,10 @@ private fun SavedParentAccountsChooser(
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
-                Button(
+                PrimaryButton(
                     onClick = { onContinueAccount(account) },
                     enabled = !isAuthLoading,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricIndigo,
-                        contentColor = Color.White
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)

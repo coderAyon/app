@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.ui.components.Formatters
@@ -153,10 +154,9 @@ fun PairChildSheet(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        Button(
+                        PrimaryButton(
                             onClick = onRegenerate,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -328,10 +328,9 @@ fun PairChildSheet(
                         )
                     }
 
-                    Button(
+                    PrimaryButton(
                         onClick = onRegenerate,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(

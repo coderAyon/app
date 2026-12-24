@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.data.local.ScheduleCodec
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.PrayerReminderSettings
@@ -396,7 +397,7 @@ fun SchedulesSheet(
                     color = CrimsonAlert
                 )
             }
-            Button(
+            PrimaryButton(
                 enabled = !hasSameTimeConflict,
                 onClick = {
                     onSaveSchedules(draftRules, draftPrayerReminders)
@@ -412,7 +413,6 @@ fun SchedulesSheet(
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

@@ -81,6 +81,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
@@ -321,11 +322,10 @@ fun ChildProtectedScreen(
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        PrimaryButton(
                             onClick = { showRequestPopup = true },
                             enabled = !isPendingWaiting && !uiState.isRequestingBonus,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp)
@@ -437,13 +437,12 @@ fun ChildProtectedScreen(
                                 }
                             },
                             confirmButton = {
-                                Button(
+                                PrimaryButton(
                                     onClick = {
                                         showRequestPopup = false
                                         onRequestBonusReels(parsedReels, customNoteText)
                                     },
-                                    enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White)
+                                    enabled = parsedReels > 0 && !isPendingWaiting && !uiState.isRequestingBonus
                                 ) {
                                     Text(
                                         text = if (parsedReels > 0) "Send (+$parsedReels)" else "Send",

@@ -7,7 +7,8 @@ internal data class FeedNode(
     val top: Int,
     val right: Int,
     val bottom: Int,
-    val scrollable: Boolean = false
+    val scrollable: Boolean = false,
+    val reelView: Boolean = false
 )
 
 internal data class FeedReel(val label: String, val details: Set<String>)
@@ -29,6 +30,13 @@ internal object FeedReelFinder {
         return clean.length in 6..400 && (label.matches(clean) || banglaLabel.matches(clean))
     }
 
+    private val markSeparators = Regex("[,·•|\\n]")
+    private val marks = setOf("reel", "reels", "facebook reels", "instagram reels", "রিল", "রিলস", "রিলস ভিডিও")
+
+    /** Some cards only carry the word "Reels" next to the author, alone or in one long description. */
+    private fun hasReelMark(node: FeedNode): Boolean = node.reelView ||
+        (node.text.length in 3..400 && node.text.split(markSeparators).any { it.trim().lowercase() in marks })
+
     /**
      * The card nearest the middle of the screen. Tray thumbnails are too narrow, and a card
      * that is only peeking in at an edge is not being watched yet.
@@ -45,8 +53,53 @@ internal object FeedReelFinder {
                 it.top < screenHeight * 0.55f && it.bottom > screenHeight * 0.45f
         }
         if (cards.isEmpty()) return null
+        val named = nodes.filter { isReelLabel(it.text) }
+        return pick(nodes, cards, named, screenWidth, screenHeight)
+            ?: findMarkedCard(nodes, cards, lists, screenWidth, screenHeight)
+    }
+
+    private fun findMarkedCard(
+        nodes: List<FeedNode>,
+        cards: List<FeedNode>,
+        lists: List<FeedNode>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): FeedReel? {
+        // The bottom bar and the top tabs say "Reels" as well, but they are outside the list.
+        val marks = nodes.filter { mark ->
+            val y = (mark.top + mark.bottom) / 2
+            hasReelMark(mark) && mark !in lists && lists.any { y in it.top..it.bottom }
+        }
+        if (marks.isEmpty()) return null
         val middle = screenHeight / 2
-        val labels = nodes.filter { isReelLabel(it.text) }
+        val card = cards.filter { card ->
+            marks.any { (it.top + it.bottom) / 2 in card.top..card.bottom } && !holdsTray(card, nodes, screenWidth, screenHeight)
+        }.minWithOrNull(compareBy({ kotlin.math.abs((it.top + it.bottom) / 2 - middle) }, { it.bottom - it.top })) ?: return null
+        return FeedReel("reel", detailsOf(card, nodes))
+    }
+
+    private fun detailsOf(card: FeedNode, nodes: List<FeedNode>): Set<String> = ReelsDetector.contentTokens(
+        nodes.filter { (it.top + it.bottom) / 2 in card.top..card.bottom && !isReelLabel(it.text) }.map { it.text }
+    )
+
+    /** Tall pictures side by side are a tray of previews; none of them is being watched. */
+    private fun holdsTray(card: FeedNode, nodes: List<FeedNode>, screenWidth: Int, screenHeight: Int): Boolean {
+        val previews = nodes.filter {
+            it.top >= card.top - 8 && it.bottom <= card.bottom + 8 && it.bottom - it.top >= screenHeight * 0.12f &&
+                it.right - it.left in (screenWidth * 0.2f).toInt()..(screenWidth * 0.65f).toInt()
+        }
+        return previews.any { a -> previews.any { b -> b.left >= a.right - 8 && b.top < a.bottom && b.bottom > a.top } }
+    }
+
+    private fun pick(
+        nodes: List<FeedNode>,
+        cards: List<FeedNode>,
+        labels: List<FeedNode>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): FeedReel? {
+        fun visibleHeight(n: FeedNode) = minOf(n.bottom, screenHeight) - maxOf(n.top, 0)
+        val middle = screenHeight / 2
         val best = labels.filterNot { marker ->
             // Several labels side by side are the thumbnails of a horizontal Reels tray.
             val isThumbnail = marker.right - marker.left < screenWidth * 0.6f && visibleHeight(marker) >= screenHeight * 0.12f
@@ -61,9 +114,7 @@ internal object FeedReelFinder {
         }.minByOrNull { (_, card) -> kotlin.math.abs((card.top + card.bottom) / 2 - middle) } ?: return null
         val (marker, card) = best
         val name = marker.text.trim().lowercase()
-        val details = ReelsDetector.contentTokens(
-            nodes.filter { (it.top + it.bottom) / 2 in card.top..card.bottom && !isReelLabel(it.text) }.map { it.text }
-        ).filterNotTo(linkedSetOf()) { it in name }
+        val details = detailsOf(card, nodes).filterNotTo(linkedSetOf()) { it in name }
         return FeedReel(name.take(160), details)
     }
 }
@@ -121,7 +172,8 @@ internal class FeedReelTracker {
 
     // One page can post several Reels in a row, so captions separate them when both are readable.
     private fun Seen.matches(reel: FeedReel) = label == reel.label &&
-        (details.isEmpty() || reel.details.isEmpty() || details.any { it in reel.details })
+        (details.isEmpty() || reel.details.isEmpty() ||
+            details.count { it in reel.details } * 2 >= minOf(details.size, reel.details.size))
 
     companion object {
         const val DWELL_MS = 1_000L

@@ -57,6 +57,7 @@ class ReelsDetector(
     private var pendingPersonalScrollDeltaY = 0L
     private var pendingPersonalScrollElapsedMs = 0L
 
+    private val watchedReels = WatchedReels()
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
     fun updateConfirmedContext(
@@ -109,7 +110,7 @@ class ReelsDetector(
                     lastContentTokens = emptySet()
                     lastContentChangeElapsedMs = 0L
                 }
-                if (lastCountedReelPackage == canonical) resetReelIdentity()
+                if (lastCountedReelPackage == canonical) resetReelIdentity(nowElapsedMs)
             }
         }
         return confirmed
@@ -447,6 +448,7 @@ class ReelsDetector(
                     (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS)
             if (!contextActive) return@synchronized false
 
+            val alreadyWatched = watchedReels.onContent(canonical, tokens, nowElapsedMs)
             if (lastContentPackage != canonical || lastContentTokens.isEmpty()) {
                 lastContentPackage = canonical
                 lastContentTokens = tokens
@@ -474,6 +476,12 @@ class ReelsDetector(
             }
             if (!significantReplacement) {
                 lastContentTokens = tokens
+                return@synchronized false
+            }
+
+            if (alreadyWatched) {
+                lastContentTokens = tokens
+                lastContentChangeElapsedMs = nowElapsedMs
                 return@synchronized false
             }
 
@@ -593,6 +601,16 @@ class ReelsDetector(
                 lastScrollToIndex = toIndex
                 lastObservedScrollY = scrollY.takeIf { it >= 0 }
             }
+            val alreadyWatched = watchedReels.onScroll(canonical, tokens, toIndex, scrollDeltaY, nowElapsedMs)
+            if (alreadyWatched) {
+                pendingPersonalScrollDeltaY = 0L
+                if (tokens.isNotEmpty()) {
+                    lastContentPackage = canonical
+                    lastContentTokens = tokens
+                    lastContentChangeElapsedMs = nowElapsedMs
+                }
+                return@synchronized false
+            }
             if (requireVerticalMovement && !hasPersonalMovement) return@synchronized false
 
             val replacedContent = tokens.isNotEmpty() && lastContentPackage == canonical &&
@@ -691,11 +709,13 @@ class ReelsDetector(
             pendingPersonalScrollDeltaY = 0L
             pendingPersonalScrollElapsedMs = 0L
             resetReelIdentity()
+            watchedReels.reset()
             recentScrollTimestamps.clear()
         }
     }
 
-    private fun resetReelIdentity() {
+    private fun resetReelIdentity(nowElapsedMs: Long = lastConfirmedShortFormElapsedMs) {
+        watchedReels.leavePlayer(nowElapsedMs)
         lastCountedReelPackage = ""
         lastCountedReelIndex = -1
         lastCountedScrollY = 0

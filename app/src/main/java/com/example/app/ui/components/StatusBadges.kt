@@ -49,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.Icon
@@ -262,6 +263,7 @@ fun PinEntryPanel(
     isUnlocked: Boolean = false,
     expandVertically: Boolean = false,
     submitButtonText: String = "Slide to Unlock",
+    onFingerprint: (() -> Unit)? = null,
     onPinInputChanged: () -> Unit = {},
     onPinComplete: (String) -> Unit
 ) {
@@ -464,6 +466,20 @@ fun PinEntryPanel(
                         onPinComplete(submittedPin)
                     }
                 )
+            }
+
+            if (onFingerprint != null && !isUnlocked) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(onClick = onFingerprint) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = null,
+                        tint = ElectricIndigo,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Use fingerprint", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             if ((secondaryActionText != null && onSecondaryAction != null) || onDismiss != null) {

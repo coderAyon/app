@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.DoomscrollLimit
@@ -1158,10 +1159,9 @@ private fun ModeOverviewSheet(
             }
 
             if (onStartSaved != null) {
-                Button(
+                PrimaryButton(
                     onClick = onStartSaved,
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1185,10 +1185,9 @@ private fun ModeOverviewSheet(
                     )
                 }
             } else {
-                Button(
+                PrimaryButton(
                     onClick = onOpenPicker,
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1500,13 +1499,9 @@ internal fun AppSelectionGridDialog(
                     TextButton(onClick = onDismiss) {
                         Text("Cancel", color = TextSecondary)
                     }
-                    Button(
+                    PrimaryButton(
                         enabled = selectedPackages.isNotEmpty(),
-                        onClick = { onConfirmSelection(selectedPackages) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricIndigo,
-                            contentColor = Color.White
-                        )
+                        onClick = { onConfirmSelection(selectedPackages) }
                     ) {
                         Text(
                             text = if (isCurrentlyEnabled) {

@@ -188,28 +188,25 @@ class OverlayLockManager(
     fun showStudyContentPaused(
         videoKey: String,
         categoryLabel: String,
-        detailText: String,
         isHarmful: Boolean = false,
         onDismissToScroll: () -> Unit,
         onAllowVideoWithPin: () -> Unit
     ) {
-        val badge = if (isHarmful) "SAFE FILTER · PAUSED" else "STUDY MODE · VIDEO PAUSED"
         val title = when {
-            isHarmful -> "Unsafe content paused"
-            categoryLabel == "YouTube Shorts" -> "Short paused during Study Mode"
-            else -> "Non-study video paused"
+            isHarmful -> "Unsafe video paused"
+            categoryLabel == "YouTube Shorts" -> "Shorts paused"
+            else -> "Not a study video"
         }
-        val subtitle = "$detailText\nPlayback is paused. Close this popup to find a study video, or enter your $pinLabel to play."
         showInternal(
             mode = LockOverlayMode.STUDY_CONTENT_PAUSED,
             targetKey = videoKey.ifBlank { LockOverlayMode.STUDY_CONTENT_PAUSED.name },
-            badgeText = badge,
+            badgeText = "",
             headline = title,
-            subtitle = subtitle,
+            subtitle = "",
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             expandPinByDefault = false,
-            returnHomeLabel = "Close & Scroll",
+            returnHomeLabel = "Close",
             navigateHomeOnReturn = false,
             onReturnHome = onDismissToScroll,
             onRequestBonusReels = { _, _ -> },
@@ -311,11 +308,11 @@ class OverlayLockManager(
             targetKey = "TAMPER:$actionLabel",
             badgeText = "${pinLabel.uppercase()} REQUIRED",
             headline = "Protection Locked",
-            subtitle = "Enter the 4-digit $pinLabel to unlock $actionLabel (3-minute access). Without the PIN, uninstall and clear data remain locked.",
+            subtitle = "Unlocks $actionLabel for 3 minutes.",
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             expandPinByDefault = true,
-            returnHomeLabel = "Cancel & Return Home",
+            returnHomeLabel = "Cancel",
             onReturnHome = onReturnHome,
             onRequestBonusReels = { _, _ -> },
             onPinUnlocked = onPinVerified
@@ -338,18 +335,9 @@ class OverlayLockManager(
             cleanTarget
         }
         val subtitleText = when {
-            isAdultContent && isSearchTarget ->
-                "Search results for restricted content cannot be loaded while Safe Browsing is enabled."
-            isAdultContent ->
-                "\"$cleanTarget\" could not be loaded (Error 404) while Safe Browsing is enabled."
-            isStudyFiltered && isSearchTarget ->
-                "Search \"$displayQuery\" was paused under Browser Study Mode. Stick to study topics or enter PIN to override."
-            isStudyFiltered ->
-                "\"$displayQuery\" is paused while Browser Study Mode is active. Focus on study sites or ask for PIN."
-            preferences.isPersonalUse() ->
-                "\"$cleanTarget\" is restricted under your Safe Web settings."
-            else ->
-                "\"$cleanTarget\" is restricted under your parent's web rules."
+            isAdultContent -> "Safe Browsing is on. You can search for something else."
+            isStudyFiltered -> "\"$displayQuery\" is not a study topic."
+            else -> "\"$cleanTarget\" is on the blocked list."
         }
         val targetKey = if (isStudyFiltered) {
             "BROWSER:STUDY:$cleanTarget"
@@ -360,13 +348,13 @@ class OverlayLockManager(
             mode = LockOverlayMode.BROWSER_BLOCKED,
             targetKey = targetKey,
             badgeText = when {
-                isAdultContent -> "ERROR 404 • SAFE BROWSING"
-                isStudyFiltered -> "STUDY MODE • BROWSER FILTER"
+                isAdultContent -> "SAFE BROWSING"
+                isStudyFiltered -> "STUDY MODE"
                 else -> "WEBSITE RESTRICTED"
             },
             headline = when {
-                isAdultContent -> "404 · Page Unavailable"
-                isStudyFiltered -> "Distraction Blocked"
+                isAdultContent -> "Page blocked"
+                isStudyFiltered -> "Not for study time"
                 preferences.isPersonalUse() -> "Site Blocked"
                 else -> "Site Blocked by Parent"
             },
@@ -375,9 +363,8 @@ class OverlayLockManager(
             showBonusRequestButton = false,
             expandPinByDefault = false,
             returnHomeLabel = when {
-                isAdultContent && !navigateHome -> "Go Back"
-                isStudyFiltered -> "Back to Study"
-                else -> "Close & Return Home"
+                !navigateHome -> "Search something else"
+                else -> "Close"
             },
             navigateHomeOnReturn = navigateHome,
             onReturnHome = onReturnHome,
@@ -708,10 +695,11 @@ class OverlayLockManager(
         }.apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
+                // Opaque, so nothing of the app or Home screen shows through.
                 intArrayOf(
-                    Color.parseColor("#EB0F172A"),
-                    Color.parseColor("#F00C1220"),
-                    Color.parseColor("#F2090D18")
+                    Color.parseColor("#1E2A5A"),
+                    Color.parseColor("#141C3A"),
+                    Color.parseColor("#0C1226")
                 )
             )
             isFocusable = true
@@ -782,10 +770,12 @@ class OverlayLockManager(
             )
             setPadding(dp(14), dp(5), dp(14), dp(5))
         }
-        card.addView(
-            badge,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
+        if (badgeText.isNotBlank()) {
+            card.addView(
+                badge,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+        }
 
         val titleView = TextView(appContext).apply {
             text = headline
@@ -793,7 +783,7 @@ class OverlayLockManager(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(6))
+            setPadding(0, dp(12), 0, dp(if (subtitle.isBlank()) 18 else 6))
         }
         card.addView(titleView)
 
@@ -805,7 +795,7 @@ class OverlayLockManager(
             setLineSpacing(dp(3).toFloat(), 1.0f)
             setPadding(0, 0, 0, dp(16))
         }
-        card.addView(subtitleView)
+        if (subtitle.isNotBlank()) card.addView(subtitleView)
 
         if (showBonusRequestButton) {
             val unitLabel = if (bonusUnitIsMinutes) "Min" else "Reels"
@@ -1304,6 +1294,38 @@ class OverlayLockManager(
             pinContainer.visibility = if (pinContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
+        // The phone's fingerprint belongs to whoever uses this phone, so it can stand in for a
+        // Personal PIN but never for a Parent PIN on a child's device.
+        if (preferences.isPersonalUse()) {
+            val fingerprintButton = TextView(appContext).apply {
+                text = "Use fingerprint"
+                setTextColor(primaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                background = roundedDrawable(
+                    fillColor = indigoBg,
+                    strokeColor = Color.TRANSPARENT,
+                    strokeWidthPx = 0,
+                    cornerRadiusPx = dp(14).toFloat()
+                )
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                setOnClickListener {
+                    FingerprintGateActivity.launch(appContext) {
+                        failedPinAttempts = 0
+                        pinLockedUntilElapsedMs = 0L
+                        onPinUnlocked()
+                    }
+                }
+            }
+            card.addView(
+                fingerprintButton,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            )
+        }
+
         if (showReturnHomeButton) {
             val homeButton = TextView(appContext).apply {
                 text = returnHomeLabel
@@ -1331,7 +1353,7 @@ class OverlayLockManager(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
-        card.alpha = if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) 0.92f else 0f
+        // Never start invisible: if the system skips the animation only the background would be left.
         card.translationY = if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) dp(6).toFloat() else dp(12).toFloat()
         scrollInner.addView(card, cardParams)
         scrollContainer.addView(
@@ -1349,7 +1371,6 @@ class OverlayLockManager(
             )
         )
         card.animate()
-            .alpha(1f)
             .translationY(0f)
             .setDuration(if (mode == LockOverlayMode.STUDY_CONTENT_PAUSED) 120L else 260L)
             .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))

@@ -21,7 +21,8 @@ class AntiBypassDetectorTest {
             "com.ludashi.dualspace" to "Dual Space",
             "com.applisto.appcloner" to "App Cloner",
             "oasisfeng.island" to "Island",
-            "com.custom.proxygate" to "Free Proxy Tunnel"
+            "com.custom.proxygate" to "Free Proxy Tunnel",
+            "com.github.kr328.clash" to "Clash"
         )
 
         for ((pkg, label) in bypassPackages) {
@@ -46,7 +47,9 @@ class AntiBypassDetectorTest {
             "com.brave.browser" to "Brave",
             "com.android.proxyhandler" to "ProxyHandler",
             "com.android.vpndialogs" to "VpnDialogs",
-            "org.khanacademy.android" to "Khan Academy"
+            "org.khanacademy.android" to "Khan Academy",
+            "com.supercell.clashofclans" to "Clash of Clans",
+            "com.supercell.clashroyale" to "Clash Royale"
         )
 
         for ((pkg, label) in safePackages) {
@@ -260,5 +263,29 @@ class AntiBypassDetectorTest {
         val defaultPolicy = ChildDevicePolicy(childDeviceId = "c2", parentId = "p2")
         assertFalse(defaultPolicy.browserStudyModeEnabled)
         assertTrue(defaultPolicy.antiBypassGuardEnabled)
+    }
+
+    private fun playStoreBlocked(vararg texts: String) = AntiBypassDetector.evaluate(
+        packageName = "com.android.vending",
+        uiContext = ScreenUiContext(emptyList(), texts.toList(), emptyList()),
+        antiBypassGuardEnabled = true,
+        isSetupComplete = true,
+        isTamperBypassActive = false
+    ).blocked
+
+    @Test
+    fun `ordinary Play Store search is not blocked by one result that mentions a VPN`() {
+        assertFalse(
+            playStoreBlocked(
+                "Search", "browser", "Filters", "Sponsored", "Chrome", "Install",
+                "Opera browser with free VPN", "Star rating: 4.5", "Firefox"
+            )
+        )
+        assertTrue(playStoreBlocked("Search", "fast vpn", "Filters", "Something else", "Install"))
+        assertTrue(
+            playStoreBlocked(
+                "a", "b", "c", "d", "Install", "Turbo VPN - Fast", "Super VPN Master", "Proton VPN: Private"
+            )
+        )
     }
 }

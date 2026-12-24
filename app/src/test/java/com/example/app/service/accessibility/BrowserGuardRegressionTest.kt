@@ -308,4 +308,51 @@ class BrowserGuardRegressionTest {
         )
         assertFalse("Native offline block URL must never re-trigger BrowserGuard", offlinePage.blocked)
     }
+
+    private fun chrome(input: List<String>, texts: List<String>, ids: List<String> = listOf("com.android.chrome:id/url_bar")) =
+        BrowserGuardDetector.evaluate("com.android.chrome", ScreenUiContext(ids, texts, emptyList(), input), permissivePolicy, 0)
+
+    @Test
+    fun `an earlier adult search does not block the next normal one`() {
+        val history = listOf("porn videos", "sex video", "xxx", "pornhub.com")
+        assertFalse(chrome(listOf("https://www.google.com/"), listOf("Google", "I'm Feeling Lucky") + history).blocked)
+        assertFalse(chrome(listOf("google.com"), listOf("Google", "Recent searches") + history).blocked)
+        // Suggestions and the new tab page.
+        assertFalse(chrome(listOf("weather"), history, listOf("com.android.chrome:id/omnibox_suggestions_dropdown")).blocked)
+        assertFalse(chrome(listOf("Search or type URL"), history, listOf("com.android.chrome:id/search_box_text")).blocked)
+        // Results of a clean query that mention an adult word.
+        val results = listOf("dhaka weather - Google Search", "Is porn bad for you?", "Weather today")
+        assertFalse(chrome(listOf("https://www.google.com/search?q=dhaka+weather", "dhaka weather"), results).blocked)
+        assertFalse(chrome(emptyList(), results).blocked)
+
+        val app = "com.google.android.googlequicksearchbox"
+        assertFalse(BrowserGuardDetector.evaluate(app, ScreenUiContext(emptyList(), listOf("Discover", "Search") + history, emptyList()), permissivePolicy, 0).blocked)
+        assertFalse(BrowserGuardDetector.evaluate(app, ScreenUiContext(emptyList(), history, emptyList(), listOf("dhaka weather")), permissivePolicy, 0).blocked)
+    }
+
+    @Test
+    fun `adult searches stay blocked on every search page`() {
+        assertTrue(chrome(listOf("https://www.google.com/search?q=porn+videos"), listOf("Google")).blocked)
+        assertTrue(chrome(listOf("google.com", "porn videos"), listOf("Google")).blocked)
+        assertTrue(chrome(emptyList(), listOf("porn videos - Google Search")).blocked)
+        assertTrue(chrome(listOf("https://www.pornhub.com/"), listOf("Google")).blocked)
+        assertTrue(chrome(emptyList(), listOf("porn videos - Google সার্চ")).blocked)
+        val banglaApp = ScreenUiContext(emptyList(), listOf("সমস্ত কিছু", "ছবি", "ভিডিও", "porn videos"), emptyList())
+        assertTrue(BrowserGuardDetector.evaluate("com.google.android.googlequicksearchbox", banglaApp, permissivePolicy, 0).blocked)
+        val app = ScreenUiContext(emptyList(), listOf("All", "Images", "Videos"), emptyList(), listOf("porn videos"))
+        assertTrue(BrowserGuardDetector.evaluate("com.google.android.googlequicksearchbox", app, permissivePolicy, 0).blocked)
+    }
+
+    @Test
+    fun `tab overview is told apart from an open page`() {
+        val overview = ScreenUiContext(listOf("com.android.chrome:id/tab_list_recycler_view"), listOf("Old tab"), emptyList())
+        assertTrue(BrowserGuardDetector.isTabOverview(overview))
+        val page = ScreenUiContext(
+            viewIds = listOf("com.android.chrome:id/url_bar", "com.android.chrome:id/tab_list_recycler_view"),
+            textsAndDescriptions = listOf("Page"),
+            classNames = emptyList(),
+            inputOrUrlTexts = listOf("example.com")
+        )
+        assertFalse(BrowserGuardDetector.isTabOverview(page))
+    }
 }

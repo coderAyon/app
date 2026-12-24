@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DeviceHardwareCatalog
 import com.example.app.domain.model.PhoneFinishPalette
@@ -314,7 +315,7 @@ fun EditDeviceSheet(
                 )
             }
 
-            Button(
+            PrimaryButton(
                 onClick = {
                     onSave(
                         policy.childDeviceId,
@@ -326,7 +327,6 @@ fun EditDeviceSheet(
                 },
                 enabled = !isSaving && !isProcessingPhoto,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

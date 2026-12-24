@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.theme.CrimsonAlert
@@ -217,11 +218,10 @@ fun ParentProfileSheet(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            Button(
+            PrimaryButton(
                 onClick = { onSave(nickname, avatarBase64) },
                 enabled = !isSaving && !isProcessingPhoto,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

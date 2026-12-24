@@ -51,6 +51,19 @@ class FeedReelTrackerTest {
             assertFalse(text, FeedReelFinder.isReelLabel(text))
     }
 
+    @Test fun findsCardsThatOnlyCarryTheReelsMark() {
+        val card = FeedNode("", 0, 600, 1080, 1700)
+        val caption = FeedNode("Morning in Dhaka", 20, 1500, 900, 1560)
+        val found = find(card, FeedNode("Reels", 200, 640, 320, 690), caption)
+        assertTrue("morning in dhaka" in found!!.details)
+        assertNotNull(find(card, FeedNode("Rakib Hasan, 2 hrs ago, Reels, Shared with: Public", 20, 610, 1060, 700), caption))
+        assertNotNull(find(card, FeedNode("", 0, 700, 1080, 1500, reelView = true), caption))
+        // Bottom bar, a photo about something else, and a tray of previews.
+        assertNull(find(card, FeedNode("Reels", 0, 2210, 200, 2300), caption))
+        assertNull(find(card, FeedNode("Fishing reels for sale", 20, 610, 1060, 700), caption))
+        assertNull(find(card, FeedNode("Reels", 20, 610, 200, 660), FeedNode("A", 20, 700, 500, 1600), FeedNode("B", 520, 700, 1000, 1600)))
+    }
+
     @Test fun countsOnceAfterStayingOnScreen() {
         val tracker = FeedReelTracker()
         val first = find(*reel())

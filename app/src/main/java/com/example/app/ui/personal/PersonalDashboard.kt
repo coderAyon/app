@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -74,6 +75,7 @@ import com.example.app.domain.model.*
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import com.example.app.service.admin.DeviceAdminHelper
 import com.example.app.service.monitor.GuardianForegroundService
+import com.example.app.service.monitor.ShieldNotificationHiderService
 import com.example.app.service.reminders.PrayerReminderAlarm
 import com.example.app.service.vpn.SmartControlVpnService
 import com.example.app.ui.child.StealthCalculatorScreen
@@ -93,6 +95,7 @@ import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -112,6 +115,12 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         current.hasGlobalReelsLimit() || current.perAppReelsLimits.keys.any { current.customReelsLimitForPackage(it) != null }
     } == true
     var signedIn by rememberSaveable { mutableStateOf(false) }
+    // When to ask for the PIN again after the app left the screen; 0 while it is in front.
+    var signOutAtElapsedMs by rememberSaveable { mutableLongStateOf(0L) }
+    remember {
+        if (signedIn && PersonalSessionPolicy.isExpired(signOutAtElapsedMs, SystemClock.elapsedRealtime())) signedIn = false
+        true
+    }
     var awaitingExternalSettingsResult by remember { mutableStateOf(false) }
     val activated by prefs.setupCompleteFlow.collectAsStateWithLifecycle()
     var activating by remember { mutableStateOf(false) }
@@ -132,24 +141,37 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var usageAccessReady by remember(context) { mutableStateOf(container.usageStatsCollector.hasUsageAccessPermission()) }
     var vpnReady by remember { mutableStateOf(false) }
     var adminReady by remember(context) { mutableStateOf(DeviceAdminHelper.isAdminActive(context)) }
+    var notificationAccessReady by remember(context) {
+        mutableStateOf(ShieldNotificationHiderService.isNotificationAccessEnabled(context))
+    }
     fun refreshPermissions() {
         accessibilityReady = GuardianAccessibilityService.isServiceEnabled(context)
         overlayReady = Settings.canDrawOverlays(context)
         usageAccessReady = container.usageStatsCollector.hasUsageAccessPermission()
         vpnReady = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
         adminReady = DeviceAdminHelper.isAdminActive(context)
+        notificationAccessReady = ShieldNotificationHiderService.isNotificationAccessEnabled(context)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> {
+                    if (signedIn && PersonalSessionPolicy.isExpired(signOutAtElapsedMs, SystemClock.elapsedRealtime())) {
+                        signedIn = false
+                    }
+                    signOutAtElapsedMs = 0L
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     awaitingExternalSettingsResult = false
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val isConfigChange = (context as? ComponentActivity)?.isChangingConfigurations == true
-                    if (!awaitingExternalSettingsResult && !isConfigChange && signedIn) {
-                        signedIn = false
+                    if (!isConfigChange && signedIn) {
+                        signOutAtElapsedMs = PersonalSessionPolicy.signOutAt(
+                            leftAtElapsedMs = SystemClock.elapsedRealtime(),
+                            sentToPermissionScreen = awaitingExternalSettingsResult
+                        )
                     }
                 }
                 else -> Unit
@@ -285,6 +307,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             overlayReady = overlayReady,
             vpnReady = vpnReady,
             adminReady = adminReady,
+            notificationAccessReady = notificationAccessReady,
             prayerReminders = (policy?.prayerReminders?.enabledMask ?: 0) != 0,
             onAccessibility = {
                 awaitingExternalSettingsResult = true
@@ -303,6 +326,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 if (prepareIntent != null) openSettings(prepareIntent)
                 else if (!firstSetup) GuardianForegroundService.notifyVpnPermissionChanged(context)
             },
+            onNotificationAccess = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
             onAdmin = {
                 openSettings(DeviceAdminHelper.createActivationIntent(context, personalUse = true))
             },
@@ -331,9 +355,12 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             0 -> {
                 val creating = prefs.getPersonalPinHash().isEmpty()
                 if (!creating && (launchedFromStealthAlias || prefs.getChildHideAppMode() != HideAppMode.VISIBLE)) {
-                    StealthCalculatorScreen(onVerifyParentPin = { pin ->
-                        PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
-                    })
+                    StealthCalculatorScreen(
+                        onVerifyParentPin = { pin ->
+                            PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash()).also { signedIn = it }
+                        },
+                        onLongPressEquals = { askFingerprint(context) { signedIn = true } }
+                    )
                 } else {
                     PersonalPinPanel(
                         creating = creating,
@@ -341,7 +368,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         onResetPin = if (!creating) ({ newPin ->
                             prefs.setPersonalPinHash(PinHasher.hashPin(newPin, prefs.getOrCreateChildDeviceId()))
                             signedIn = true
-                        }) else null
+                        }) else null,
+                        onFingerprintVerified = if (!creating) ({ signedIn = true }) else null
                     ) { pin ->
                         if (creating) {
                             scope.launch {
@@ -385,8 +413,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                     }
                 }
                 val nav = rememberDashboardPagerController()
-                val activeTab = nav.selectedTab
-                val bottomNavVisibility = rememberBottomBarScrollVisibilityState(resetKey = activeTab)
+                val pagesToPreload = rememberPagerPreloadCount()
+                val bottomNavVisibility = rememberBottomBarScrollVisibilityState(nav)
+                val loadDayUsage: suspend (Long) -> UsageDayDetail? = remember(container) {
+                    { dayStart ->
+                        withContext(Dispatchers.IO) {
+                            runCatching { container.usageStatsCollector.collectDayDetail(dayStart) }.getOrNull()
+                        }
+                    }
+                }
 
     var inventory by remember { mutableStateOf(InstalledAppInventory(emptyMap(), emptySet())) }
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -486,15 +521,18 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             delay(5_000)
         }
     }
-    LaunchedEffect(db, activeTab, protectionActive) {
-        if (activeTab != 3 || !protectionActive) return@LaunchedEffect
-        while (true) {
-            withContext(Dispatchers.IO) {
-                runCatching { container.networkUsageCollector.collectTodayNetworkUsage() }
-            }.getOrNull()?.let { bytes ->
-                network = bytes
+    LaunchedEffect(db, protectionActive) {
+        if (!protectionActive) return@LaunchedEffect
+        // Wait for the swipe to settle so loading data never competes with the tab animation.
+        snapshotFlow { nav.pagerState.settledPage == 3 }.collectLatest { networkTabOpen ->
+            while (networkTabOpen) {
+                withContext(Dispatchers.IO) {
+                    runCatching { container.networkUsageCollector.collectTodayNetworkUsage() }
+                }.getOrNull()?.let { bytes ->
+                    network = bytes
+                }
+                delay(5_000)
             }
-            delay(5_000)
         }
     }
     val totalUsageMs = remember(usage) { usage.values.sum() }
@@ -589,7 +627,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 HorizontalPager(
                     state = nav.pagerState,
-                    beyondViewportPageCount = 3,
+                    beyondViewportPageCount = pagesToPreload,
                     key = { it },
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
@@ -598,7 +636,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         { active ->
                             if (active && (hasReelsLimit || floatingCounterEnabled)) enableReelsProtection()
                             else change { it.copy(protectionEnabled = active) }
-                        }, isOverviewVisible = nav.isOverviewActive, bottomContentPadding = bottomPadding)
+                        }, isOverviewVisible = nav.isOverviewActive, bottomContentPadding = bottomPadding,
+                        loadDayUsage = loadDayUsage)
                     1 -> ControlsTab(
                         child = dashboard,
                         onToggleDeviceLock = { lock ->
@@ -942,8 +981,31 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     if (settingsOpen) permissions(false)
     val pinAction = pinDialog
     if (pinAction != null) {
+        fun runVerifiedAction() {
+            when (pinAction) {
+                "change" -> pinDialog = "new"
+                "uninstall" -> {
+                    prefs.grantTamperBypass(3 * 60_000L)
+                    pinDialog = null
+                    Toast.makeText(context, "Uninstall settings unlocked for 3 minutes", Toast.LENGTH_LONG).show()
+                }
+                else -> {
+                    pinDialog = null
+                    GuardianForegroundService.stop(context)
+                    SmartControlVpnService.stop(context)
+                    container.overlayLockManager.hideOverlay()
+                    GuardianAccessibilityService.resetSessionState()
+                    prefs.setRole(AppRole.UNASSIGNED)
+                }
+            }
+        }
         Dialog(onDismissRequest = { pinDialog = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            PersonalPinPanel(creating = pinAction == "new", onCancel = { pinDialog = null }, fullScreen = false) { pin ->
+            PersonalPinPanel(
+                creating = pinAction == "new",
+                onCancel = { pinDialog = null },
+                fullScreen = false,
+                onFingerprintVerified = if (pinAction != "new") ::runVerifiedAction else null
+            ) { pin ->
                 if (pinAction == "new") {
                     prefs.setPersonalPinHash(PinHasher.hashPin(pin, prefs.getOrCreateChildDeviceId()))
                     pinDialog = null
@@ -951,19 +1013,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 } else if (!PinHasher.verifyPin(pin, prefs.getOrCreateChildDeviceId(), prefs.getPersonalPinHash())) {
                     false
                 } else {
-                    if (pinAction == "change") pinDialog = "new"
-                    else if (pinAction == "uninstall") {
-                        prefs.grantTamperBypass(3 * 60_000L)
-                        pinDialog = null
-                        Toast.makeText(context, "Uninstall settings unlocked for 3 minutes", Toast.LENGTH_LONG).show()
-                    } else {
-                        pinDialog = null
-                        GuardianForegroundService.stop(context)
-                        SmartControlVpnService.stop(context)
-                        container.overlayLockManager.hideOverlay()
-                        GuardianAccessibilityService.resetSessionState()
-                        prefs.setRole(AppRole.UNASSIGNED)
-                    }
+                    runVerifiedAction()
                     true
                 }
             }
@@ -1070,12 +1120,23 @@ private fun Set<String>.withItem(item: String, add: Boolean): Set<String> {
     return if (add) otherApps + canonical else otherApps
 }
 
+private fun askFingerprint(context: Context, onVerified: () -> Unit) {
+    BiometricAuthHelper.promptFingerprint(
+        context = context,
+        onSuccess = onVerified,
+        onError = { message ->
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    )
+}
+
 @Composable
 private fun PersonalPinPanel(
     creating: Boolean,
     onCancel: (() -> Unit)?,
     fullScreen: Boolean = true,
     onResetPin: ((String) -> Unit)? = null,
+    onFingerprintVerified: (() -> Unit)? = null,
     onSubmit: (String) -> Boolean
 ) {
     val context = LocalContext.current
@@ -1169,6 +1230,9 @@ private fun PersonalPinPanel(
                         effectiveCreating -> "Slide to Continue"
                         else -> "Slide to Unlock"
                     },
+                    onFingerprint = if (!effectiveCreating && onFingerprintVerified != null) ({
+                        askFingerprint(context, onFingerprintVerified)
+                    }) else null,
                     onPinInputChanged = { if (!locked) error = null },
                     onPinComplete = { entered ->
                         if (effectiveCreating && !confirming) {
