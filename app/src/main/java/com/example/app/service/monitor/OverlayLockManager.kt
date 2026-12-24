@@ -325,28 +325,48 @@ class OverlayLockManager(
     fun showBrowserBlocked(
         blockedTarget: String,
         isAdultContent: Boolean,
+        isStudyFiltered: Boolean = false,
         navigateHome: Boolean = !isAdultContent,
         onReturnHome: () -> Unit,
         onParentOverride: () -> Unit
     ) {
         val cleanTarget = blockedTarget.take(64)
         val isSearchTarget = blockedTarget.startsWith("search:", ignoreCase = true)
+        val displayQuery = if (isSearchTarget) {
+            cleanTarget.removePrefix("search:").trim().ifBlank { "non-study search" }
+        } else {
+            cleanTarget
+        }
         val subtitleText = when {
             isAdultContent && isSearchTarget ->
                 "Search results for restricted content cannot be loaded while Safe Browsing is enabled."
             isAdultContent ->
                 "\"$cleanTarget\" could not be loaded (Error 404) while Safe Browsing is enabled."
+            isStudyFiltered && isSearchTarget ->
+                "Search \"$displayQuery\" was paused under Browser Study Mode. Stick to study topics or enter PIN to override."
+            isStudyFiltered ->
+                "\"$displayQuery\" is paused while Browser Study Mode is active. Focus on study sites or ask for PIN."
             preferences.isPersonalUse() ->
                 "\"$cleanTarget\" is restricted under your Safe Web settings."
             else ->
                 "\"$cleanTarget\" is restricted under your parent's web rules."
         }
+        val targetKey = if (isStudyFiltered) {
+            "BROWSER:STUDY:$cleanTarget"
+        } else {
+            "BROWSER:$cleanTarget"
+        }
         showInternal(
             mode = LockOverlayMode.BROWSER_BLOCKED,
-            targetKey = "BROWSER:$cleanTarget",
-            badgeText = if (isAdultContent) "ERROR 404 • SAFE BROWSING" else "WEBSITE RESTRICTED",
+            targetKey = targetKey,
+            badgeText = when {
+                isAdultContent -> "ERROR 404 • SAFE BROWSING"
+                isStudyFiltered -> "STUDY MODE • BROWSER FILTER"
+                else -> "WEBSITE RESTRICTED"
+            },
             headline = when {
                 isAdultContent -> "404 · Page Unavailable"
+                isStudyFiltered -> "Distraction Blocked"
                 preferences.isPersonalUse() -> "Site Blocked"
                 else -> "Site Blocked by Parent"
             },
@@ -354,7 +374,11 @@ class OverlayLockManager(
             showReturnHomeButton = true,
             showBonusRequestButton = false,
             expandPinByDefault = false,
-            returnHomeLabel = if (isAdultContent && !navigateHome) "Go Back" else "Close & Return Home",
+            returnHomeLabel = when {
+                isAdultContent && !navigateHome -> "Go Back"
+                isStudyFiltered -> "Back to Study"
+                else -> "Close & Return Home"
+            },
             navigateHomeOnReturn = navigateHome,
             onReturnHome = onReturnHome,
             onRequestBonusReels = { _, _ -> },

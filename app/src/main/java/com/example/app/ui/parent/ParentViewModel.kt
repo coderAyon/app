@@ -7,6 +7,7 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.SavedParentAccount
 import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
@@ -97,6 +98,10 @@ data class ParentUiState(
     val sevenDayLogs: List<DailyLogPoint> = emptyList(),
     val activeLiveNotification: ParentLiveNotification? = null,
     val selectedExtendRequestForPopup: BonusRequest? = null,
+    val savedParentAccounts: List<SavedParentAccount> = emptyList(),
+    val continuingAccountUid: String? = null,
+    val prefillSignInEmail: String? = null,
+    val prefillSignInSeq: Long = 0L,
     val statusBanner: String? = null
 ) {
     val selectedChild: ChildDeviceDashboardState?
@@ -342,15 +347,13 @@ class ParentViewModel(
 
     val uiState: StateFlow<ParentUiState> = combine(
         baseUiStateFlow,
-        deviceCatalogFlow
-    ) { base, catalog ->
+        deviceCatalogFlow,
+        preferences.savedParentAccountsFlow
+    ) { base, catalog, savedAccounts ->
         base.copy(
             deviceCatalog = catalog,
-            showAllDevicesSheet = if (base.pairedDevices.isNotEmpty() || catalog.isNotEmpty()) {
-                base.showAllDevicesSheet
-            } else {
-                false
-            }
+            savedParentAccounts = savedAccounts,
+            showAllDevicesSheet = base.showAllDevicesSheet
         )
     }.stateIn(
         scope = viewModelScope,
@@ -577,7 +580,7 @@ class ParentViewModel(
                                 id = "unlink_${removedId}_${now / 15_000L}",
                                 type = SecurityAlertType.DEVICE_UNLINKED,
                                 title = "Phone Unlinked: $removedName",
-                                detail = "Protection link removed. Use 3-dot menu -> Add More Device to re-pair.",
+                                detail = "Protection link removed. Use 3-dot menu -> Devices -> Add More Device to re-pair.",
                                 timestamp = now
                             )
                         )
@@ -636,6 +639,7 @@ class ParentViewModel(
             parentNickname = preferences.getEffectiveParentDisplayName(),
             parentAvatarBase64 = preferences.getParentAvatarBase64(),
             selectedChildId = preferences.getSelectedChildId(),
+            savedParentAccounts = preferences.getSavedParentAccounts(),
             pinLockoutStage = lockout.lockoutStage,
             pinLockoutRemainingSeconds = (preCheck as? PinPreCheck.Locked)?.remainingSeconds ?: 0,
             requiresBiometricUnlock = preCheck is PinPreCheck.BiometricRequired,
@@ -1464,6 +1468,20 @@ class ParentViewModel(
         }
     }
 
+    fun setAntiBypassGuard(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setAntiBypassGuard(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "Anti-Bypass Guard active on ${child.policy.deviceName}"
+                        else "Anti-Bypass Guard turned off"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Anti-Bypass Guard") }
+        }
+    }
+
     fun applyReelsLimit(limit: Int) {
         val child = uiState.value.selectedChild ?: return
         val clamped = limit.coerceIn(0, 500)
@@ -1583,7 +1601,7 @@ class ParentViewModel(
                             id = "unlink_${childId}_${now / 15_000L}",
                             type = SecurityAlertType.DEVICE_UNLINKED,
                             title = "Phone Unlinked: $childName",
-                            detail = "Unlinked from Parent console. Use 3-dot menu -> Add More Device to re-pair.",
+                            detail = "Unlinked from Parent console. Use 3-dot menu -> Devices -> Add More Device to re-pair.",
                             timestamp = now
                         )
                     )
@@ -1772,6 +1790,20 @@ class ParentViewModel(
         }
     }
 
+    fun setBrowserStudyMode(enabled: Boolean) {
+        val child = uiState.value.selectedChild ?: return
+        viewModelScope.launch {
+            firebaseRepository.setBrowserStudyMode(child.policy.childDeviceId, enabled)
+                .onSuccess {
+                    showBanner(
+                        if (enabled) "Browser Study Mode enabled"
+                        else "Browser Study Mode turned off"
+                    )
+                }
+                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Browser Study Mode") }
+        }
+    }
+
     fun setExamMode(enabled: Boolean, examDateMs: Long) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
@@ -1881,13 +1913,98 @@ class ParentViewModel(
         _localState.update { it.copy(authError = null, resetEmailMessage = null) }
     }
 
+    fun continueWithSavedAccount(account: SavedParentAccount) {
+        if (_localState.value.isAuthLoading || _localState.value.continuingAccountUid != null) return
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
+            _localState.update {
+                it.copy(
+                    isAuthLoading = true,
+                    continuingAccountUid = account.uid.ifBlank { account.email },
+                    authError = null
+                )
+            }
+            firebaseRepository.signInWithSavedAccount(account)
+                .onSuccess { res ->
+                    when (res) {
+                        is FirebaseRepository.SavedAccountSignInResult.SignedIn -> {
+                            val uid = res.uid
+                            val pinHash = res.pinHash
+                            preferences.clearParentPinLockoutState(uid)
+                            val stage = if (pinHash.isBlank()) {
+                                ParentAuthStage.CREATE_PIN
+                            } else {
+                                ParentAuthStage.AUTHENTICATED
+                            }
+                            val (nick, avatar) = runCatching {
+                                firebaseRepository.pullParentProfileFromCloudIfAvailable(uid)
+                            }.getOrDefault(account.displayName to account.avatarBase64)
+                            cloudProfileLoadedForPidFlow.value = uid
+                            parentIdFlow.value = uid
+                            _localState.update {
+                                it.copy(
+                                    isAuthLoading = false,
+                                    continuingAccountUid = null,
+                                    authStage = stage,
+                                    parentId = uid,
+                                    parentEmail = account.email,
+                                    parentNickname = nick,
+                                    parentAvatarBase64 = avatar,
+                                    selectedChildId = preferences.getSelectedChildId(),
+                                    authError = null,
+                                    pinError = null
+                                )
+                            }
+                        }
+                        is FirebaseRepository.SavedAccountSignInResult.NeedsPassword -> {
+                            _localState.update {
+                                it.copy(
+                                    isAuthLoading = false,
+                                    continuingAccountUid = null,
+                                    authError = res.message,
+                                    prefillSignInEmail = res.account.email,
+                                    prefillSignInSeq = it.prefillSignInSeq + 1L
+                                )
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            continuingAccountUid = null,
+                            authError = err.localizedMessage ?: "Failed to continue as ${account.displayName}"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun removeSavedParentAccount(uidOrEmail: String) {
+        preferences.removeSavedParentAccount(uidOrEmail)
+    }
+
+    fun switchParentAccount() {
+        authJob?.cancel()
+        pinVerifyJob?.cancel()
+        pinUnlockJob?.cancel()
+        pinLockoutTickerJob?.cancel()
+        cloudProfileLoadedForPidFlow.value = ""
+        firebaseRepository.signOutParent(switchRoleToUnassigned = false)
+        parentIdFlow.value = ""
+        _localState.value = initialState().copy(
+            authStage = ParentAuthStage.LOGIN_OR_REGISTER
+        )
+    }
+
     fun signOutAndSwitchRole() {
         authJob?.cancel()
         pinVerifyJob?.cancel()
         pinUnlockJob?.cancel()
         pinLockoutTickerJob?.cancel()
         cloudProfileLoadedForPidFlow.value = ""
-        firebaseRepository.signOutParent()
+        firebaseRepository.signOutParent(switchRoleToUnassigned = true)
         parentIdFlow.value = ""
         _localState.value = initialState()
         preferences.setRole(AppRole.UNASSIGNED)
@@ -1895,7 +2012,17 @@ class ParentViewModel(
 
     fun syncActiveSessionFromAuth() {
         val fresh = initialState()
-        _localState.value = fresh
+        if (fresh.parentId.isNotBlank() && fresh.parentEmail.isNotBlank()) {
+            preferences.saveParentAccountFromSession(
+                uid = fresh.parentId,
+                email = fresh.parentEmail,
+                nickname = fresh.parentNickname,
+                avatarBase64 = fresh.parentAvatarBase64
+            )
+        }
+        _localState.value = fresh.copy(
+            savedParentAccounts = preferences.getSavedParentAccounts()
+        )
         parentIdFlow.value = fresh.parentId
         if (fresh.authStage == ParentAuthStage.PIN_GATE && fresh.pinLockoutRemainingSeconds > 0) {
             startPinLockoutTicker(fresh.parentId)

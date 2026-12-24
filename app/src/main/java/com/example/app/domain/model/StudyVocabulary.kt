@@ -29,13 +29,12 @@ internal object StudyVocabulary {
     )
 
     val STUDY_STRONG_PHRASES = listOf(
-        "full course", "crash course", "complete course", "complete guide",
-        "beginner guide", "beginners guide", "for beginners", "from scratch",
-        "step by step", "explained simply", "how to solve", "how to code",
-        "how to build", "how to learn", "how to implement", "how to prove",
-        "how to calculate", "how to prepare", "how to study", "how to write",
-        "how to configure", "how to install", "how to debug", "how to fix",
-        "tutorial", "lecture", "data structure", "data structures", "linked list",
+        "full course", "crash course", "complete course",
+        "how to solve", "how to code",
+        "how to implement", "how to prove",
+        "how to calculate", "how to study",
+        "how to debug",
+        "lecture", "data structure", "data structures", "linked list",
         "binary tree", "binary search", "spanning tree", "graph traversal",
         "breadth first search", "depth first search",
         "dynamic programming", "big o notation", "time complexity", "space complexity",
@@ -73,7 +72,7 @@ internal object StudyVocabulary {
         "parts of speech", "reported speech", "subject verb", "active voice", "passive voice",
         "world war", "french revolution", "industrial revolution", "climate change", "solar system",
         "প্রথম পত্র", "দ্বিতীয় পত্র", "বোর্ড পরীক্ষা", "মুক্তিযুদ্ধের ইতিহাস",
-        "assignment", "final year project", "project defense", "clean architecture",
+        "final year project", "project defense", "clean architecture",
         "system architecture", "competitive programming", "problem solving",
         "digital logic", "theory of computation", "signal processing",
         "control system", "control systems", "data communication", "software testing",
@@ -86,6 +85,8 @@ internal object StudyVocabulary {
         "অধ্যায় সমাধান", "অধ্যায় সমাধান", "সৃজনশীল প্রশ্ন", "বহুনির্বাচনি প্রশ্ন",
         "বোর্ড প্রশ্ন", "প্রশ্ন সমাধান", "মডেল টেস্ট", "চাকরির প্রস্তুতি",
         "ব্যাংক জব", "কুরআন তিলাওয়াত", "কুরআন তাফসির", "হাদিস আলোচনা",
+        "reaction rate", "reaction rates", "chemical reaction", "game engine", "generative adversarial",
+        "periodic motion", "nervous system", "digestive system", "human body", "plate tectonics",
         "নবীদের জীবনী", "ইসলামিক লেকচার", "ইসলামিক আলোচনা"
     )
 
@@ -174,6 +175,11 @@ internal object StudyVocabulary {
         "antonym", "synonym", "tense", "conjugation", "punctuation", "typography", "calligraphy", "phonics",
         "api", "mvvm", "iot", "nlp", "llm", "devops", "terraform", "spring", "express",
         "tailwind", "atcoder", "codechef", "hackathon",
+        "photoshop", "figma", "blender", "nextjs", "redis", "json", "oauth", "assembly", "godot",
+        "friction", "momentum", "velocity", "acceleration", "buoyancy", "entropy", "semiconductor",
+        "photon", "electron", "proton", "neutron", "isotope", "titration", "electrolysis", "oxidation",
+        "redox", "enzyme", "neuron", "ecosystem", "essay", "spelling", "numerical", "numericals",
+        "ভরবেগ", "ঘর্ষণ", "নিউক্লিয়াস", "এনজাইম", "প্রোটিন", "ইন্টিগ্রেশন", "ম্যাট্রিক্স", "নির্ণায়ক", "লগারিদম",
         "jee", "neet", "upsc", "cbse", "ncert", "igcse", "gcse", "oet", "nctb", "গণনা"
     )
 
@@ -219,5 +225,74 @@ internal object StudyVocabulary {
         "challenge", "episode", "game", "games", "music", "netflix", "tiktok",
         "reels", "shorts", "viral", "reaction", "livestream", "stream", "cricket",
         "football", "goals", "messi", "ronaldo", "match"
+    )
+
+    /** Useful how-to wording that also appears in beauty, gaming and craft videos. */
+    val GENERIC_PHRASES = listOf(
+        "complete guide", "beginner guide", "beginners guide", "for beginners", "from scratch",
+        "step by step", "explained simply", "how to build", "how to learn", "how to prepare",
+        "how to write", "how to configure", "how to install", "how to fix", "tutorial", "assignment"
+    )
+
+    val GENERIC_TOKENS = setOf(
+        "tutorial", "tutorials", "course", "courses", "bootcamp", "workshop", "seminar", "webinar",
+        "assignment", "homework"
+    )
+
+    // Real subjects whose names are also films, places, news or everyday words. One of these
+    // needs a second piece of evidence ("History of BTS", "The Matrix", "Exam vibes").
+    val CONTEXTUAL_TOKENS = setOf(
+        "history", "science", "chemistry", "research", "formula", "matrix", "vector", "array", "graph",
+        "pointer", "documentary", "engineering", "psychology", "geography", "philosophy", "literature",
+        "exam", "exams", "midterm", "admission", "varsity", "express", "spring", "flask", "angular",
+        "quantum", "tense", "revision", "revise", "triangle", "fraction", "decimal", "percentage",
+        "reasoning", "dna", "relativity", "volcano", "asteroid", "nursing", "finance", "inflation",
+        "statistics", "anatomy", "agile", "embedded", "architecture", "excel", "robotics", "electronics",
+        "mechanics", "inheritance", "assembly", "blender", "essay", "protein", "academic",
+        "buet", "cuet", "kuet", "ruet", "sust",
+        "ইতিহাস", "বিজ্ঞান", "পরীক্ষা", "ভর্তি", "সম্ভাবনা", "সূত্র", "সমাধান", "প্রমাণ", "ব্যাখ্যা",
+        "বিদ্যুৎ", "সংবিধান", "রোজা", "পরমাণু", "কম্পিউটার", "প্রোটিন", "রাসায়নিক", "porikkha", "porikha", "borti"
+    )
+
+    val SUPPORT_CUES = setOf(
+        "guide", "rules", "rule", "trick", "tricks", "shortcut", "practice", "problem", "problems",
+        "question", "questions", "quiz", "beginners", "theory", "concept", "concepts", "example",
+        "examples", "definition", "types", "principles", "difference", "numerical", "suggestion",
+        "preparation", "নিয়ম", "প্রস্তুতি", "ধারণা", "উদাহরণ", "সংজ্ঞা", "পার্থক্য", "সাজেশন"
+    )
+
+    // Skits, fandom, news and lifestyle. Stronger than a single subject word
+    // ("math class crush") but not than a real lesson.
+    val CONTEXT_DISTRACTION_TOKENS = setOf(
+        "pov", "crush", "girlfriend", "boyfriend", "breakup", "fiction", "horror", "ghost", "snake",
+        "cobra", "anaconda", "bts", "kpop", "blackpink", "actor", "actress", "wedding", "fashion",
+        "outfit", "skincare", "workout", "racing", "supercar", "wwe", "ufc", "boxing", "knockout",
+        "marvel", "avengers", "batman", "spiderman", "superhero", "naruto", "goku", "mrbeast",
+        "tiktoker", "youtuber", "billionaire", "luxury", "satisfying", "farewell", "freshers",
+        "politics", "election", "kgf", "pushpa", "srk", "whatsapp", "savage", "sigma", "aesthetic",
+        "প্রেম", "প্রেমিকা", "বউ", "বিয়ে", "শাশুড়ি", "ভূত", "ভুত", "স্ট্যাটাস", "ক্রিকেট", "ফুটবল",
+        "রাজনীতি", "নির্বাচন", "টিকটক", "ভাইরাল", "চ্যালেঞ্জ"
+    )
+
+    // Entertainment words with an ordinary academic meaning ("C++ compilation", "GAN").
+    val DUAL_MEANING_DISTRACTIONS = setOf(
+        "compilation", "walkthrough", "clutch", "drama", "remix", "gan", "highlights"
+    )
+
+    // Hashtags added for reach. Subject tags beside them say nothing about the video.
+    val REACH_TAGS = setOf(
+        "viral", "trending", "fyp", "foryou", "foryoupage", "viralshorts", "trendingshorts",
+        "viralvideo", "explore", "explorepage", "ytshorts", "shortsfeed", "shortsviral"
+    )
+
+    val ENTERTAINMENT_CHANNELS = listOf(
+        "t-series", "zee music company", "sony music india", "saregama", "mrbeast", "eagle music",
+        "svf", "dhruba tv", "g series", "tips official", "speed records", "wwe", "netflix"
+    )
+
+    val TEACHING_CHANNEL_WORDS = setOf(
+        "academy", "pathshala", "classroom", "class", "classes", "tutorial", "tutorials", "lecture",
+        "lectures", "coaching", "education", "learning", "institute", "school", "tutor", "teacher",
+        "পাঠশালা", "একাডেমি", "একাডেমী", "স্কুল", "ক্লাস", "শিক্ষা"
     )
 }

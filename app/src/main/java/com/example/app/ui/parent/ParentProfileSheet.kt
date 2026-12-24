@@ -3,6 +3,7 @@ package com.example.app.ui.parent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
@@ -65,6 +67,7 @@ fun ParentProfileSheet(
     email: String,
     isSaving: Boolean,
     onSave: (nickname: String, avatarBase64: String) -> Unit,
+    onOpenResetPin: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -232,6 +235,31 @@ fun ParentProfileSheet(
                 } else {
                     Text("Save Profile", fontWeight = FontWeight.Bold)
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onOpenResetPin,
+                enabled = !isSaving && !isProcessingPhoto,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SlateBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LockReset,
+                    contentDescription = null,
+                    tint = ElectricIndigo,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Reset / Change Parent PIN",
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
             }
         }
     }

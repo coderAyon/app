@@ -42,6 +42,10 @@ class YouTubeStudySessionState {
     var pendingNonStudyVideoKey: String = ""
         private set
     private var pendingSinceMs = 0L
+    // The readable title can alternate between scans of one video. Each change restarts the
+    // settle timer, so an overall limit stops a non-study video from playing on indefinitely.
+    private var pendingStreakSinceMs = 0L
+    private var lastPendingMs = 0L
 
     @Volatile
     var lastPausedVideoKey: String = ""
@@ -209,11 +213,18 @@ class YouTubeStudySessionState {
                         (decision.verdict == ContentVerdict.DISTRACTION && !fromPlayOrTap))
                 ) {
                     val settleMs = if (decision.needsMetadataConfirmation) 1_200L else 340L
+                    if (pendingNonStudyVideoKey.isBlank() || nowElapsedMs - lastPendingMs > PENDING_GAP_MS) {
+                        pendingStreakSinceMs = nowElapsedMs
+                    }
+                    lastPendingMs = nowElapsedMs
                     if (pendingNonStudyVideoKey != key) {
                         pendingNonStudyVideoKey = key
                         pendingSinceMs = nowElapsedMs
                     }
-                    val remaining = settleMs - (nowElapsedMs - pendingSinceMs)
+                    val remaining = minOf(
+                        settleMs - (nowElapsedMs - pendingSinceMs),
+                        MAX_PENDING_MS - (nowElapsedMs - pendingStreakSinceMs)
+                    )
                     if (remaining > 0L) return StudySessionOutcome.ScheduleConfirmationScan(key, remaining)
                 }
                 pendingNonStudyVideoKey = ""
@@ -228,5 +239,7 @@ class YouTubeStudySessionState {
         const val CLICK_BLEED_GUARD_MS = 350L
         const val DISMISS_PLAY_GRACE_MS = 900L
         const val PAUSE_THROTTLE_MS = 2_000L
+        const val MAX_PENDING_MS = 2_600L
+        private const val PENDING_GAP_MS = 1_800L
     }
 }

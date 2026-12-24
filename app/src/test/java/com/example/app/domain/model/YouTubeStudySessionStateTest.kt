@@ -164,4 +164,21 @@ class YouTubeStudySessionStateTest {
                 is StudySessionOutcome.PauseAndShowLock
         )
     }
+
+    @Test
+    fun alternatingTitlesCannotPostponeThePauseForever() {
+        val state = YouTubeStudySessionState()
+        val unclear = nonStudyDecision.copy(needsMetadataConfirmation = true)
+        var lockedAt = -1L
+        for (step in 0..10) {
+            val now = 1_000L + step * 400L
+            val outcome = state.evaluate(unclear.copy(videoKey = "title_${step % 2}"), now, false, true)
+            if (outcome is StudySessionOutcome.PauseAndShowLock) { lockedAt = now; break }
+        }
+        assertTrue("locked at $lockedAt", lockedAt in 3_000L..4_000L)
+
+        // A video opened much later still gets its full settle time.
+        val later = state.evaluate(unclear.copy(videoKey = "new"), 60_000L, false, true)
+        assertEquals(StudySessionOutcome.ScheduleConfirmationScan("new", 1_200L), later)
+    }
 }

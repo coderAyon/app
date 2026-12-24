@@ -90,4 +90,33 @@ class StudyRecognitionTest {
         "School love story", "My travel diary https://example.org", "Class party",
         "বিশ্ববিদ্যালয়ের ভ্লগ", "পরীক্ষার পর আড্ডা", "স্কুলের নাটক", "একটি অচেনা ভিডিও"
     )
+
+    @Test fun subjectWordsInsideEntertainmentTitles() = checkTitles(false,
+        "KGF Chapter 2", "John Wick: Chapter 4", "IND vs ENG 2024", "BAN vs ENG 287 all out",
+        "History of BTS", "The Matrix fight scene", "Best science fiction ever", "Messi history goals",
+        "Their chemistry is unreal", "Python vs King Cobra snake", "POV: math class crush",
+        "Exam vibes", "BUET campus tour", "boy + girl = love", "Why did Shah Rukh Khan cry",
+        "Football skills tutorial", "This is so satisfying #physics #viral", "Formula 1 crash",
+        "Why do girls act like this", "Physics teacher savage reply", "পরীক্ষা শেষ", "বিজ্ঞান বনাম প্রেম"
+    )
+
+    @Test fun lessonsThatShareWordsWithEntertainment() = checkTitles(true,
+        "C++ compilation process", "LeetCode 200 walkthrough", "GAN explained | Deep Learning",
+        "History of Bangladesh explained", "Matrix multiplication rules", "Exam preparation tips",
+        "Chapter 4 Thermodynamics", "Physics of football", "Python in 100 seconds", "Photoshop tutorial",
+        "World War 2 history documentary", "Chemistry class 9", "x + y = z", "বিজ্ঞান প্রশ্ন সমাধান",
+        "A trick for exams #math"
+    )
+
+    @Test fun channelAndDescriptionResolveUnclearTitles() {
+        fun verdict(title: String, caption: String = "", channel: String = "") =
+            StudyContentClassifier.classifyTopicText(title, caption, channel).verdict
+        assertEquals(ContentVerdict.STUDY, verdict("Board 2026 trick", channel = "Rakib Math Academy"))
+        assertEquals(ContentVerdict.STUDY, verdict("History", channel = "Any"))
+        assertEquals(ContentVerdict.STUDY, verdict("The science of us", channel = "CrashCourse"))
+        assertEquals(ContentVerdict.STUDY, verdict("Newton's second law", caption = "Clip from a movie"))
+        assertEquals(ContentVerdict.DISTRACTION, verdict("Board 2026 trick", channel = "Rakib Dance Academy"))
+        assertEquals(ContentVerdict.DISTRACTION, verdict("Calculus", channel = "Rakib Gaming"))
+        assertEquals(ContentVerdict.DISTRACTION, verdict("Chemistry", channel = "T-Series"))
+    }
 }

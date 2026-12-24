@@ -1,0 +1,131 @@
+package com.example.app.service.accessibility
+
+/** One visible accessibility node, in screen pixels. */
+internal data class FeedNode(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val scrollable: Boolean = false
+)
+
+internal data class FeedReel(val label: String, val details: Set<String>)
+
+/**
+ * Finds a Reel that plays inside a normal feed. The full-screen player is [ReelsDetector]'s job.
+ * Apps label these cards ("View reel by ..."), so an ordinary photo or video post never matches.
+ */
+internal object FeedReelFinder {
+    private val label = Regex(
+        """^(?:(?:view|watch|play|open)\s+)?(?:the\s+)?reels?\s+(?:by|from)\s+\S.*|^.{1,60}['’]s reel\b.*|^.{1,60}\s(?:shared|posted) a reel\b.*|^watch (?:the )?full reel\b.*""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    // "এপ্রিল" also contains "রিল", so the word has to stand on its own.
+    private val banglaLabel = Regex("""^.{0,60}(?<![\p{L}\p{M}])রিল(?:টি)?\s*(?:দেখুন|চালান|শেয়ার করেছেন).*""", RegexOption.DOT_MATCHES_ALL)
+
+    fun isReelLabel(text: String): Boolean {
+        val clean = text.trim()
+        return clean.length in 6..400 && (label.matches(clean) || banglaLabel.matches(clean))
+    }
+
+    /**
+     * The card nearest the middle of the screen. Tray thumbnails are too narrow, and a card
+     * that is only peeking in at an edge is not being watched yet.
+     */
+    fun find(nodes: List<FeedNode>, screenWidth: Int, screenHeight: Int): FeedReel? {
+        if (screenWidth <= 0 || screenHeight <= 0) return null
+        fun visibleHeight(n: FeedNode) = minOf(n.bottom, screenHeight) - maxOf(n.top, 0)
+        // The feed itself and the layouts around it are large as well, but they are not a card.
+        val lists = nodes.filter { it.scrollable && it.bottom - it.top >= screenHeight * 0.4f }
+        val cards = nodes.filter {
+            lists.none { list -> it.left <= list.left && it.top <= list.top && it.right >= list.right && it.bottom >= list.bottom } &&
+            it.right - it.left >= screenWidth * 0.7f && visibleHeight(it) >= screenHeight * 0.28f &&
+                it.bottom - it.top <= screenHeight * 0.92f &&
+                it.top < screenHeight * 0.55f && it.bottom > screenHeight * 0.45f
+        }
+        if (cards.isEmpty()) return null
+        val middle = screenHeight / 2
+        val labels = nodes.filter { isReelLabel(it.text) }
+        val best = labels.filterNot { marker ->
+            // Several labels side by side are the thumbnails of a horizontal Reels tray.
+            val isThumbnail = marker.right - marker.left < screenWidth * 0.6f && visibleHeight(marker) >= screenHeight * 0.12f
+            isThumbnail || labels.any { it.left >= marker.right && it.top < marker.bottom && it.bottom > marker.top } ||
+                labels.any { it.right <= marker.left && it.top < marker.bottom && it.bottom > marker.top }
+        }.mapNotNull { marker ->
+            val markerY = (marker.top + marker.bottom) / 2
+            // The label is either on the video or in the header/footer right next to it.
+            val reach = (screenHeight * 0.12f).toInt()
+            cards.filter { markerY in (it.top - reach)..(it.bottom + reach) }
+                .minByOrNull { it.bottom - it.top }?.let { marker to it }
+        }.minByOrNull { (_, card) -> kotlin.math.abs((card.top + card.bottom) / 2 - middle) } ?: return null
+        val (marker, card) = best
+        val name = marker.text.trim().lowercase()
+        val details = ReelsDetector.contentTokens(
+            nodes.filter { (it.top + it.bottom) / 2 in card.top..card.bottom && !isReelLabel(it.text) }.map { it.text }
+        ).filterNotTo(linkedSetOf()) { it in name }
+        return FeedReel(name.take(160), details)
+    }
+}
+
+/** Counts each feed Reel once, after it has stayed on screen long enough to be watched. */
+internal class FeedReelTracker {
+    private class Seen(val label: String, val details: MutableSet<String>)
+
+    private val counted = ArrayDeque<Seen>()
+    private var current: Seen? = null
+    private var currentPackage = ""
+    private var sinceMs = 0L
+    private var lastSeenMs = 0L
+
+    enum class Result { NONE, WAIT, COUNT }
+
+    @Synchronized
+    fun observe(packageName: String, reel: FeedReel?, nowMs: Long): Result {
+        if (packageName != currentPackage) {
+            currentPackage = packageName
+            counted.clear()
+            current = null
+        }
+        if (reel == null) {
+            // Labels can drop out for a frame while the list is being laid out.
+            if (nowMs - lastSeenMs > LAYOUT_GAP_MS) current = null
+            return Result.NONE
+        }
+        lastSeenMs = nowMs
+        counted.firstOrNull { it.matches(reel) }?.let {
+            it.details += reel.details
+            current = null
+            return Result.NONE
+        }
+        val active = current
+        if (active == null || !active.matches(reel)) {
+            current = Seen(reel.label, reel.details.toMutableSet())
+            sinceMs = nowMs
+            return Result.WAIT
+        }
+        active.details += reel.details
+        if (nowMs - sinceMs < DWELL_MS) return Result.WAIT
+        counted.addLast(active)
+        if (counted.size > MAX_REMEMBERED) counted.removeFirst()
+        current = null
+        return Result.COUNT
+    }
+
+    @Synchronized
+    fun reset() {
+        counted.clear()
+        current = null
+        currentPackage = ""
+    }
+
+    // One page can post several Reels in a row, so captions separate them when both are readable.
+    private fun Seen.matches(reel: FeedReel) = label == reel.label &&
+        (details.isEmpty() || reel.details.isEmpty() || details.any { it in reel.details })
+
+    companion object {
+        const val DWELL_MS = 1_000L
+        private const val LAYOUT_GAP_MS = 400L
+        private const val MAX_REMEMBERED = 60
+    }
+}

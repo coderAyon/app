@@ -101,6 +101,7 @@ class PolicyEnforcementCoordinator(
             requirePinAfterBoot = policy.requirePinAfterBoot,
             blockPowerMenu = policy.blockPowerMenu
         )
+        preferences.setAntiBypassGuardEnabled(policy.antiBypassGuardEnabled)
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
         val shouldLockDevice = policy.isAnyDeviceLockActive(
@@ -194,6 +195,13 @@ class PolicyEnforcementCoordinator(
 
         if (overlayLockManager.currentMode() == LockOverlayMode.STUDY_CONTENT_PAUSED &&
             !policy.isYoutubeStudyFilterActive(now)
+        ) {
+            overlayLockManager.hideOverlay()
+        }
+
+        if (overlayLockManager.currentMode() == LockOverlayMode.BROWSER_BLOCKED &&
+            overlayLockManager.currentTargetKey().startsWith("BROWSER:STUDY:") &&
+            !policy.isBrowserStudyFilterActive(now)
         ) {
             overlayLockManager.hideOverlay()
         }

@@ -185,14 +185,15 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
 
     fun change(transform: (ChildDevicePolicy) -> ChildDevicePolicy) {
         scope.launch {
-            val protectionChange = db.withTransaction {
+            val syncState = db.withTransaction {
                 val current = dao.getPolicy()?.toDomain() ?: return@withTransaction null
                 val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
                 dao.upsertPolicy(PolicyEntity.fromDomain(updated))
-                updated.protectionEnabled.takeIf { it != current.protectionEnabled }
+                updated.protectionEnabled.takeIf { it != current.protectionEnabled } to updated.antiBypassGuardEnabled
             }
-            if (prefs.isPersonalUse()) {
-                protectionChange?.let(prefs::setProtectionEnabled)
+            if (prefs.isPersonalUse() && syncState != null) {
+                syncState.first?.let(prefs::setProtectionEnabled)
+                prefs.setAntiBypassGuardEnabled(syncState.second)
                 GuardianForegroundService.start(context)
             }
         }
@@ -217,20 +218,21 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         activating = true
         scope.launch {
             try {
-                val saved = db.withTransaction {
-                    val current = dao.getPolicy()?.toDomain() ?: return@withTransaction false
+                val activatedAntiBypass = db.withTransaction {
+                    val current = dao.getPolicy()?.toDomain() ?: return@withTransaction null
                     dao.upsertPolicy(PolicyEntity.fromDomain(current.copy(
                         childSetupComplete = true,
                         protectionEnabled = true,
                         updatedAt = System.currentTimeMillis()
                     )))
-                    true
+                    current.antiBypassGuardEnabled
                 }
-                if (saved && prefs.isPersonalUse()) {
+                if (activatedAntiBypass != null && prefs.isPersonalUse()) {
                     if (prefs.getChildUsageSessionStartMs() <= 0L) {
                         prefs.setChildUsageSessionStartMs(System.currentTimeMillis())
                     }
                     prefs.setProtectionEnabled(true)
+                    prefs.setAntiBypassGuardEnabled(activatedAntiBypass)
                     settingsOpen = false
                     prefs.markChildSetupCompletedOnce()
                     prefs.setChildSetupComplete(true)
@@ -618,6 +620,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             }
                             change { it.copy(youtubeStudyModeEnabled = enabled) }
                         },
+                        onToggleBrowserStudyMode = { enabled ->
+                            if (enabled) {
+                                warnIfProtectionPaused("Browser Study Mode")
+                                if (!accessibilityReady || !overlayReady) settingsOpen = true
+                            }
+                            change { it.copy(browserStudyModeEnabled = enabled) }
+                        },
                         onToggleCutAllSocialInternet = { enabled, apps ->
                             if (enabled) {
                                 warnIfProtectionPaused("Cut Social Internet")
@@ -672,6 +681,14 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                             } else {
                                 if (enabled) warnIfProtectionPaused("Power Menu Lock")
                                 change { it.copy(blockPowerMenu = enabled) }
+                            }
+                        },
+                        onToggleAntiBypassGuard = { enabled ->
+                            if (enabled && (!accessibilityReady || !overlayReady)) {
+                                settingsOpen = true
+                            } else {
+                                if (enabled) warnIfProtectionPaused("Anti-Bypass Guard")
+                                change { it.copy(antiBypassGuardEnabled = enabled) }
                             }
                         },
                         isVpnReady = vpnReady,

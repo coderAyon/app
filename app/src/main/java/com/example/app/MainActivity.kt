@@ -304,6 +304,9 @@ private fun ShieldGuardAppRoot(
                             onClearPinResetError = parentVm::clearPinResetError,
                             onBackToRoles = parentVm::switchRoleWithoutSignOut,
                             onSignOut = parentVm::signOutAndSwitchRole,
+                            onSwitchAccount = parentVm::switchParentAccount,
+                            onContinueSavedAccount = parentVm::continueWithSavedAccount,
+                            onRemoveSavedAccount = parentVm::removeSavedParentAccount,
                             onClearAuthError = parentVm::clearAuthError
                         )
                     } else {
@@ -367,6 +370,7 @@ private fun ShieldGuardAppRoot(
                             onSetAppTimeLimit = parentVm::setAppTimeLimit,
                             onToggleAppLock = parentVm::toggleAppLock,
                             onToggleYoutubeStudyMode = parentVm::setYoutubeStudyMode,
+                            onToggleBrowserStudyMode = parentVm::setBrowserStudyMode,
                             onToggleInternetKillSwitch = parentVm::toggleInternetKillSwitch,
                             onUpdateDnsShield = parentVm::updateDnsShield,
                             onAddBlockedDomain = parentVm::addBlockedDomain,
@@ -375,6 +379,7 @@ private fun ShieldGuardAppRoot(
                             onToggleProtection = parentVm::setProtectionEnabled,
                             onToggleRequirePinAfterBoot = parentVm::setRequirePinAfterBoot,
                             onToggleBlockPowerMenu = parentVm::setBlockPowerMenu,
+                            onToggleAntiBypassGuard = parentVm::setAntiBypassGuard,
                             onUnlinkChild = parentVm::unlinkSelectedChild,
                             onUnlinkAllChildren = parentVm::unlinkAllChildrenBeforeUninstall,
                             onRelinkCatalogDevice = parentVm::openRelinkFromCatalog,

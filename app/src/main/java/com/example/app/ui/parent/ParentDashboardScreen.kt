@@ -225,6 +225,7 @@ fun ParentDashboardScreen(
     onSetAppTimeLimit: (String, Int?) -> Unit,
     onToggleAppLock: (String, Boolean) -> Unit,
     onToggleYoutubeStudyMode: (Boolean) -> Unit = {},
+    onToggleBrowserStudyMode: (Boolean) -> Unit = {},
     onToggleInternetKillSwitch: (String, Boolean) -> Unit,
     onUpdateDnsShield: (Boolean?, Boolean?, Boolean?) -> Unit,
     onAddBlockedDomain: (String) -> Unit,
@@ -233,6 +234,7 @@ fun ParentDashboardScreen(
     onToggleProtection: (Boolean) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
+    onToggleAntiBypassGuard: (Boolean) -> Unit = {},
     onUnlinkChild: () -> Unit,
     onUnlinkAllChildren: () -> Unit = {},
     onRelinkCatalogDevice: (ChildDeviceCatalogEntry) -> Unit = {},
@@ -422,86 +424,28 @@ fun ParentDashboardScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Reset / Change Parent PIN") },
+                                        text = {
+                                            Text(
+                                                if (uiState.pairedDevices.isNotEmpty()) {
+                                                    "Devices (${uiState.pairedDevices.size})"
+                                                } else {
+                                                    "Devices"
+                                                }
+                                            )
+                                        },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Rounded.LockReset,
+                                                imageVector = Icons.Rounded.Smartphone,
                                                 contentDescription = null,
                                                 tint = ElectricIndigo
                                             )
                                         },
                                         onClick = {
                                             showOverflowMenu = false
-                                            onClearPinResetError()
-                                            showResetPinDialog = true
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (isParentTamperGuardReady) {
-                                                    "Uninstall & Data Guard (Active)"
-                                                } else {
-                                                    "Enable Uninstall & Data Guard"
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.VerifiedUser,
-                                                contentDescription = null,
-                                                tint = if (isParentTamperGuardReady) EmeraldText else AmberWarn
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            refreshParentTamperPermissions()
-                                            showTamperGuardDialog = true
+                                            onOpenAllDevicesSheet()
                                         }
                                     )
                                     if (uiState.selectedChild != null) {
-                                        val hideMode = uiState.selectedChild?.policy?.effectiveHideAppMode() ?: HideAppMode.VISIBLE
-                                        val isAppHidden = hideMode != HideAppMode.VISIBLE
-                                        DropdownMenuItem(
-                                            text = { Text("Rename & Device Photo") },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                uiState.selectedChild?.let { onOpenEditDevice(it.policy.childDeviceId) }
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    when (hideMode) {
-                                                        HideAppMode.VISIBLE -> "Hide Child App"
-                                                        HideAppMode.STEALTH_CALCULATOR -> "Restore ShieldGuard Icon"
-                                                        HideAppMode.HIDDEN_NO_ICON -> "Show Child App"
-                                                    }
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (isAppHidden) {
-                                                        Icons.Rounded.Visibility
-                                                    } else {
-                                                        Icons.Rounded.VisibilityOff
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = if (isAppHidden) EmeraldText else ElectricIndigo
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                if (isAppHidden) {
-                                                    onToggleHideChildApp(false, HideAppMode.VISIBLE)
-                                                } else {
-                                                    showHideAppConfirmDialog = true
-                                                }
-                                            }
-                                        )
                                         DropdownMenuItem(
                                             text = { Text("Unlink Selected Child") },
                                             leadingIcon = {
@@ -530,44 +474,6 @@ fun ParentDashboardScreen(
                                             onClick = {
                                                 showOverflowMenu = false
                                                 showUnlinkAllConfirmDialog = true
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Add More Device") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.QrCode2,
-                                                contentDescription = null,
-                                                tint = ElectricIndigo
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenPairSheet()
-                                        }
-                                    )
-                                    if (uiState.deviceCatalog.isNotEmpty() || uiState.pairedDevices.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    if (uiState.deviceCatalog.isNotEmpty()) {
-                                                        "All & Saved Catalog (${uiState.deviceCatalog.size})"
-                                                    } else {
-                                                        "All Paired Devices"
-                                                    }
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Smartphone,
-                                                    contentDescription = null,
-                                                    tint = ElectricIndigo
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                onOpenAllDevicesSheet()
                                             }
                                         )
                                     }
@@ -681,6 +587,10 @@ fun ParentDashboardScreen(
                                         notifyIfChildProtectionOff(enabled)
                                         onToggleYoutubeStudyMode(enabled)
                                     },
+                                    onToggleBrowserStudyMode = { enabled ->
+                                        notifyIfChildProtectionOff(enabled)
+                                        onToggleBrowserStudyMode(enabled)
+                                    },
                                     onToggleCutAllSocialInternet = { cut, apps ->
                                         notifyIfChildProtectionOff(cut)
                                         onToggleCutAllSocialInternet(cut, apps)
@@ -701,11 +611,19 @@ fun ParentDashboardScreen(
                                     onToggleDoomscrollGuard = onToggleDoomscrollGuard,
                                     onToggleRequirePinAfterBoot = onToggleRequirePinAfterBoot,
                                     onToggleBlockPowerMenu = onToggleBlockPowerMenu,
+                                    onToggleAntiBypassGuard = onToggleAntiBypassGuard,
                                     isVpnReady = activeChild.presence.vpnReady ?: true,
                                     isParentTamperGuardReady = isParentTamperGuardReady,
                                     onOpenParentTamperGuard = {
                                         refreshParentTamperPermissions()
                                         showTamperGuardDialog = true
+                                    },
+                                    onToggleHideChildApp = { hide ->
+                                        if (hide) {
+                                            showHideAppConfirmDialog = true
+                                        } else {
+                                            onToggleHideChildApp(false, HideAppMode.VISIBLE)
+                                        }
                                     },
                                     onOpenSchedules = onOpenSchedulesSheet,
                                     bottomContentPadding = innerPadding.calculateBottomPadding()
@@ -837,6 +755,11 @@ fun ParentDashboardScreen(
             email = uiState.parentEmail,
             isSaving = uiState.isSavingProfile,
             onSave = onSaveProfile,
+            onOpenResetPin = {
+                onCloseProfileSheet()
+                onClearPinResetError()
+                showResetPinDialog = true
+            },
             onDismiss = onCloseProfileSheet
         )
     }
@@ -895,16 +818,17 @@ fun ParentDashboardScreen(
         )
     }
 
-    if (uiState.showAllDevicesSheet && (uiState.pairedDevices.isNotEmpty() || uiState.deviceCatalog.isNotEmpty())) {
+    if (uiState.showAllDevicesSheet) {
         AllDevicesSheet(
             devices = uiState.pairedDevices,
             selectedChildId = uiState.selectedChildId,
             onSelectChild = onSelectChild,
             onEditDevice = onOpenEditDevice,
-            onDismiss = onCloseAllDevicesSheet,
-            catalogDevices = uiState.deviceCatalog,
-            onRelinkCatalogDevice = onRelinkCatalogDevice,
-            onRemoveCatalogDevice = onRemoveCatalogDevice
+            onAddDevice = {
+                onCloseAllDevicesSheet()
+                onOpenPairSheet()
+            },
+            onDismiss = onCloseAllDevicesSheet
         )
     }
 

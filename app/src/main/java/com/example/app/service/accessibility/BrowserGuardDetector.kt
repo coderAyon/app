@@ -15,6 +15,7 @@ data class BrowserBlockDecision(
     val blocked: Boolean,
     val matchedTarget: String = "",
     val isAdultContent: Boolean = false,
+    val isStudyFiltered: Boolean = false,
     val isIncognitoDetected: Boolean = false
 )
 
@@ -165,6 +166,7 @@ object BrowserGuardDetector {
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
         val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
         val youtubeStudyFilterActive = policy.isYoutubeStudyFilterActive(nowMs)
+        val browserStudyFilterActive = policy.isBrowserStudyFilterActive(nowMs)
         val webShieldActive = policy.dnsFilterEnabled
         val cutAllSocialInternet = webShieldActive &&
             policy.cutAllSocialInternet &&
@@ -228,7 +230,12 @@ object BrowserGuardDetector {
             emptySet()
         }
 
-        if (!adultFilteringActive && !youtubeStudyFilterActive && customDomains.isEmpty() && blockedSocialDomains.isEmpty()) {
+        if (!adultFilteringActive &&
+            !youtubeStudyFilterActive &&
+            !browserStudyFilterActive &&
+            customDomains.isEmpty() &&
+            blockedSocialDomains.isEmpty()
+        ) {
             return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
         }
 
@@ -387,7 +394,7 @@ object BrowserGuardDetector {
             }
         }
 
-        if (youtubeStudyFilterActive) {
+        if (youtubeStudyFilterActive || browserStudyFilterActive) {
             for (rawText in candidateTexts) {
                 val lower = rawText.lowercase(java.util.Locale.ROOT)
                 if (lower.contains("youtube.com/shorts") || lower.contains("youtu.be/shorts") || lower.contains("m.youtube.com/shorts")) {
@@ -395,13 +402,14 @@ object BrowserGuardDetector {
                         blocked = true,
                         matchedTarget = "YouTube Shorts (Study Mode)",
                         isAdultContent = false,
+                        isStudyFiltered = true,
                         isIncognitoDetected = incognito
                     )
                 }
             }
             if (isSearchSurface && !isActivelyTyping) {
                 val queryTexts = candidateTexts.filter { it in inputSet || QUERY_PARAM_REGEX.containsMatchIn(it) }
-                    .flatMap { listOf(it) + extractDecodedQueries(it) }
+                    .flatMap { extractDecodedQueries(it) + listOf(it) }
                 for (q in queryTexts) {
                     val topic = StudyContentClassifier.classifyTopicText(
                         titleForDisplay = q,
@@ -413,8 +421,9 @@ object BrowserGuardDetector {
                     ) {
                         return BrowserBlockDecision(
                             blocked = true,
-                            matchedTarget = "study-filter: ${topic.categoryLabel}",
+                            matchedTarget = "search: ${q.take(52)}",
                             isAdultContent = false,
+                            isStudyFiltered = true,
                             isIncognitoDetected = incognito
                         )
                     }
@@ -422,8 +431,449 @@ object BrowserGuardDetector {
             }
         }
 
+        if (browserStudyFilterActive) {
+            val browserDecision = evaluateBrowserStudyFilter(
+                candidateTexts = candidateTexts,
+                inputSet = inputSet,
+                activeInputHosts = activeInputHosts,
+                activeUrlIsTrustedReference = activeUrlIsTrustedReference,
+                isSearchSurface = isSearchSurface,
+                isSearchAppOnly = isSearchAppOnly,
+                isActivelyTyping = isActivelyTyping,
+                incognito = incognito
+            )
+            if (browserDecision != null) return browserDecision
+        }
+
         return BrowserBlockDecision(blocked = false, isIncognitoDetected = incognito)
     }
+
+    private fun evaluateBrowserStudyFilter(
+        candidateTexts: List<String>,
+        inputSet: Set<String>,
+        activeInputHosts: List<String>,
+        activeUrlIsTrustedReference: Boolean,
+        isSearchSurface: Boolean,
+        isSearchAppOnly: Boolean,
+        isActivelyTyping: Boolean,
+        incognito: Boolean
+    ): BrowserBlockDecision? {
+        // Explicit educational/study sites stay accessible unless blocked by adult or custom rules.
+        val activeNonSearchHosts = activeInputHosts.filterNot { AdultContentClassifier.isSearchEngineHost(it) }
+        val activeStudySafe = activeUrlIsTrustedReference ||
+            (activeNonSearchHosts.isNotEmpty() && activeNonSearchHosts.all { isStudySafeHost(it) })
+        if (activeStudySafe) return null
+
+        // 1. Direct distraction hosts entered in omnibox / navigated URLs (ignore SERP breadcrumbs).
+        val directHosts = (activeInputHosts + candidateTexts.flatMap { raw ->
+            val trimmed = raw.trim()
+            if (raw !in inputSet && (trimmed.contains(" › ") || !looksLikeUrlString(trimmed))) {
+                emptyList()
+            } else {
+                extractNormalizedHosts(trimmed)
+            }
+        }).distinct()
+
+        for (host in directHosts) {
+            if (isStudySafeHost(host) ||
+                AdultContentClassifier.isTrustedReferenceHost(host) ||
+                AdultContentClassifier.isSearchEngineHost(host) ||
+                isYouTubeHost(host)
+            ) {
+                continue
+            }
+            if (isDistractionWebHost(host)) {
+                return BrowserBlockDecision(
+                    blocked = true,
+                    matchedTarget = host,
+                    isAdultContent = false,
+                    isStudyFiltered = true,
+                    isIncognitoDetected = incognito
+                )
+            }
+        }
+
+        if (isActivelyTyping) return null
+
+        // 2. YouTube web watch titles inside browser (when watching mixed non-study videos).
+        val hasYouTubeWatchUrl = candidateTexts.any { t ->
+            val l = t.lowercase(java.util.Locale.ROOT)
+            l.contains("youtube.com/watch") || l.contains("m.youtube.com/watch") ||
+                Regex("""\byoutu\.be/[a-zA-Z0-9_-]{5,}""").containsMatchIn(t)
+        }
+        val tabTitles = candidateTexts.mapNotNull { raw ->
+            val trimmed = raw.trim()
+            if (!trimmed.endsWith(" - YouTube", ignoreCase = true) &&
+                !trimmed.endsWith(" - YouTube Music", ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
+            trimmed
+                .removeSuffix(" - YouTube Music")
+                .removeSuffix(" - youtube music")
+                .removeSuffix(" - YouTube")
+                .removeSuffix(" - youtube")
+                .trim()
+                .takeIf { it.length >= 3 && it.lowercase(java.util.Locale.ROOT) !in STUDY_WEB_CHROME_NOISE }
+        }
+        val domWatchMeta = if (hasYouTubeWatchUrl && tabTitles.isEmpty()) {
+            extractChromeYouTubeWatchTitleAndChannel(candidateTexts)
+        } else {
+            null
+        }
+        val watchTitleAndChannel = tabTitles.map { it to "" } + listOfNotNull(domWatchMeta)
+        for ((title, channel) in watchTitleAndChannel) {
+            val decision = StudyContentClassifier.classifyTopicText(
+                titleForDisplay = title,
+                fullText = title,
+                channelHint = channel,
+                strictDefaultNonStudy = true
+            )
+            if (decision.verdict != ContentVerdict.STUDY) {
+                return BrowserBlockDecision(
+                    blocked = true,
+                    matchedTarget = "YouTube: ${title.take(48)}",
+                    isAdultContent = false,
+                    isStudyFiltered = true,
+                    isIncognitoDetected = incognito
+                )
+            }
+        }
+
+        // 3. Committed search queries & search tab titles (never while mid-typing).
+        if (!isSearchSurface) return null
+        val hasSearchResultTabs = isSearchAppOnly && candidateTexts.any {
+            it.trim().lowercase(java.util.Locale.ROOT) in SEARCH_APP_UI_NOISE
+        }
+        val queryCandidates = buildSet {
+            for (raw in candidateTexts) {
+                if (QUERY_PARAM_REGEX.containsMatchIn(raw)) {
+                    for (decoded in extractDecodedQueries(raw)) {
+                        cleanStudySearchQuery(decoded)?.let(::add)
+                    }
+                }
+                if (SEARCH_TAB_TITLE_REGEX.containsMatchIn(raw)) {
+                    val stripped = raw.replace(SEARCH_TAB_TITLE_REGEX, "").trim()
+                    cleanStudySearchQuery(stripped)?.let(::add)
+                }
+                if (hasSearchResultTabs && raw in inputSet && !looksLikeUrlString(raw)) {
+                    cleanStudySearchQuery(raw)?.let(::add)
+                }
+            }
+        }
+
+        for (query in queryCandidates) {
+            val decision = StudyContentClassifier.classifyTopicText(
+                titleForDisplay = query,
+                fullText = query,
+                strictDefaultNonStudy = false
+            )
+            if (decision.verdict == ContentVerdict.STUDY) continue
+            if (decision.verdict == ContentVerdict.DISTRACTION || isDistractionSearchQuery(query)) {
+                return BrowserBlockDecision(
+                    blocked = true,
+                    matchedTarget = "search: ${query.take(52)}",
+                    isAdultContent = false,
+                    isStudyFiltered = true,
+                    isIncognitoDetected = incognito
+                )
+            }
+        }
+        return null
+    }
+
+    private fun isYouTubeHost(host: String): Boolean {
+        val clean = host.lowercase(java.util.Locale.ROOT)
+        return clean == "youtube.com" || clean.endsWith(".youtube.com") || clean == "youtu.be"
+    }
+
+    private fun isStudySafeHost(host: String): Boolean {
+        val clean = host.lowercase(java.util.Locale.ROOT).trimEnd('.')
+        if (clean.isBlank()) return false
+        if (STUDY_SAFE_HOSTS.any { safe -> clean == safe || clean.endsWith(".$safe") }) return true
+        return clean.endsWith(".edu") || clean.contains(".edu.") ||
+            clean.endsWith(".ac.uk") || clean.endsWith(".ac.in") || clean.endsWith(".ac.bd") ||
+            clean.endsWith(".gov") || clean.contains(".gov.")
+    }
+
+    private fun isDistractionWebHost(host: String): Boolean {
+        val clean = host.lowercase(java.util.Locale.ROOT).trimEnd('.')
+        if (clean.isBlank()) return false
+        val socialNonYoutube = BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - BlockedDomainsCatalog.YOUTUBE_DOMAINS
+        if (socialNonYoutube.any { dom -> clean == dom || clean.endsWith(".$dom") }) return true
+        if (DISTRACTION_WEB_HOSTS.any { dom -> clean == dom || clean.endsWith(".$dom") }) return true
+        return DISTRACTION_HOST_FRAGMENTS.any { frag -> clean.contains(frag) }
+    }
+
+    private fun cleanStudySearchQuery(raw: String): String? {
+        val trimmed = raw.trim().replace(Regex("\\s+"), " ")
+        if (trimmed.length < 3 || trimmed.length > 140) return null
+        val lower = trimmed.lowercase(java.util.Locale.ROOT)
+        if (lower in SEARCH_APP_UI_NOISE || lower in STUDY_WEB_CHROME_NOISE) return null
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return null
+        return trimmed
+    }
+
+    private fun isDistractionSearchQuery(query: String): Boolean {
+        val lower = query.lowercase(java.util.Locale.ROOT)
+        return BROWSER_DISTRACTION_QUERY_TOKENS.any { token ->
+            val escaped = Regex.escape(token)
+            Regex("""(?<![\p{L}\p{N}])$escaped(?![\p{L}\p{N}])""").containsMatchIn(lower)
+        }
+    }
+
+    private fun extractChromeYouTubeWatchTitleAndChannel(candidateTexts: List<String>): Pair<String, String>? {
+        val headerIdx = candidateTexts.indexOfFirst { text ->
+            val low = text.trim().lowercase(java.util.Locale.ROOT)
+            low == "youtube home" || low == "search youtube"
+        }
+        if (headerIdx < 0) return null
+        val slice = candidateTexts.drop(headerIdx + 1)
+        val hasWatchEngagement = slice.any { text ->
+            val low = text.trim().lowercase(java.util.Locale.ROOT)
+            low == "share" || low == "comments" || low == "related" || low == "all" ||
+                low.startsWith("subscribe to ") || low.contains(" subscribers") ||
+                YT_WEB_STATS_SUFFIX_REGEX.containsMatchIn(text)
+        }
+        if (!hasWatchEngagement) return null
+        var title = ""
+        var channel = ""
+        for (raw in slice.take(18)) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) continue
+            val lower = trimmed.lowercase(java.util.Locale.ROOT)
+            if (lower == "comments" || lower == "all" || lower == "related" ||
+                lower == "for you" || lower == "up next" || lower.startsWith("from ")
+            ) {
+                break
+            }
+            if (lower.startsWith("subscribe to ")) {
+                if (channel.isBlank()) {
+                    channel = trimmed.removePrefix("Subscribe to ").removePrefix("subscribe to ").trimEnd('.').trim()
+                }
+                break
+            }
+            if (lower.endsWith(" subscribers") || lower.contains(" subscribers")) {
+                if (channel.isBlank()) {
+                    channel = trimmed.replace(SUBSCRIBER_SUFFIX_REGEX, "").trim()
+                }
+                continue
+            }
+            if (lower in STUDY_WEB_CHROME_NOISE ||
+                lower in SEARCH_APP_UI_NOISE ||
+                lower in CHROME_YT_WATCH_CHROME ||
+                looksLikeUrlString(trimmed) ||
+                DURATION_ONLY_REGEX.matches(trimmed)
+            ) {
+                continue
+            }
+            val cleanedTitle = trimmed
+                .replace(YT_WEB_STATS_SUFFIX_REGEX, "")
+                .removeSuffix(" more")
+                .removeSuffix("…more")
+                .trim()
+            if (title.isBlank() && cleanedTitle.length >= 4 && StudyContentClassifier.isMeaningfulVideoText(cleanedTitle)) {
+                title = cleanedTitle
+            }
+        }
+        return title.takeIf { it.isNotBlank() }?.let { it to channel }
+    }
+
+    private val YT_WEB_STATS_SUFFIX_REGEX =
+        Regex("""\s+(?:@[a-zA-Z0-9_.-]+\s+)?[\d.,]+\s*(?:million|billion|thousand|[kmb])?\s*(?:likes?|views?|watching).*$""", RegexOption.IGNORE_CASE)
+    private val SUBSCRIBER_SUFFIX_REGEX =
+        Regex("""\s+[\d.,]+\s*(?:million|billion|thousand|[kmb])?\s*subscribers?\.?$""", RegexOption.IGNORE_CASE)
+    private val DURATION_ONLY_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
+    private val CHROME_YT_WATCH_CHROME = setOf(
+        "tap to unmute", "youtube home", "search youtube", "more options",
+        "more actions", "share", "ask", "download", "save", "clip",
+        "remix", "thanks", "skip ad", "pause video", "play video", "live",
+        "web view", "webview", "loading", "loading..."
+    )
+
+    private val STUDY_WEB_CHROME_NOISE = setOf(
+        "home", "youtube", "chrome", "search", "new tab", "search or type url",
+        "search google or type url", "type a web address", "google", "bing", "duckduckgo",
+        "web view", "webview", "loading", "loading..."
+    )
+
+    private val STUDY_SAFE_HOSTS = setOf(
+        "coderayon.github.io",
+        "khanacademy.org",
+        "coursera.org",
+        "edx.org",
+        "udemy.com",
+        "udacity.com",
+        "brilliant.org",
+        "duolingo.com",
+        "quizlet.com",
+        "ankiweb.net",
+        "stackoverflow.com",
+        "stackexchange.com",
+        "superuser.com",
+        "serverfault.com",
+        "askubuntu.com",
+        "github.com",
+        "gitlab.com",
+        "bitbucket.org",
+        "w3schools.com",
+        "geeksforgeeks.org",
+        "tutorialspoint.com",
+        "programiz.com",
+        "freecodecamp.org",
+        "codecademy.com",
+        "leetcode.com",
+        "hackerrank.com",
+        "codeforces.com",
+        "atcoder.jp",
+        "codechef.com",
+        "developer.android.com",
+        "kotlinlang.org",
+        "python.org",
+        "developer.mozilla.org",
+        "learn.microsoft.com",
+        "react.dev",
+        "kaggle.com",
+        "huggingface.co",
+        "arxiv.org",
+        "sciencedirect.com",
+        "springer.com",
+        "ieee.org",
+        "acm.org",
+        "nature.com",
+        "science.org",
+        "wolframalpha.com",
+        "desmos.com",
+        "geogebra.org",
+        "overleaf.com",
+        "notion.so",
+        "zoom.us",
+        "teams.microsoft.com",
+        "meet.google.com",
+        "slides.google.com",
+        "sheets.google.com",
+        "forms.google.com",
+        "translate.google.com",
+        "books.google.com",
+        "10minuteschool.com",
+        "shikho.com",
+        "chorcha.net",
+        "byjus.com",
+        "vedantu.com",
+        "pw.live",
+        "physicswallah.live",
+        "cambridge.org",
+        "oxfordlearnersdictionaries.com",
+        "merriam-webster.com",
+        "ted.com",
+        "nationalgeographic.com",
+        "code.org",
+        "wiktionary.org",
+        "wikibooks.org",
+        "wikiversity.org"
+    )
+
+    private val DISTRACTION_WEB_HOSTS = setOf(
+        "poki.com",
+        "crazygames.com",
+        "y8.com",
+        "miniclip.com",
+        "friv.com",
+        "kizi.com",
+        "armorgames.com",
+        "kongregate.com",
+        "addictinggames.com",
+        "silvergames.com",
+        "krunker.io",
+        "agar.io",
+        "slither.io",
+        "skribbl.io",
+        "itch.io",
+        "roblox.com",
+        "minecraft.net",
+        "fortnite.com",
+        "epicgames.com",
+        "steampowered.com",
+        "garena.com",
+        "freefiremobile.com",
+        "pubgmobile.com",
+        "supercell.com",
+        "ign.com",
+        "gamespot.com",
+        "kotaku.com",
+        "nexusmods.com",
+        "curseforge.com",
+        "apkmody.io",
+        "netflix.com",
+        "primevideo.com",
+        "hotstar.com",
+        "jiohotstar.com",
+        "disneyplus.com",
+        "hulu.com",
+        "max.com",
+        "hbomax.com",
+        "peacocktv.com",
+        "crunchyroll.com",
+        "hianime.to",
+        "aniwatchtv.to",
+        "9anime.to",
+        "chorki.com",
+        "hoichoi.tv",
+        "bongobd.com",
+        "bongo.bd",
+        "bioscopelive.com",
+        "toffeelive.com",
+        "deeptoplay.com",
+        "zee5.com",
+        "sonyliv.com",
+        "dailymotion.com",
+        "kick.com",
+        "rumble.com",
+        "webtoons.com",
+        "mangadex.org",
+        "wattpad.com",
+        "9gag.com",
+        "imgur.com",
+        "giphy.com",
+        "tenor.com",
+        "buzzfeed.com",
+        "knowyourmeme.com",
+        "cricbuzz.com",
+        "espncricinfo.com",
+        "goal.com",
+        "livescore.com",
+        "spotify.com",
+        "soundcloud.com"
+    )
+
+    private val DISTRACTION_HOST_FRAGMENTS = listOf(
+        "unblockedgames",
+        "9anime",
+        "hianime",
+        "gogoanime",
+        "crunchyroll",
+        "crazygames",
+        "roblox",
+        "fmovies",
+        "soap2day",
+        "123movies",
+        "mlwbd",
+        "filmyzilla",
+        "vegamovies",
+        "hdhub4u",
+        "katmoviehd",
+        "bollyflix"
+    )
+
+    private val BROWSER_DISTRACTION_QUERY_TOKENS = listOf(
+        "unblocked games", "online games", "play online", "play free games",
+        "free fire", "pubg", "bgmi", "gta 5", "gta v", "gta sa", "roblox", "minecraft",
+        "fortnite", "valorant", "mod apk", "cheat code",
+        "watch movie", "full movie", "movie download", "web series", "natok", "bangla natok",
+        "anime online", "watch anime", "hindi dubbed movie", "south movie", "k-drama",
+        "ipl live", "bpl live", "live cricket", "cricket score", "football live",
+        "funny meme", "memes", "funny video", "prank video", "tiktok video", "reels"
+    )
 
     private fun looksLikeUrlString(text: String): Boolean {
         val lower = text.lowercase(java.util.Locale.ROOT).trim()

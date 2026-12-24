@@ -252,7 +252,7 @@ object StudyContentClassifier {
 
         val cleanChannel = channelHint.trim()
         val caption = captionHint.trim().take(500)
-        val titleKey = buildVideoKey(activeTitle)
+        val titleKey = buildVideoKey(activeTitle, allowBlank = isShortsPlayer)
         val videoKey = when {
             !isShortsPlayer -> titleKey
             titleKey.isBlank() -> UNTITLED_SHORT_KEY
@@ -337,10 +337,12 @@ object StudyContentClassifier {
 
     const val UNTITLED_SHORT_KEY = "shorts_:untitled"
 
-    private fun buildVideoKey(rawTitle: String): String {
+    private fun buildVideoKey(rawTitle: String, allowBlank: Boolean = false): String {
         val clean = LocalizedSafeTextFilter.normalizeForSafetyCheck(rawTitle)
             .replace(Regex("""[^\p{L}\p{M}\p{N}]+"""), "_")
             .trim('_')
+        // An emoji-only title still needs an identity, or its PIN unlock would never apply.
+        if (clean.isBlank() && !allowBlank && rawTitle.isNotBlank()) return "title_${rawTitle.trim().hashCode()}"
         return clean.take(80)
     }
 

@@ -49,8 +49,11 @@ import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,6 +102,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
 import com.example.app.domain.model.DoomscrollLimit
+import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.ManagedAppIcon
@@ -127,15 +131,18 @@ fun ControlsTab(
     onToggleDeviceLock: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean, Set<String>?) -> Unit,
     onToggleYoutubeStudyMode: (Boolean) -> Unit = {},
+    onToggleBrowserStudyMode: (Boolean) -> Unit = {},
     onToggleCutAllSocialInternet: (Boolean, Set<String>?) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
     onToggleDoomscrollGuard: (Boolean, Int?) -> Unit,
     onToggleRequirePinAfterBoot: (Boolean) -> Unit,
     onToggleBlockPowerMenu: (Boolean) -> Unit,
+    onToggleAntiBypassGuard: (Boolean) -> Unit = {},
     isVpnReady: Boolean = true,
     onRequestVpnPermission: () -> Unit = {},
     isParentTamperGuardReady: Boolean = false,
     onOpenParentTamperGuard: () -> Unit = {},
+    onToggleHideChildApp: (Boolean) -> Unit = {},
     onOpenSchedules: () -> Unit,
     bottomContentPadding: Dp = 0.dp
 ) {
@@ -183,29 +190,47 @@ fun ControlsTab(
             )
 
             val youtubeStudyActive = policy.isYoutubeStudyFilterActive()
-            val examForcesYoutubeStudy = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
+            val browserStudyActive = policy.isBrowserStudyFilterActive()
+            val examActive = policy.isExamModeActive()
+            val examForcesYoutubeStudy = !policy.youtubeStudyModeEnabled && examActive
+            val examForcesBrowserStudy = !policy.browserStudyModeEnabled && examActive
+            val pausedAppsLabel = if (policy.studyModeEnabled) {
+                if (policy.studyModeBlockedPackages.isNotEmpty()) {
+                    "${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
+                } else {
+                    "app lock"
+                }
+            } else {
+                ""
+            }
+            val activeStudyTargets = buildList {
+                if (youtubeStudyActive) add("YouTube")
+                if (browserStudyActive) add("Browser")
+            }.joinToString(" + ")
             ControlToggleTile(
                 title = "Study Mode",
                 subtitle = when {
-                    youtubeStudyActive && policy.studyModeEnabled ->
-                        if (policy.studyModeBlockedPackages.isNotEmpty()) {
-                            "YouTube · ${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
-                        } else {
-                            "YouTube + app lock active"
-                        }
-                    examForcesYoutubeStudy ->
-                        "Exam Mode · YouTube study only"
+                    activeStudyTargets.isNotEmpty() && pausedAppsLabel.isNotEmpty() ->
+                        "$activeStudyTargets · $pausedAppsLabel"
+                    (examForcesYoutubeStudy || examForcesBrowserStudy) &&
+                        !policy.youtubeStudyModeEnabled &&
+                        !policy.browserStudyModeEnabled ->
+                        "Exam Mode · $activeStudyTargets study only"
+                    youtubeStudyActive && browserStudyActive ->
+                        "YouTube + Browser · Study only"
                     youtubeStudyActive ->
                         "YouTube · Study videos only"
+                    browserStudyActive ->
+                        "Browser · Study sites only"
                     policy.studyModeEnabled && policy.studyModeBlockedPackages.isNotEmpty() ->
                         "${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
                     policy.studyModeEnabled ->
                         "Active"
                     else ->
-                        "YouTube study filter & focus"
+                        "YouTube, Browser & app focus"
                 },
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
-                checked = youtubeStudyActive || policy.studyModeEnabled,
+                checked = youtubeStudyActive || browserStudyActive || policy.studyModeEnabled,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
                 iconTintOverride = ElectricIndigo,
@@ -218,10 +243,17 @@ fun ControlsTab(
                         if (policy.youtubeStudyModeEnabled) {
                             onToggleYoutubeStudyMode(false)
                         }
+                        if (policy.browserStudyModeEnabled) {
+                            onToggleBrowserStudyMode(false)
+                        }
                         if (policy.studyModeEnabled) {
                             onToggleStudyMode(false, null)
                         }
-                        if (!policy.youtubeStudyModeEnabled && !policy.studyModeEnabled && examForcesYoutubeStudy) {
+                        if (!policy.youtubeStudyModeEnabled &&
+                            !policy.browserStudyModeEnabled &&
+                            !policy.studyModeEnabled &&
+                            examActive
+                        ) {
                             showStudyModeSheet = true
                         }
                     }
@@ -457,6 +489,38 @@ fun ControlsTab(
                     }
                 }
             }
+
+            val hideMode = policy.effectiveHideAppMode()
+            val isAppHidden = hideMode != HideAppMode.VISIBLE
+            ControlToggleTile(
+                title = if (isAppHidden) "Restore ShieldGuard Icon" else "Hide Child App",
+                subtitle = when (hideMode) {
+                    HideAppMode.VISIBLE -> "App icon visible on child phone"
+                    HideAppMode.STEALTH_CALCULATOR -> "Hidden as Calculator decoy"
+                    HideAppMode.HIDDEN_NO_ICON -> "Child app icon hidden"
+                },
+                icon = if (isAppHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                checked = isAppHidden,
+                activeColor = if (isAppHidden) EmeraldSafe else ElectricIndigo,
+                iconContainerBg = if (isAppHidden) EmeraldBg else IndigoTintBg,
+                iconTintOverride = if (isAppHidden) EmeraldText else ElectricIndigo,
+                onCheckedChange = onToggleHideChildApp
+            )
+
+            ControlToggleTile(
+                title = "Anti-Bypass Guard",
+                subtitle = when {
+                    !policy.antiBypassGuardEnabled -> "Off"
+                    !policy.protectionEnabled -> "Paused"
+                    else -> "Blocks VPN, Proxy & Cloner bypasses"
+                },
+                icon = Icons.Rounded.Security,
+                checked = policy.antiBypassGuardEnabled,
+                activeColor = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldSafe,
+                iconContainerBg = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberBg else EmeraldBg,
+                iconTintOverride = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldText,
+                onCheckedChange = onToggleAntiBypassGuard
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -484,6 +548,7 @@ fun ControlsTab(
             youtubeSyncedIcon = child.installedAppIcons[ChildDevicePolicy.YOUTUBE_PACKAGE],
             onDismiss = { showStudyModeSheet = false },
             onToggleYoutubeStudy = onToggleYoutubeStudyMode,
+            onToggleBrowserStudy = onToggleBrowserStudyMode,
             onOpenAppLockPicker = {
                 showStudyModeSheet = false
                 showStudyModePicker = true
@@ -739,6 +804,7 @@ private fun StudyModeSheet(
     youtubeSyncedIcon: String?,
     onDismiss: () -> Unit,
     onToggleYoutubeStudy: (Boolean) -> Unit,
+    onToggleBrowserStudy: (Boolean) -> Unit,
     onOpenAppLockPicker: () -> Unit,
     onStartSavedAppLock: (() -> Unit)?,
     onTurnOffAppLock: () -> Unit
@@ -746,8 +812,9 @@ private fun StudyModeSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val youtubeEffectiveOn = policy.isYoutubeStudyFilterActive()
-    val examForcedOnly = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
-    var showBrowserComingSoon by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    val browserEffectiveOn = policy.isBrowserStudyFilterActive()
+    val examForcedYoutube = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
+    val examForcedBrowser = !policy.browserStudyModeEnabled && policy.isExamModeActive()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -796,154 +863,56 @@ private fun StudyModeSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (youtubeEffectiveOn) IndigoTintBg else SlateCardElevated,
-                    border = BorderStroke(
-                        width = if (youtubeEffectiveOn) 1.5.dp else 1.dp,
-                        color = if (youtubeEffectiveOn) ElectricIndigo.copy(alpha = 0.55f) else SlateBorder
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(114.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable(enabled = !examForcedOnly) {
-                            onToggleYoutubeStudy(!policy.youtubeStudyModeEnabled)
-                        }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ManagedAppIcon(
-                                packageName = ChildDevicePolicy.YOUTUBE_PACKAGE,
-                                size = 42.dp,
-                                syncedIcon = youtubeSyncedIcon
-                            )
-                            Switch(
-                                checked = youtubeEffectiveOn,
-                                enabled = !examForcedOnly,
-                                onCheckedChange = onToggleYoutubeStudy,
-                                modifier = Modifier.scale(0.84f),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = ElectricIndigo,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = SlateBorder,
-                                    uncheckedBorderColor = Color.Transparent
-                                )
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "YouTube",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    examForcedOnly -> "Active via Exam Mode"
-                                    youtubeEffectiveOn -> "Study videos only"
-                                    else -> "Tap to filter content"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (youtubeEffectiveOn) ElectricIndigo else TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                StudyFilterSourceCard(
+                    title = "YouTube",
+                    subtitle = when {
+                        examForcedYoutube -> "Active via Exam Mode"
+                        youtubeEffectiveOn -> "Study videos only"
+                        else -> "Tap to filter content"
+                    },
+                    checked = youtubeEffectiveOn,
+                    enabled = !examForcedYoutube,
+                    onClick = { onToggleYoutubeStudy(!policy.youtubeStudyModeEnabled) },
+                    onCheckedChange = onToggleYoutubeStudy,
+                    modifier = Modifier.weight(1f),
+                    iconContent = {
+                        ManagedAppIcon(
+                            packageName = ChildDevicePolicy.YOUTUBE_PACKAGE,
+                            size = 42.dp,
+                            syncedIcon = youtubeSyncedIcon
+                        )
                     }
-                }
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (showBrowserComingSoon) IndigoTintBg else SlateCardElevated.copy(alpha = 0.72f),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (showBrowserComingSoon) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
-                    ),
-                    modifier = Modifier
-                        .width(106.dp)
-                        .height(114.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { showBrowserComingSoon = !showBrowserComingSoon }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                StudyFilterSourceCard(
+                    title = "Browser",
+                    subtitle = when {
+                        examForcedBrowser -> "Active via Exam Mode"
+                        browserEffectiveOn -> "Study sites only"
+                        else -> "Tap to filter web"
+                    },
+                    checked = browserEffectiveOn,
+                    enabled = !examForcedBrowser,
+                    onClick = { onToggleBrowserStudy(!policy.browserStudyModeEnabled) },
+                    onCheckedChange = onToggleBrowserStudy,
+                    modifier = Modifier.weight(1f),
+                    iconContent = {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(IndigoTintBg),
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (browserEffectiveOn) ElectricIndigo.copy(alpha = 0.14f) else SlateCard),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add study app",
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = "Browser Study Filter",
                                 tint = ElectricIndigo,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Add App",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "Browser soon",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1
-                        )
                     }
-                }
-            }
-
-            AnimatedVisibility(visible = showBrowserComingSoon) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = IndigoTintBg,
-                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Language,
-                            contentDescription = null,
-                            tint = ElectricIndigo,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Browser Study Filter coming soon — Chrome & web browsers will be supported here next.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
-                    }
-                }
+                )
             }
 
             HorizontalDivider(color = SlateBorder)
@@ -1022,6 +991,76 @@ private fun StudyModeSheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyFilterSourceCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (checked) IndigoTintBg else SlateCardElevated,
+        border = BorderStroke(
+            width = if (checked) 1.5.dp else 1.dp,
+            color = if (checked) ElectricIndigo.copy(alpha = 0.55f) else SlateBorder
+        ),
+        modifier = modifier
+            .height(114.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                iconContent()
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = onCheckedChange,
+                    modifier = Modifier.scale(0.84f),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ElectricIndigo,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = SlateBorder,
+                        uncheckedBorderColor = Color.Transparent
+                    )
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (checked) ElectricIndigo else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

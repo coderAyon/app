@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.app.domain.model.SavedParentAccount
 import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
@@ -113,6 +116,9 @@ fun ParentAuthScreen(
     onClearPinResetError: () -> Unit = {},
     onBackToRoles: () -> Unit,
     onSignOut: () -> Unit,
+    onSwitchAccount: () -> Unit = onSignOut,
+    onContinueSavedAccount: (SavedParentAccount) -> Unit = {},
+    onRemoveSavedAccount: (String) -> Unit = {},
     onClearAuthError: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -125,8 +131,28 @@ fun ParentAuthScreen(
     var nickname by rememberSaveable(uiState.parentId) { mutableStateOf("") }
     var avatarBase64 by rememberSaveable(uiState.parentId) { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+    var showManualAuthForm by rememberSaveable { mutableStateOf(false) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
+
+    val hasSavedAccounts = uiState.authStage == ParentAuthStage.LOGIN_OR_REGISTER &&
+        uiState.savedParentAccounts.isNotEmpty()
+    val showingSavedAccounts = hasSavedAccounts && !showManualAuthForm
+
+    LaunchedEffect(uiState.authStage) {
+        if (uiState.authStage != ParentAuthStage.LOGIN_OR_REGISTER) {
+            showManualAuthForm = false
+        }
+    }
+
+    LaunchedEffect(uiState.prefillSignInSeq) {
+        if (uiState.prefillSignInSeq > 0L) {
+            uiState.prefillSignInEmail?.takeIf { it.isNotBlank() }?.let { email = it }
+            password = ""
+            selectedTab = 0
+            showManualAuthForm = true
+        }
+    }
 
     val isPinGateLocked = uiState.authStage == ParentAuthStage.PIN_GATE &&
         (uiState.pinLockoutRemainingSeconds > 0 || uiState.requiresBiometricUnlock)
@@ -137,7 +163,12 @@ fun ParentAuthScreen(
             !isPinGateLocked &&
             uiState.authStage != ParentAuthStage.AUTHENTICATED
     ) {
-        onBackToRoles()
+        if (hasSavedAccounts && showManualAuthForm) {
+            onClearAuthError()
+            showManualAuthForm = false
+        } else {
+            onBackToRoles()
+        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -251,7 +282,54 @@ fun ParentAuthScreen(
 
             when (uiState.authStage) {
                 ParentAuthStage.LOGIN_OR_REGISTER -> {
-                    GuardianCard {
+                    if (showingSavedAccounts) {
+                        SavedParentAccountsChooser(
+                            accounts = uiState.savedParentAccounts,
+                            isAuthLoading = uiState.isAuthLoading,
+                            continuingAccountUid = uiState.continuingAccountUid,
+                            authError = uiState.authError,
+                            onContinueAccount = { account ->
+                                onClearAuthError()
+                                onContinueSavedAccount(account)
+                            },
+                            onRemoveAccount = { uidOrEmail ->
+                                onClearAuthError()
+                                onRemoveSavedAccount(uidOrEmail)
+                            },
+                            onUseAnotherAccount = {
+                                onClearAuthError()
+                                email = ""
+                                password = ""
+                                selectedTab = 0
+                                showManualAuthForm = true
+                            }
+                        )
+                    } else {
+                        if (hasSavedAccounts) {
+                            TextButton(
+                                onClick = {
+                                    onClearAuthError()
+                                    showManualAuthForm = false
+                                },
+                                enabled = !uiState.isAuthLoading,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = null,
+                                    tint = IndigoSoft,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(
+                                    text = "Back to saved accounts",
+                                    color = IndigoSoft,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        GuardianCard {
                         PrimaryTabRow(
                             selectedTabIndex = selectedTab,
                             containerColor = MidnightSlate,
@@ -472,6 +550,7 @@ fun ParentAuthScreen(
                             }
                         }
                     }
+                    }
                 }
 
                 ParentAuthStage.CREATE_PIN -> {
@@ -607,7 +686,7 @@ fun ParentAuthScreen(
                                 )
                             }
                             Surface(
-                                onClick = onSignOut,
+                                onClick = onSwitchAccount,
                                 enabled = gateInteractive && !isPinGateLocked,
                                 shape = RoundedCornerShape(10.dp),
                                 color = MidnightSlate,
@@ -1159,4 +1238,250 @@ internal fun ParentPinRecoveryDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SavedParentAccountsChooser(
+    accounts: List<SavedParentAccount>,
+    isAuthLoading: Boolean,
+    continuingAccountUid: String?,
+    authError: String?,
+    onContinueAccount: (SavedParentAccount) -> Unit,
+    onRemoveAccount: (String) -> Unit,
+    onUseAnotherAccount: () -> Unit
+) {
+    GuardianCard {
+        if (accounts.size == 1) {
+            val account = accounts.first()
+            val accountKey = account.uid.ifBlank { account.email }
+            val isLoadingThis = continuingAccountUid == accountKey
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(modifier = Modifier.height(6.dp))
+                CircularParentAvatar(
+                    nickname = account.displayName,
+                    avatarBase64 = account.avatarBase64,
+                    size = 82.dp
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = account.displayName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = account.email,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (!authError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    SavedAccountErrorBanner(message = authError)
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = { onContinueAccount(account) },
+                    enabled = !isAuthLoading,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricIndigo,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    if (isLoadingThis || isAuthLoading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            text = "Continue as ${account.displayName}",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onUseAnotherAccount,
+                    enabled = !isAuthLoading,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = "Use another account",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = { onRemoveAccount(accountKey) },
+                    enabled = !isAuthLoading
+                ) {
+                    Text(
+                        text = "Remove saved profile",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Saved Parent Accounts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Tap an account to continue in one tap.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                accounts.forEach { account ->
+                    val accountKey = account.uid.ifBlank { account.email }
+                    val isLoadingThis = continuingAccountUid == accountKey
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MidnightSlate,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isAuthLoading) { onContinueAccount(account) }
+                                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularParentAvatar(
+                                    nickname = account.displayName,
+                                    avatarBase64 = account.avatarBase64,
+                                    size = 42.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = account.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = account.email,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isLoadingThis) {
+                                    CircularProgressIndicator(
+                                        color = IndigoSoft,
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ElectricIndigo.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "Continue",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = IndigoSoft,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { onRemoveAccount(accountKey) },
+                                enabled = !isAuthLoading,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove ${account.displayName}",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!authError.isNullOrBlank()) {
+                    SavedAccountErrorBanner(message = authError)
+                }
+
+                OutlinedButton(
+                    onClick = onUseAnotherAccount,
+                    enabled = !isAuthLoading,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = "Log in with another account",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedAccountErrorBanner(message: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CrimsonBg.copy(alpha = 0.7f))
+            .padding(12.dp)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = CrimsonAlert
+        )
+    }
 }

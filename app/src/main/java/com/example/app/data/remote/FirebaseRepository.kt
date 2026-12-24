@@ -12,7 +12,9 @@ import com.example.app.data.local.PendingSyncEventEntity
 import com.example.app.data.local.PolicyDao
 import com.example.app.data.local.PolicyEntity
 import com.example.app.data.local.ScheduleCodec
+import com.example.app.data.local.SecureAccountVault
 import com.example.app.domain.model.AppNetworkStats
+import com.example.app.domain.model.SavedParentAccount
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
@@ -38,6 +40,8 @@ import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.WellbeingScorer
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -114,6 +118,13 @@ class FirebaseRepository(
         preferences.setParentNickname(nickname)
         preferences.setParentAvatarBase64(avatarBase64)
         preferences.setParentPinHash(pinHash)
+        preferences.saveParentAccountFromSession(
+            uid = uid,
+            email = email.trim(),
+            nickname = nickname,
+            avatarBase64 = avatarBase64,
+            encryptedPassword = SecureAccountVault.encrypt(password)
+        )
         uid to pinHash
     }
 
@@ -144,6 +155,13 @@ class FirebaseRepository(
         preferences.setParentNickname(cleanNickname)
         preferences.setParentAvatarBase64(avatarBase64)
         preferences.setParentPinHash(pinHash)
+        preferences.saveParentAccountFromSession(
+            uid = uid,
+            email = email.trim(),
+            nickname = cleanNickname,
+            avatarBase64 = avatarBase64,
+            encryptedPassword = SecureAccountVault.encrypt(password)
+        )
         uid
     }
 
@@ -157,6 +175,12 @@ class FirebaseRepository(
         }
         preferences.setParentNickname(cleanNickname)
         preferences.setParentAvatarBase64(avatarBase64)
+        preferences.updateSavedParentAccountProfile(
+            uid = parentId,
+            email = preferences.getParentEmail(),
+            nickname = cleanNickname,
+            avatarBase64 = avatarBase64
+        )
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         withTimeout(12_000L) {
@@ -263,6 +287,15 @@ class FirebaseRepository(
         if (docExists) {
             preferences.setParentAvatarBase64(cloudAvatar)
         }
+        val resolvedEmail = preferences.getParentEmail()
+        if (docExists || cloudNick.isNotBlank()) {
+            preferences.updateSavedParentAccountProfile(
+                uid = parentId,
+                email = resolvedEmail,
+                nickname = finalNick.ifBlank { preferences.getEffectiveParentDisplayName() },
+                avatarBase64 = finalAvatar
+            )
+        }
         return finalNick.ifBlank { preferences.getEffectiveParentDisplayName() } to finalAvatar
     }
 
@@ -331,6 +364,13 @@ class FirebaseRepository(
         preferences.setParentEmail(targetEmail)
         val pinHash = saveParentPin(uid, newPin).getOrThrow()
         pullParentProfileFromCloudIfAvailable(uid)
+        preferences.saveParentAccountFromSession(
+            uid = uid,
+            email = targetEmail,
+            nickname = preferences.getEffectiveParentDisplayName(),
+            avatarBase64 = preferences.getParentAvatarBase64(),
+            encryptedPassword = SecureAccountVault.encrypt(password)
+        )
         uid to pinHash
     }
 
@@ -357,9 +397,73 @@ class FirebaseRepository(
         targetEmail
     }
 
-    fun signOutParent() {
+    sealed class SavedAccountSignInResult {
+        data class SignedIn(val uid: String, val pinHash: String) : SavedAccountSignInResult()
+        data class NeedsPassword(
+            val account: SavedParentAccount,
+            val message: String? = null
+        ) : SavedAccountSignInResult()
+    }
+
+    suspend fun signInWithSavedAccount(account: SavedParentAccount): Result<SavedAccountSignInResult> = runCatching {
+        val currentUser = auth()?.currentUser
+        if (currentUser != null && !currentUser.isAnonymous &&
+            ((account.uid.isNotBlank() && currentUser.uid == account.uid) ||
+                (account.email.isNotBlank() && currentUser.email.equals(account.email, ignoreCase = true)))
+        ) {
+            val uid = currentUser.uid
+            val email = currentUser.email?.trim().orEmpty().ifBlank { account.email }
+            preferences.setParentId(uid)
+            preferences.setParentEmail(email)
+            preferences.setParentNickname(account.displayName)
+            preferences.setParentAvatarBase64(account.avatarBase64)
+            val pinHash = fetchParentPinHashResult(uid).getOrNull().orEmpty()
+                .ifBlank { preferences.getParentPinHash() }
+            if (pinHash.isNotBlank()) {
+                preferences.setParentPinHash(pinHash)
+            }
+            val (finalNick, finalAvatar) = runCatching {
+                pullParentProfileFromCloudIfAvailable(uid)
+            }.getOrDefault(account.displayName to account.avatarBase64)
+            preferences.saveParentAccountFromSession(
+                uid = uid,
+                email = email,
+                nickname = finalNick,
+                avatarBase64 = finalAvatar,
+                encryptedPassword = account.encryptedPassword
+            )
+            return@runCatching SavedAccountSignInResult.SignedIn(uid, pinHash)
+        }
+
+        val decryptedPassword = SecureAccountVault.decrypt(account.encryptedPassword)
+        if (decryptedPassword.isBlank()) {
+            return@runCatching SavedAccountSignInResult.NeedsPassword(
+                account = account,
+                message = "Enter your password once to enable 1-tap sign-in for ${account.displayName}."
+            )
+        }
+
+        try {
+            val (uid, pinHash) = signInParent(account.email, decryptedPassword).getOrThrow()
+            SavedAccountSignInResult.SignedIn(uid, pinHash)
+        } catch (authErr: FirebaseAuthInvalidCredentialsException) {
+            preferences.clearSavedParentAccountCredential(account.uid.ifBlank { account.email })
+            SavedAccountSignInResult.NeedsPassword(
+                account = account,
+                message = "Saved password expired or changed. Enter your password once to continue as ${account.displayName}."
+            )
+        } catch (userErr: FirebaseAuthInvalidUserException) {
+            preferences.clearSavedParentAccountCredential(account.uid.ifBlank { account.email })
+            SavedAccountSignInResult.NeedsPassword(
+                account = account,
+                message = "Enter your password to sign in as ${account.displayName}."
+            )
+        }
+    }
+
+    fun signOutParent(switchRoleToUnassigned: Boolean = true) {
         runCatching { auth()?.signOut() }
-        preferences.clearParentSession()
+        preferences.clearParentSession(switchRoleToUnassigned = switchRoleToUnassigned)
     }
 
     suspend fun generatePairingSession(
@@ -431,10 +535,12 @@ class FirebaseRepository(
                                 payload["relinkDoomscrollReelsThreshold"] = relinkTarget.doomscrollReelsThreshold
                                 payload["relinkPrayerRemindersConfig"] = relinkTarget.prayerReminders.encode()
                                 payload["relinkYoutubeStudyModeEnabled"] = relinkTarget.youtubeStudyModeEnabled
+                                payload["relinkBrowserStudyModeEnabled"] = relinkTarget.browserStudyModeEnabled
                                 payload["relinkExamModeEnabled"] = relinkTarget.examModeEnabled
                                 payload["relinkExamDateMs"] = relinkTarget.examDateMs
                                 payload["relinkRequirePinAfterBoot"] = relinkTarget.requirePinAfterBoot
                                 payload["relinkBlockPowerMenu"] = relinkTarget.blockPowerMenu
+                                payload["relinkAntiBypassGuardEnabled"] = relinkTarget.antiBypassGuardEnabled
                                 if (relinkTarget.schedules.isNotEmpty()) {
                                     payload["relinkSchedulesJson"] = ScheduleCodec.encode(relinkTarget.schedules)
                                 }
@@ -591,6 +697,7 @@ class FirebaseRepository(
                             snapshot.getString("relinkPrayerRemindersConfig").takeIf { hasRelinkTemplate }.orEmpty()
                         ),
                         youtubeStudyModeEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkYoutubeStudyModeEnabled") ?: false) else false,
+                        browserStudyModeEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkBrowserStudyModeEnabled") ?: false) else false,
                         examModeEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkExamModeEnabled") ?: false) else false,
                         examDateMs = if (hasRelinkTemplate) (snapshot.getLong("relinkExamDateMs") ?: 0L) else 0L,
                         hideAppIcon = relinkHideMode != HideAppMode.VISIBLE,
@@ -599,6 +706,7 @@ class FirebaseRepository(
                         childSetupComplete = false,
                         requirePinAfterBoot = if (hasRelinkTemplate) (snapshot.getBoolean("relinkRequirePinAfterBoot") ?: true) else true,
                         blockPowerMenu = if (hasRelinkTemplate) (snapshot.getBoolean("relinkBlockPowerMenu") ?: true) else true,
+                        antiBypassGuardEnabled = if (hasRelinkTemplate) (snapshot.getBoolean("relinkAntiBypassGuardEnabled") ?: true) else true,
                         schedules = relinkSchedules,
                         pairedAt = now,
                         updatedAt = now
@@ -674,6 +782,7 @@ class FirebaseRepository(
             requirePinAfterBoot = initialPolicy.requirePinAfterBoot,
             blockPowerMenu = initialPolicy.blockPowerMenu
         )
+        preferences.setAntiBypassGuardEnabled(initialPolicy.antiBypassGuardEnabled)
         preferences.setChildPaired(true)
         initialPolicy
     }
@@ -707,6 +816,7 @@ class FirebaseRepository(
             "isDeviceLocked" to false,
             "studyModeEnabled" to false,
             "youtubeStudyModeEnabled" to policy.youtubeStudyModeEnabled,
+            "browserStudyModeEnabled" to policy.browserStudyModeEnabled,
             "examModeEnabled" to policy.examModeEnabled,
             "examDateMs" to policy.examDateMs,
             "studyModeBlockedPackages" to policy.studyModeBlockedPackages.toList(),
@@ -730,6 +840,7 @@ class FirebaseRepository(
             "childSetupComplete" to policy.childSetupComplete,
             "requirePinAfterBoot" to policy.requirePinAfterBoot,
             "blockPowerMenu" to policy.blockPowerMenu,
+            "antiBypassGuardEnabled" to policy.antiBypassGuardEnabled,
             "lockUpdatedAt" to 0L,
             "schedulesJson" to ScheduleCodec.encode(policy.schedules.ifEmpty { ScheduleRule.defaults() }),
             "wellbeingScore" to 100,
@@ -1375,6 +1486,16 @@ class FirebaseRepository(
         )
     }
 
+    suspend fun setBrowserStudyMode(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "browserStudyModeEnabled" to enabled,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun setExamMode(childDeviceId: String, enabled: Boolean, examDateMs: Long): Result<Unit> {
         return updateDeviceFields(
             childDeviceId,
@@ -1484,6 +1605,16 @@ class FirebaseRepository(
             childDeviceId,
             mapOf(
                 "blockPowerMenu" to enabled,
+                "updatedAt" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setAntiBypassGuard(childDeviceId: String, enabled: Boolean): Result<Unit> {
+        return updateDeviceFields(
+            childDeviceId,
+            mapOf(
+                "antiBypassGuardEnabled" to enabled,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -2545,10 +2676,12 @@ class FirebaseRepository(
             doomscrollReelsThreshold = DoomscrollLimit.fromStored(doc.getLong("doomscrollReelsThreshold")),
             prayerReminders = PrayerReminderSettings.decode(doc.getString("prayerRemindersConfig").orEmpty()),
             youtubeStudyModeEnabled = doc.getBoolean("youtubeStudyModeEnabled") ?: false,
+            browserStudyModeEnabled = doc.getBoolean("browserStudyModeEnabled") ?: false,
             examModeEnabled = doc.getBoolean("examModeEnabled") ?: false,
             examDateMs = doc.getLong("examDateMs") ?: 0L,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
+            antiBypassGuardEnabled = doc.getBoolean("antiBypassGuardEnabled") ?: true,
             schedules = ScheduleCodec.decode(schedulesJson)
         )
     }
@@ -2611,6 +2744,7 @@ class FirebaseRepository(
             isDeviceLocked = doc.getBoolean("isDeviceLocked") ?: false,
             studyModeEnabled = doc.getBoolean("studyModeEnabled") ?: false,
             youtubeStudyModeEnabled = doc.getBoolean("youtubeStudyModeEnabled") ?: false,
+            browserStudyModeEnabled = doc.getBoolean("browserStudyModeEnabled") ?: false,
             examModeEnabled = doc.getBoolean("examModeEnabled") ?: false,
             examDateMs = doc.getLong("examDateMs") ?: 0L,
             studyModeBlockedPackages = studyBlockedList,
@@ -2636,6 +2770,7 @@ class FirebaseRepository(
             childSetupComplete = childSetupComplete,
             requirePinAfterBoot = doc.getBoolean("requirePinAfterBoot") ?: true,
             blockPowerMenu = doc.getBoolean("blockPowerMenu") ?: true,
+            antiBypassGuardEnabled = doc.getBoolean("antiBypassGuardEnabled") ?: true,
             lockUpdatedAt = doc.getLong("lockUpdatedAt") ?: 0L,
             lockSequence = doc.getLong("lockSequence") ?: 0L,
             schedules = ScheduleCodec.decode(schedulesJson),

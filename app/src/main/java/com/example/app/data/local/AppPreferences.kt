@@ -16,6 +16,8 @@ import com.example.app.domain.model.HideAppMode
 import com.example.app.domain.model.IntMapCodec
 import com.example.app.domain.model.PinLockoutPolicy
 import com.example.app.domain.model.PinLockoutState
+import com.example.app.domain.model.SavedParentAccount
+import com.example.app.domain.model.SavedParentAccountCodec
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
 import com.example.app.domain.model.SocialAppCatalog
@@ -84,6 +86,9 @@ class AppPreferences(context: Context) {
 
     private val _childHideAppModeFlow = MutableStateFlow(getChildHideAppMode())
     val childHideAppModeFlow: StateFlow<HideAppMode> = _childHideAppModeFlow.asStateFlow()
+
+    private val _savedParentAccountsFlow = MutableStateFlow(readSavedParentAccounts())
+    val savedParentAccountsFlow: StateFlow<List<SavedParentAccount>> = _savedParentAccountsFlow.asStateFlow()
 
     private val _parentActivityVersionFlow = MutableStateFlow(0L)
     private val _dismissedAlertsVersionFlow = MutableStateFlow(0L)
@@ -157,6 +162,82 @@ class AppPreferences(context: Context) {
 
     fun setParentPinHash(hash: String) {
         rolePrefs.edit().putString(KEY_PARENT_PIN_HASH, hash).apply()
+    }
+
+    private fun readSavedParentAccounts(): List<SavedParentAccount> =
+        SavedParentAccountCodec.decode(rolePrefs.getString(KEY_SAVED_PARENT_ACCOUNTS, "").orEmpty())
+
+    fun getSavedParentAccounts(): List<SavedParentAccount> = synchronized(PREFS_LOCK) {
+        readSavedParentAccounts()
+    }
+
+    fun saveParentAccountFromSession(
+        uid: String,
+        email: String,
+        nickname: String,
+        avatarBase64: String,
+        encryptedPassword: String = "",
+        lastUsedAt: Long = System.currentTimeMillis()
+    ) = synchronized(PREFS_LOCK) {
+        val updated = SavedParentAccountCodec.upsertFromSession(
+            existing = readSavedParentAccounts(),
+            uid = uid,
+            email = email,
+            nickname = nickname,
+            avatarBase64 = avatarBase64,
+            encryptedPassword = encryptedPassword,
+            lastUsedAt = lastUsedAt
+        )
+        rolePrefs.edit()
+            .putString(KEY_SAVED_PARENT_ACCOUNTS, SavedParentAccountCodec.encode(updated))
+            .apply()
+        _savedParentAccountsFlow.value = updated
+    }
+
+    fun updateSavedParentAccountProfile(
+        uid: String,
+        email: String,
+        nickname: String,
+        avatarBase64: String
+    ) = synchronized(PREFS_LOCK) {
+        val updated = SavedParentAccountCodec.updateProfile(
+            existing = readSavedParentAccounts(),
+            uid = uid,
+            email = email,
+            nickname = nickname,
+            avatarBase64 = avatarBase64
+        )
+        rolePrefs.edit()
+            .putString(KEY_SAVED_PARENT_ACCOUNTS, SavedParentAccountCodec.encode(updated))
+            .apply()
+        _savedParentAccountsFlow.value = updated
+    }
+
+    fun clearSavedParentAccountCredential(uidOrEmail: String) = synchronized(PREFS_LOCK) {
+        val needle = uidOrEmail.trim()
+        if (needle.isBlank()) return
+        val updated = readSavedParentAccounts().map { acc ->
+            if (acc.uid == needle || acc.email.equals(needle, ignoreCase = true)) {
+                acc.copy(encryptedPassword = "")
+            } else {
+                acc
+            }
+        }
+        rolePrefs.edit()
+            .putString(KEY_SAVED_PARENT_ACCOUNTS, SavedParentAccountCodec.encode(updated))
+            .apply()
+        _savedParentAccountsFlow.value = updated
+    }
+
+    fun removeSavedParentAccount(uidOrEmail: String) = synchronized(PREFS_LOCK) {
+        val updated = SavedParentAccountCodec.removeAccount(
+            existing = readSavedParentAccounts(),
+            uidOrEmail = uidOrEmail
+        )
+        rolePrefs.edit()
+            .putString(KEY_SAVED_PARENT_ACCOUNTS, SavedParentAccountCodec.encode(updated))
+            .apply()
+        _savedParentAccountsFlow.value = updated
     }
 
     fun resolveEffectiveParentAuthPair(): Pair<String, String> {
@@ -562,6 +643,13 @@ class AppPreferences(context: Context) {
     fun isBlockPowerMenuEnabled(): Boolean =
         prefs.getBoolean(KEY_BLOCK_POWER_MENU, true)
 
+    fun isAntiBypassGuardEnabled(): Boolean =
+        prefs.getBoolean(KEY_ANTI_BYPASS_GUARD_ENABLED, true)
+
+    fun setAntiBypassGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ANTI_BYPASS_GUARD_ENABLED, enabled).apply()
+    }
+
     fun setBootSecuritySettings(requirePinAfterBoot: Boolean, blockPowerMenu: Boolean) {
         prefs.edit()
             .putBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, requirePinAfterBoot)
@@ -692,17 +780,33 @@ class AppPreferences(context: Context) {
         }
     }
 
-    fun clearParentSession() = synchronized(PREFS_LOCK) {
+    fun clearParentSession(switchRoleToUnassigned: Boolean = true) = synchronized(PREFS_LOCK) {
         val prevParentId = getParentId()
+        val prevEmail = getParentEmail()
+        val prevNickname = getEffectiveParentDisplayName()
+        val prevAvatar = getParentAvatarBase64()
+        val existingSaved = readSavedParentAccounts()
+        val updatedSaved = if (prevParentId.isNotBlank() && prevEmail.isNotBlank()) {
+            SavedParentAccountCodec.upsertFromSession(
+                existing = existingSaved,
+                uid = prevParentId,
+                email = prevEmail,
+                nickname = prevNickname,
+                avatarBase64 = prevAvatar
+            )
+        } else {
+            existingSaved
+        }
         val currentRole = readRole()
         val editor = rolePrefs.edit()
+            .putString(KEY_SAVED_PARENT_ACCOUNTS, SavedParentAccountCodec.encode(updatedSaved))
             .remove(KEY_PARENT_ID)
             .remove(KEY_PARENT_EMAIL)
             .remove(KEY_PARENT_NICKNAME)
             .remove(KEY_PARENT_AVATAR_BASE64)
             .remove(KEY_PARENT_PIN_HASH)
             .remove(KEY_SELECTED_CHILD_ID)
-        if (currentRole == AppRole.PARENT) {
+        if (switchRoleToUnassigned && currentRole == AppRole.PARENT) {
             editor.putString(KEY_ROLE, AppRole.UNASSIGNED.name)
         }
         if (prevParentId.isNotBlank()) {
@@ -711,8 +815,9 @@ class AppPreferences(context: Context) {
                 .remove("$KEY_KNOWN_DEVICE_NAMES_PREFIX$prevParentId")
         }
         editor.apply()
+        _savedParentAccountsFlow.value = updatedSaved
         _childPairedFlow.value = readChildPaired()
-        if (currentRole == AppRole.PARENT) {
+        if (switchRoleToUnassigned && currentRole == AppRole.PARENT) {
             _roleFlow.value = AppRole.UNASSIGNED
         }
     }
@@ -739,6 +844,10 @@ class AppPreferences(context: Context) {
                 put("perAppTimeLimitsMinutesJson", IntMapCodec.encode(p.perAppTimeLimitsMinutes))
                 put("isDeviceLocked", p.isDeviceLocked)
                 put("studyModeEnabled", p.studyModeEnabled)
+                put("youtubeStudyModeEnabled", p.youtubeStudyModeEnabled)
+                put("browserStudyModeEnabled", p.browserStudyModeEnabled)
+                put("examModeEnabled", p.examModeEnabled)
+                put("examDateMs", p.examDateMs)
                 put("studyModeBlockedPackagesCsv", p.studyModeBlockedPackages.sorted().joinToString(","))
                 put("cutAllSocialInternet", p.cutAllSocialInternet)
                 put("cutSocialInternetPackagesCsv", p.cutSocialInternetPackages.sorted().joinToString(","))
@@ -754,6 +863,7 @@ class AppPreferences(context: Context) {
                 put("protectionEnabled", p.protectionEnabled)
                 put("requirePinAfterBoot", p.requirePinAfterBoot)
                 put("blockPowerMenu", p.blockPowerMenu)
+                put("antiBypassGuardEnabled", p.antiBypassGuardEnabled)
                 put("lockUpdatedAt", p.lockUpdatedAt)
                 put("blockedPackagesCsv", p.blockedPackages.sorted().joinToString(","))
                 put("internetBlockedPackagesCsv", p.internetBlockedPackages.sorted().joinToString(","))
@@ -835,6 +945,10 @@ class AppPreferences(context: Context) {
                     perAppTimeLimitsMinutes = IntMapCodec.decode(obj.optString("perAppTimeLimitsMinutesJson")),
                     isDeviceLocked = obj.optBoolean("isDeviceLocked", false),
                     studyModeEnabled = obj.optBoolean("studyModeEnabled", false),
+                    youtubeStudyModeEnabled = obj.optBoolean("youtubeStudyModeEnabled", false),
+                    browserStudyModeEnabled = obj.optBoolean("browserStudyModeEnabled", false),
+                    examModeEnabled = obj.optBoolean("examModeEnabled", false),
+                    examDateMs = obj.optLong("examDateMs", 0L),
                     studyModeBlockedPackages = decodeCsvSet(obj.optString("studyModeBlockedPackagesCsv")),
                     cutAllSocialInternet = obj.optBoolean("cutAllSocialInternet", false),
                     cutSocialInternetPackages = decodeCsvSet(obj.optString("cutSocialInternetPackagesCsv")),
@@ -853,6 +967,7 @@ class AppPreferences(context: Context) {
                     protectionEnabled = obj.optBoolean("protectionEnabled", true),
                     requirePinAfterBoot = obj.optBoolean("requirePinAfterBoot", true),
                     blockPowerMenu = obj.optBoolean("blockPowerMenu", true),
+                    antiBypassGuardEnabled = obj.optBoolean("antiBypassGuardEnabled", true),
                     lockUpdatedAt = obj.optLong("lockUpdatedAt", 0L),
                     schedules = ScheduleCodec.decode(obj.optString("schedulesJson")),
                     pairedAt = obj.optLong("pairedAt", 0L)
@@ -1214,6 +1329,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CONTENT_OVERRIDE_DURATION_CAP = "content_override_duration_cap"
         private const val KEY_REQUIRE_PIN_AFTER_BOOT = "require_pin_after_boot"
         private const val KEY_BLOCK_POWER_MENU = "block_power_menu"
+        private const val KEY_ANTI_BYPASS_GUARD_ENABLED = "anti_bypass_guard_enabled"
         private const val KEY_PENDING_BOOT_PIN = "pending_boot_pin"
         private const val KEY_LAST_VERIFIED_BOOT_COUNT = "last_verified_boot_count"
         private const val KEY_LAST_TRIGGERED_BOOT_COUNT = "last_triggered_boot_count"
@@ -1243,6 +1359,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_NETWORK_BASELINE_JSON = "child_network_baseline_json"
         private const val KEY_CUSTOM_REELS_DRAFTS_PREFIX = "custom_reels_drafts_"
         private const val KEY_PENDING_ACTIVATION_SYNC = "pending_activation_sync"
+        private const val KEY_SAVED_PARENT_ACCOUNTS = "saved_parent_accounts"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

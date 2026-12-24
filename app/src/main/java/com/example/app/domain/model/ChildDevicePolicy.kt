@@ -128,6 +128,7 @@ data class ChildDevicePolicy(
     val isDeviceLocked: Boolean = false,
     val studyModeEnabled: Boolean = false,
     val youtubeStudyModeEnabled: Boolean = false,
+    val browserStudyModeEnabled: Boolean = false,
     val examModeEnabled: Boolean = false,
     val examDateMs: Long = 0L,
     val studyModeBlockedPackages: Set<String> = emptySet(),
@@ -150,6 +151,7 @@ data class ChildDevicePolicy(
     val childSetupComplete: Boolean = true,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
+    val antiBypassGuardEnabled: Boolean = true,
     val lockUpdatedAt: Long = 0L,
     val lockSequence: Long = 0L,
     val schedules: List<ScheduleRule> = ScheduleRule.defaults(),
@@ -173,6 +175,9 @@ data class ChildDevicePolicy(
 
     fun isYoutubeStudyFilterActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         youtubeStudyModeEnabled || isExamModeActive(nowMs)
+
+    fun isBrowserStudyFilterActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        browserStudyModeEnabled || isExamModeActive(nowMs)
 
     fun activeSalahPause(nowMs: Long = System.currentTimeMillis()): ActivePrayerPause? =
         PrayerTimetable.activePrayerPauseWindow(prayerReminders, nowMs)
@@ -575,10 +580,12 @@ data class ChildDeviceCatalogEntry(
     val doomscrollReelsThreshold: Int = DoomscrollLimit.DEFAULT,
     val prayerReminders: PrayerReminderSettings = PrayerReminderSettings(),
     val youtubeStudyModeEnabled: Boolean = false,
+    val browserStudyModeEnabled: Boolean = false,
     val examModeEnabled: Boolean = false,
     val examDateMs: Long = 0L,
     val requirePinAfterBoot: Boolean = true,
     val blockPowerMenu: Boolean = true,
+    val antiBypassGuardEnabled: Boolean = true,
     val schedules: List<ScheduleRule> = emptyList()
 ) {
     fun resolvePhoneProfile(): ResolvedPhoneProfile {

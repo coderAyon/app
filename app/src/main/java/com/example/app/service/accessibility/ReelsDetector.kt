@@ -310,7 +310,7 @@ class ReelsDetector(
                 it.startsWith("view all ") ||
                 it.startsWith("photo by ") ||
                 it.contains("may be an image") ||
-                (it == "search and explore" && ids.none { id -> id.contains("clips_") || id.contains("reel_viewer") })
+                (it == "search and explore" && !hasInstagramClipsIds(ids))
         }
         val hasHomeFeedNav = texts.any { it == "home" } &&
             texts.any { it == "profile" || it == "your profile" || it == "search" || it == "search and explore" || it == "create" }
@@ -658,6 +658,12 @@ class ReelsDetector(
         }
     }
 
+    /** A Reel watched inside a feed also counts towards the doomscroll window. */
+    fun noteFeedReelCounted(nowElapsedMs: Long) = synchronized(stateLock) {
+        recentScrollTimestamps.addLast(nowElapsedMs)
+        pruneScrollWindowLocked(nowElapsedMs)
+    }
+
     fun recentScrollCountInWindow(): Int = synchronized(stateLock) { recentScrollTimestamps.size }
 
     private fun pruneScrollWindowLocked(nowElapsedMs: Long) {
@@ -717,14 +723,12 @@ class ReelsDetector(
     }
 
     private fun hasInstagramClipsIds(ids: List<String>): Boolean {
+        val hasPlayer = ids.any { it.contains("clips_viewer") || it.contains("clips_video_container") }
+        if (hasPlayer) return true
+        // A Reel inside the home feed carries clips_ ids too, and clips_tab is just the bottom bar button.
+        if (ids.any { it.contains("row_feed_") }) return false
+        if (ids.any { it.contains("clips_") && !it.contains("clips_tab") }) return true
         val hasStoryViewer = ids.any { it.contains("story_viewer") || it.contains("stories_tray") }
-        val hasExplicitClips = ids.any {
-            it.contains("clips_video_container") ||
-                it.contains("clips_viewer") ||
-                it.contains("clips_ufi") ||
-                it.contains("clips_")
-        }
-        if (hasExplicitClips) return true
         return !hasStoryViewer && ids.any { it.contains("reel_viewer") }
     }
 
@@ -905,20 +909,8 @@ class ReelsDetector(
             (hasVerticalContainer && ids.any { it.contains("reel") || it.contains("short_video") || it.contains("feed_pager") })
     }
 
-    private fun extractContentSignatureTokens(uiContext: ScreenUiContext): Set<String> {
-        val result = linkedSetOf<String>()
-        for (raw in uiContext.textsAndDescriptions) {
-            val normalized = raw.trim().lowercase(java.util.Locale.ROOT).replace(WHITESPACE_REGEX, " ")
-            if (normalized.length < 3) continue
-            if (normalized in IGNORED_CHROME_LABELS) continue
-            if (PURE_TIME_OR_NUMBER_REGEX.matches(normalized)) continue
-            if (TRANSIENT_ACTION_LABEL_REGEX.matches(normalized)) continue
-            if (!normalized.any { it.isLetter() }) continue
-            result.add(normalized)
-            if (result.size >= 24) break
-        }
-        return result
-    }
+    private fun extractContentSignatureTokens(uiContext: ScreenUiContext): Set<String> =
+        contentTokens(uiContext.textsAndDescriptions)
 
     private fun isVerticalReelPagerEvent(
         eventClassName: String?,
@@ -977,6 +969,22 @@ class ReelsDetector(
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L
         const val DEFAULT_BURST_THRESHOLD = 20
         const val DEFAULT_BURST_COOLDOWN_MS = 15 * 60_000L
+
+        /** Stable words that identify one Reel, without buttons, counters and timestamps. */
+        internal fun contentTokens(texts: List<String>): Set<String> {
+            val result = linkedSetOf<String>()
+            for (raw in texts) {
+                val normalized = raw.trim().lowercase(java.util.Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+                if (normalized.length < 3) continue
+                if (normalized in IGNORED_CHROME_LABELS) continue
+                if (PURE_TIME_OR_NUMBER_REGEX.matches(normalized)) continue
+                if (TRANSIENT_ACTION_LABEL_REGEX.matches(normalized)) continue
+                if (!normalized.any { it.isLetter() }) continue
+                result.add(normalized)
+                if (result.size >= 24) break
+            }
+            return result
+        }
 
         private val YOUTUBE_SHORTS_PLAYER_IDS = setOf(
             "reel_watch_player", "reel_recycler", "reel_player", "shorts_player",

@@ -27,6 +27,9 @@ import com.example.app.domain.model.InstalledAppInventory
 import com.example.app.service.reminders.PrayerReminderAlarm
 import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.SecurityAlert
+import com.example.app.domain.model.SecurityAlertType
+import com.example.app.service.accessibility.AntiBypassDetector
 import com.example.app.service.accessibility.GuardianAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +78,39 @@ class GuardianForegroundService : Service() {
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             installedAppsRevision.incrementAndGet()
+            if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val addedPkg = intent.data?.schemeSpecificPart?.trim().orEmpty()
+            if (addedPkg.isBlank() || addedPkg == packageName) return
+            val prefs = container.preferences
+            if (!prefs.isLocalProtectionDevice() ||
+                !prefs.isChildSetupComplete() ||
+                !prefs.isProtectionEnabled() ||
+                !prefs.isAntiBypassGuardEnabled() ||
+                prefs.isTamperBypassActive()
+            ) {
+                return
+            }
+            serviceScope.launch {
+                val label = container.usageStatsCollector.resolveAppLabel(addedPkg)
+                if (!AntiBypassDetector.isBypassAppPackage(addedPkg, label)) return@launch
+                if (prefs.getRole() == AppRole.CHILD && prefs.isChildPaired()) {
+                    val childId = prefs.getOrCreateChildDeviceId()
+                    container.firebaseRepository.pushSecurityAlert(
+                        childDeviceId = childId,
+                        alert = SecurityAlert(
+                            type = SecurityAlertType.TAMPER_ATTEMPT,
+                            title = "Bypass App Installed",
+                            detail = "Detected installation of $label ($addedPkg) while Anti-Bypass Guard is active.",
+                            timestamp = System.currentTimeMillis()
+                        )
+                    )
+                }
+                com.example.app.service.monitor.TamperPinActivity.launch(
+                    context = applicationContext,
+                    actionLabel = "bypass app install ($label)"
+                )
+            }
         }
     }
 
