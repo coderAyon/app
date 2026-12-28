@@ -40,10 +40,18 @@ class YouTubeStudySessionState {
 
     // The screen and the media session can name one video differently. Names seen right after
     // "Close" belong to the video that was just closed.
-    private val dismissedAliases: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val dismissedAliases = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var dismissSettling: Boolean = false
+
+    // The last tap on the player while its video was closed and silent.
+    @Volatile
+    private var playTapMs: Long = 0L
+
+    // When the page moved to another Short after "Close"; 0 while the closed one is still on screen.
+    @Volatile
+    private var movedOnSinceMs: Long = 0L
 
     @Volatile
     var pendingNonStudyVideoKey: String = ""
@@ -81,9 +89,14 @@ class YouTubeStudySessionState {
 
     // An unreadable caption has no persistent identity. Its PIN and dismissal
     // apply only until the next confirmed page change.
-    fun onShortAdvanced() {
+    fun onShortAdvanced(nowElapsedMs: Long = 0L) {
         latestScan.incrementAndGet()
         dismissSettling = false
+        if (nowElapsedMs > 0L && dismissedVideoKey.isNotBlank()) {
+            if (movedOnSinceMs == 0L) movedOnSinceMs = nowElapsedMs
+            // The next Short's title can be read just before the page move is noticed.
+            dismissedAliases.values.removeAll { nowElapsedMs - it < NEW_SHORT_TITLE_MS }
+        }
         val key = StudyContentClassifier.UNTITLED_SHORT_KEY
         allowedVideoKeys.remove(key)
         if (dismissedVideoKey == key) forgetDismissal()
@@ -137,6 +150,8 @@ class YouTubeStudySessionState {
         lastDismissedElapsedMs = nowElapsedMs
         sawPausedAfterDismiss = false
         dismissedAliases.clear()
+        movedOnSinceMs = 0L
+        playTapMs = 0L
         dismissSettling = true
         pendingNonStudyVideoKey = ""
         holdStudyAudioFocus = true
@@ -146,6 +161,8 @@ class YouTubeStudySessionState {
         dismissedVideoKey = ""
         sawPausedAfterDismiss = false
         dismissedAliases.clear()
+        movedOnSinceMs = 0L
+        playTapMs = 0L
         dismissSettling = false
     }
 
@@ -153,7 +170,7 @@ class YouTubeStudySessionState {
         if (videoKey.isNotBlank()) {
             allowedVideoKeys[videoKey] = nowElapsedMs + PIN_UNLOCK_VIDEO_MS
         }
-        if (dismissedVideoKey == videoKey || videoKey in dismissedAliases) forgetDismissal()
+        if (dismissedVideoKey == videoKey || dismissedAliases.containsKey(videoKey)) forgetDismissal()
         lastPausedVideoKey = ""
         pendingNonStudyVideoKey = ""
         holdStudyAudioFocus = false
@@ -216,8 +233,8 @@ class YouTubeStudySessionState {
                 val hasDismissal = dismissedVideoKey.isNotBlank()
                 val msSinceDismiss = nowElapsedMs - lastDismissedElapsedMs
                 if (msSinceDismiss >= DISMISS_SETTLE_MS) dismissSettling = false
-                if (hasDismissal && dismissSettling && key != dismissedVideoKey) dismissedAliases += key
-                val wasDismissed = hasDismissal && (dismissedVideoKey == key || key in dismissedAliases)
+                if (hasDismissal && dismissSettling && key != dismissedVideoKey) dismissedAliases.putIfAbsent(key, nowElapsedMs)
+                val wasDismissed = hasDismissal && (dismissedVideoKey == key || dismissedAliases.containsKey(key))
                 if (wasDismissed) {
                     if (msSinceDismiss < CLICK_BLEED_GUARD_MS) {
                         return StudySessionOutcome.NoOp
@@ -227,18 +244,30 @@ class YouTubeStudySessionState {
                     // A tap alone may just be a scroll that began on the player.
                     if (!audioCurrentlyPlaying) {
                         sawPausedAfterDismiss = true
+                        if (fromPlayOrTap) playTapMs = nowElapsedMs
                         return if (fromPlayOrTap) {
                             StudySessionOutcome.ScheduleConfirmationScan(key, PLAY_TAP_RECHECK_MS)
                         } else {
                             StudySessionOutcome.NoOp
                         }
                     }
-                    if (msSinceDismiss < DISMISS_SETTLE_MS || (!fromPlayOrTap && !sawPausedAfterDismiss)) {
+                    val userPressedPlay = playTapMs > 0L && nowElapsedMs - playTapMs < PLAY_TAP_EFFECT_MS
+                    if (movedOnSinceMs > 0L) {
+                        // The sound is the next Short's while the old title is still on screen. Pausing
+                        // it here would leave that Short silent without a popup, even if it is a lesson.
+                        val waited = nowElapsedMs - movedOnSinceMs
+                        if (waited < NEW_SHORT_TITLE_MS) {
+                            return StudySessionOutcome.ScheduleConfirmationScan(key, CLEAR_VERDICT_SETTLE_MS)
+                        }
+                    } else if (!userPressedPlay &&
+                        (msSinceDismiss < DISMISS_SETTLE_MS || (!fromPlayOrTap && !sawPausedAfterDismiss))
+                    ) {
                         return StudySessionOutcome.SilentRePauseOnly
                     }
                 } else if (hasDismissal) {
                     // Scrolling the page can bring up another title while the video is still paused.
-                    if (!audioCurrentlyPlaying && !fromPlayOrTap) return StudySessionOutcome.NoOp
+                    // After a move to another Short, that Short needs its own popup even when silent.
+                    if (!audioCurrentlyPlaying && !fromPlayOrTap && movedOnSinceMs == 0L) return StudySessionOutcome.NoOp
                     forgetDismissal()
                 }
 
@@ -294,6 +323,10 @@ class YouTubeStudySessionState {
         const val DISMISS_PLAY_GRACE_MS = 900L
         /** Right after "Close" YouTube may still be stopping; keep it paused without a new popup. */
         const val DISMISS_SETTLE_MS = 2_500L
+        /** How long the title of the previous Short can stay readable after a swipe. */
+        const val NEW_SHORT_TITLE_MS = 1_200L
+        /** Sound that starts this soon after a tap on the closed video was asked for. */
+        const val PLAY_TAP_EFFECT_MS = 1_500L
         const val PLAY_TAP_RECHECK_MS = 450L
         const val PAUSE_THROTTLE_MS = 2_000L
         const val MAX_PENDING_MS = 2_600L

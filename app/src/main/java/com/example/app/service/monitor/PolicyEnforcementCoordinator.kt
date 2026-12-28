@@ -122,7 +122,7 @@ class PolicyEnforcementCoordinator(
                 overlayLockManager.currentMode() != LockOverlayMode.DEVICE_LOCKED
             ) {
                 val scheduleMsg = if (!policy.isDeviceLocked && scheduleState.isBedtimeLocked) {
-                    "Bedtime Lock schedule is active. Enter Parent PIN to unlock early."
+                    "Bedtime Lock schedule is active. Enter ${if (preferences.isPersonalUse()) "Personal" else "Parent"} PIN to unlock early."
                 } else {
                     null
                 }
@@ -265,7 +265,7 @@ class PolicyEnforcementCoordinator(
             !preferences.isLocalEmergencyUnlockActive(policy.isDeviceLocked, policy.lockUpdatedAt, now)
         ) {
             val scheduleMsg = if (!policy.isDeviceLocked && scheduleState.isBedtimeLocked) {
-                "Bedtime Lock schedule is active. Enter Parent PIN to unlock early."
+                "Bedtime Lock schedule is active. Enter ${if (preferences.isPersonalUse()) "Personal" else "Parent"} PIN to unlock early."
             } else {
                 null
             }
@@ -371,11 +371,11 @@ class PolicyEnforcementCoordinator(
     @Volatile
     private var lastLockScreenTriggerAtMs: Long = 0L
 
+    /** Opens the phone. App limits, blocks and Study Mode go on; each of their popups takes the PIN itself. */
     fun handleEmergencyPinUnlock(childDeviceId: String) {
         val now = System.currentTimeMillis()
         val unlockedUntil = now + EMERGENCY_UNLOCK_DURATION_MS
         preferences.markLocalEmergencyUnlock(unlockedUntil, now)
-        preferences.grantContentOverrideBypass(EMERGENCY_UNLOCK_DURATION_MS)
         BootPinGuard.markBootUnlocked(appContext, preferences)
         bootAlertSentThisSession = false
         lastLockActiveState = false
@@ -392,9 +392,15 @@ class PolicyEnforcementCoordinator(
         }
     }
 
-    fun grantShortOverrideBypass() {
+    /** Ends the break only. Limits, blocked apps and Study Mode stay as they are. */
+    fun endMindfulBreak() {
+        scope.launch { policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = System.currentTimeMillis()) }
+    }
+
+    /** Opens only [packageName] for five minutes. */
+    fun grantShortOverrideBypass(packageName: String) {
         val now = System.currentTimeMillis()
-        preferences.grantContentOverrideBypass(OVERRIDE_BYPASS_DURATION_MS)
+        preferences.grantContentOverrideBypass(packageName, OVERRIDE_BYPASS_DURATION_MS)
         scope.launch {
             policyDao.updateMindfulBreak(untilMs = 0L, updatedAt = now)
         }

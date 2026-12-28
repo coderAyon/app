@@ -96,7 +96,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 if (!localReady || prefs.getRole() != role || policy.parentId != expectedParentId) {
                     return@collectLatest
                 }
-                if (!policy.isEffectiveProtectionOn() || prefs.isContentOverrideActive()) {
+                if (!policy.isEffectiveProtectionOn()) {
                     return@collectLatest
                 }
                 val totalCount = todayUsage?.dailyReelsCount ?: 0
@@ -106,7 +106,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                         service.refreshForegroundPackageFromWindows().orEmpty()
                     }
                 }
-                if (targetPkg.isBlank() || !isReelsTrackingPackage(targetPkg)) return@collectLatest
+                if (targetPkg.isBlank() || !isReelsTrackingPackage(targetPkg) || prefs.isContentOverrideActive(targetPkg)) return@collectLatest
                 if (!withContext(Dispatchers.Main) { service.isPackageInForegroundOrWindow(targetPkg) }) return@collectLatest
                 val now = System.currentTimeMillis()
                 if (!policy.isReelsLimitExceededForApp(targetPkg, totalCount, perAppMap, now)) return@collectLatest
@@ -149,7 +149,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
             pendingReelsRescanRunnable = null
             val prefs = service.container.preferences
             val mandatoryLocked = service.container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
-            val protectionPaused = !prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || mandatoryLocked
+            val protectionPaused = !prefs.isProtectionEnabled() || prefs.isContentOverrideActive(pkg) || mandatoryLocked
             if (protectionPaused || !prefs.isLocalProtectionDevice() || !prefs.isChildSetupComplete()) {
                 return@Runnable
             }
@@ -185,9 +185,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         if (app != SocialApp.FACEBOOK && app != SocialApp.INSTAGRAM) return
         pendingFeedReelRunnable?.let { service.mainHandler.removeCallbacks(it) }
         pendingFeedReelRunnable = null
-        if (service.container.preferences.isContentOverrideActive() ||
-            service.container.policyEnforcementCoordinator.overlayLockManager.isShowing()
-        ) return
+        if (service.container.policyEnforcementCoordinator.overlayLockManager.isShowing()) return
         val screen = ScreenSize.of(service)
         // The full-screen player already counts its own pages.
         val reel = if (reelsDetector.isShortFormFeed(app, uiContext)) null
@@ -232,7 +230,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         service.mainHandler.post {
             val prefs = service.container.preferences
             val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
-            if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || lockManager.isMandatoryLockActive()) {
+            if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive(pkg) || lockManager.isMandatoryLockActive()) {
                 return@post
             }
             if (!service.isPackageInForegroundOrWindow(pkg)) return@post
@@ -247,7 +245,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 },
                 onRequestBonusReels = { _, _ -> },
                 onParentOverride = {
-                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass(pkg)
                 }
             )
         }
@@ -258,7 +256,6 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
             val snapshot = service.loadActiveLocalPolicySnapshot() ?: return@launch
             val policy = snapshot.policy
             val now = System.currentTimeMillis()
-            if (service.container.preferences.isContentOverrideActive()) return@launch
             val canonicalSource = sourcePkg.takeIf { it.isNotBlank() }
                 ?.let(SocialAppCatalog::canonicalPackageFor)
                 .orEmpty()
@@ -277,6 +274,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
             val totalCount = today?.dailyReelsCount ?: 0
             val perAppMap = today?.perAppReelsMap().orEmpty()
             val checkPkg = sourcePkg.ifBlank { service.currentForegroundPackage }
+            if (service.container.preferences.isContentOverrideActive(checkPkg)) return@launch
             if (policy.isReelsLimitExceededForApp(checkPkg, totalCount, perAppMap, now)) {
                 val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
                     checkPkg,
@@ -304,7 +302,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
     internal fun onReelScrolled(sourcePkg: String, nowElapsed: Long) {
         if (reelsDetector.takeOvertakenScroll()) recordReelWatchedAndEnforce(sourcePkg, nowElapsed)
         if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
-            service.studyGuard.studySessionState.onShortAdvanced()
+            service.studyGuard.studySessionState.onShortAdvanced(nowElapsed)
         }
         settleReelRunnable?.let { service.mainHandler.removeCallbacks(it) }
         val task = object : Runnable {
@@ -312,7 +310,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 val uiContext = if (service.isPackageInForegroundOrWindow(sourcePkg)) readReelsScreen(sourcePkg) else null
                 val now = SystemClock.elapsedRealtime()
                 if (reelsDetector.settleScroll(uiContext, now) == ReelsDetector.Settle.COUNT) {
-                    recordReelWatchedAndEnforce(sourcePkg, now)
+                    recordReelWatchedAndEnforce(sourcePkg, now, countedLate = true)
                 }
                 if (reelsDetector.hasUnsettledScroll()) {
                     service.mainHandler.postDelayed(this, ReelsDetector.SETTLE_POLL_MS)
@@ -342,9 +340,9 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         settleReelRunnable = null
     }
 
-    internal fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long) {
+    internal fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long, countedLate: Boolean = false) {
         if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
-            service.studyGuard.studySessionState.onShortAdvanced()
+            service.studyGuard.studySessionState.onShortAdvanced(if (countedLate) 0L else nowElapsed)
         }
         val prefs = service.container.preferences
         val role = prefs.getRole()
@@ -373,7 +371,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
                 val existingUsage = usageDao.getByDate(dateKey)
                 if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
-                val overrideActive = prefs.isContentOverrideActive()
+                val overrideActive = prefs.isContentOverrideActive(canonicalPkg)
                 if (policy != null && !overrideActive && existingUsage != null) {
                     val prevPerApp = existingUsage.perAppReelsMap()
                     if (policy.isReelsLimitExceededForApp(canonicalPkg, existingUsage.dailyReelsCount, prevPerApp, now)) {
@@ -546,7 +544,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
             val prefs = service.container.preferences
             val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
             if (!prefs.isProtectionEnabled() ||
-                prefs.isContentOverrideActive() ||
+                prefs.isContentOverrideActive(canonicalPkg) ||
                 lockManager.isMandatoryLockActive()
             ) {
                 return@post
@@ -587,16 +585,21 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                     )
                 },
                 onParentOverride = {
-                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass(canonicalPkg)
                 }
             )
         }
     }
 
+    // The break that was ended with the PIN. A policy read just before that would start it again.
+    @Volatile
+    private var endedBreakUntilMs = 0L
+
     internal fun enforceMindfulBreak(untilMs: Long) {
         service.mainHandler.post {
+            if (untilMs <= endedBreakUntilMs) return@post
             if (!service.container.preferences.isProtectionEnabled() ||
-                service.container.preferences.isContentOverrideActive() ||
+                service.container.preferences.isContentOverrideActive(service.currentForegroundPackage) ||
                 service.container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
             ) {
                 return@post
@@ -616,7 +619,8 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 untilMs = untilMs,
                 onReturnHome = { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) },
                 onParentOverride = {
-                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                    endedBreakUntilMs = untilMs
+                    service.container.policyEnforcementCoordinator.endMindfulBreak()
                 }
             )
         }

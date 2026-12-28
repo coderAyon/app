@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.example.app.GuardianApplication
 import com.example.app.domain.model.PinHasher
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.protectionAppInfoIntent
 import com.example.app.ui.parent.BiometricAuthHelper
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.MidnightDeep
@@ -96,6 +97,7 @@ class TamperPinActivity : ComponentActivity() {
                     if (isUnlocked) {
                         delay(380L)
                         finish()
+                        continueUninstall(applicationContext, actionLabel)
                     }
                 }
 
@@ -187,6 +189,17 @@ class TamperPinActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_ACTION_LABEL = "extra_action_label"
         private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
+
+        /**
+         * The guard leaves the Settings screen before it asks for the PIN, so after a correct PIN
+         * for an uninstall it goes back to ShieldGuard's App info, where Uninstall now works.
+         */
+        fun continueUninstall(context: Context, actionLabel: String) {
+            if (!actionLabel.startsWith("app uninstall")) return
+            runCatching {
+                context.startActivity(protectionAppInfoIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
 
         fun launch(context: Context, actionLabel: String) {
             val intent = Intent(context, TamperPinActivity::class.java).apply {

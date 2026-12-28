@@ -57,7 +57,7 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
     }
 
     internal fun extractPowerMenuOnlyContext(
-        event: AccessibilityEvent,
+        event: AccessibilityEvent?,
         expectedPkg: String
     ): ScreenUiContext {
         val viewIds = ArrayList<String>(24)
@@ -65,13 +65,13 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
         val classes = ArrayList<String>(16)
         val inputs = ArrayList<String>(8)
 
-        event.className?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
-        extractEventTexts(event).forEach {
+        event?.className?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { classes.add(it) }
+        event?.let(::extractEventTexts)?.forEach {
             texts.add(it)
             inputs.add(it)
         }
 
-        val eventSource = runCatching { event.source }.getOrNull()
+        val eventSource = runCatching { event?.source }.getOrNull()
         val sourcePkg = eventSource?.packageName?.toString().orEmpty()
         if (eventSource != null && (sourcePkg.isBlank() || AntiTamperDetector.isPowerMenuPackage(sourcePkg))) {
             collectTree(eventSource, viewIds, texts, classes, inputs, maxNodes = 64, maxDepth = 10, recycleRoot = true)

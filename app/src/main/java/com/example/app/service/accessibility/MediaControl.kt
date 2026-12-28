@@ -155,7 +155,7 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
     internal fun handlePipControlInteractionAsync(nowElapsed: Long, explicitPkg: String = "") {
         service.serviceScope.launch {
             val policy = service.container.policyDao.getPolicy()?.toDomain() ?: return@launch
-            if (!policy.protectionEnabled || service.container.preferences.isContentOverrideActive()) return@launch
+            if (!policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
             val today = service.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val totalReels = today?.dailyReelsCount ?: 0
@@ -165,7 +165,7 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
 
             service.mainHandler.post {
                 val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap, explicitPkg)
-                if (offendingPkg.isNotBlank()) {
+                if (offendingPkg.isNotBlank() && !service.container.preferences.isContentOverrideActive(offendingPkg)) {
                     stopActiveMediaPlayback()
                     dismissPipWindowsForPackages(setOf(offendingPkg))
                     if (offendingPkg in blockedSet && !service.container.policyEnforcementCoordinator.overlayLockManager.isShowing()) {
@@ -185,7 +185,7 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
                                     targetPackage = offendingPkg
                                 )
                             },
-                            onParentOverride = { service.container.policyEnforcementCoordinator.grantShortOverrideBypass() }
+                            onParentOverride = { service.container.policyEnforcementCoordinator.grantShortOverrideBypass(offendingPkg) }
                         )
                     } else if (nowElapsed > 0L &&
                         explicitPkg.isNotBlank() &&
@@ -205,7 +205,6 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
     }
 
     internal suspend fun evictBlockedPipIfOpen(policy: com.example.app.domain.model.ChildDevicePolicy, now: Long) {
-        if (service.container.preferences.isContentOverrideActive()) return
         val today = service.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
         val totalReels = today?.dailyReelsCount ?: 0
         val perAppMap = today?.perAppReelsMap().orEmpty()
@@ -214,7 +213,7 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
 
         service.mainHandler.post {
             val offendingPkg = findOffendingPipPackage(blockedSet, policy, totalReels, perAppMap)
-            if (offendingPkg.isNotBlank()) {
+            if (offendingPkg.isNotBlank() && !service.container.preferences.isContentOverrideActive(offendingPkg)) {
                 val nowElapsed = SystemClock.elapsedRealtime()
                 if (nowElapsed - lastPipEvictElapsedMs >= 2_000L) {
                     lastPipEvictElapsedMs = nowElapsed

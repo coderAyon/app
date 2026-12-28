@@ -1,5 +1,6 @@
 package com.example.app.ui.personal
 
+import com.example.app.ui.components.restrictedSettingsSteps
 import com.example.app.ui.components.softShadow
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -157,6 +159,7 @@ internal fun PersonalProtectionScreen(
     vpnReady: Boolean,
     adminReady: Boolean,
     notificationAccessReady: Boolean,
+    batteryReady: Boolean,
     prayerReminders: Boolean,
     onAccessibility: () -> Unit,
     onAppInfo: () -> Unit,
@@ -165,6 +168,7 @@ internal fun PersonalProtectionScreen(
     onVpn: () -> Unit,
     onAdmin: () -> Unit,
     onNotificationAccess: () -> Unit,
+    onBattery: () -> Unit,
     onDismiss: () -> Unit,
     onActivate: (() -> Unit)? = null,
     activating: Boolean = false
@@ -239,6 +243,12 @@ internal fun PersonalProtectionScreen(
                     Icons.Outlined.Notifications, notificationAccessReady, onNotificationAccess
                 )
             }
+            item {
+                PermissionOption(
+                    "Run in background", "Stops the phone's battery saver from switching protection off.",
+                    Icons.Rounded.BatteryChargingFull, batteryReady, onBattery
+                )
+            }
             if (prayerReminders) item { PrayerReminderSetup() }
         }
     }
@@ -266,9 +276,9 @@ internal fun PersonalProtectionScreen(
                     SlideActionBar(
                         canSlide = ready == required && !activating,
                         isCompleted = activating,
-                        readyText = "Slide to Activate Protection",
+                        readyText = "Slide to Finish Setup",
                         lockedText = "Allow ${required - ready} Remaining Permission(s)",
-                        completedText = "Activating…",
+                        completedText = "Getting ready…",
                         onCompleted = onActivate,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
                     )
@@ -327,7 +337,7 @@ private fun RestrictedAccessibilityHelp(expanded: Boolean, onToggle: () -> Unit,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Info, null, tint = AmberWarn, modifier = Modifier.size(18.dp))
-                    Text("Accessibility switch disabled?", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text("Accessibility switch grey or blocked?", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = TextSecondary)
                 }
             }
@@ -335,7 +345,7 @@ private fun RestrictedAccessibilityHelp(expanded: Boolean, onToggle: () -> Unit,
                 Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp)) {
                     val serviceName = stringResource(R.string.accessibility_service_label)
                     Text(
-                        "In ShieldGuard’s App info, open the three-dot menu and choose Allow restricted settings. Then return to Accessibility and turn on $serviceName.",
+                        restrictedSettingsSteps(serviceName),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextPrimary
                     )

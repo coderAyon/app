@@ -12,6 +12,8 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_CLOSE_CHECK_MS
+import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_CLOSE_TRIES
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_SCAN_THROTTLE_MS
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.SETTINGS_SCAN_THROTTLE_MS
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.STORE_SOFT_BLOCK_INTERVAL_MS
@@ -388,6 +390,8 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
                             "$pinLabel verified — unlocked for 3 minutes",
                             Toast.LENGTH_LONG
                         ).show()
+                        com.example.app.service.monitor.TamperPinActivity
+                            .continueUninstall(service.applicationContext, actionLabel)
                     }
                 )
             }
@@ -475,6 +479,31 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         }
     }
 
+    private fun isPowerMenuOpen(event: AccessibilityEvent?, pkg: String): Boolean {
+        val prefs = service.container.preferences
+        val uiContext = service.screenReader.extractPowerMenuOnlyContext(event, pkg)
+        return AntiTamperDetector.isPowerMenuTamperAttempt(
+            packageName = pkg,
+            screenTexts = uiContext.textsAndDescriptions,
+            viewIds = uiContext.viewIds,
+            classNames = uiContext.classNames,
+            isSetupComplete = prefs.isChildSetupComplete(),
+            isTamperBypassActive = prefs.isTamperBypassActive(),
+            blockPowerMenuEnabled = prefs.isBlockPowerMenuEnabled()
+        )
+    }
+
+    /** A menu that is still opening ignores Back, so it is pressed again while the menu stays on screen. */
+    private fun closePowerMenuIfStillOpen(pkg: String, triesLeft: Int) {
+        if (triesLeft <= 0) return
+        service.mainHandler.postDelayed({
+            if (service.container.preferences.isProtectionEnabled() && isPowerMenuOpen(null, pkg)) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                closePowerMenuIfStillOpen(pkg, triesLeft - 1)
+            }
+        }, POWER_MENU_CLOSE_CHECK_MS)
+    }
+
     internal fun handlePowerMenuGuardEvent(
         event: AccessibilityEvent,
         pkg: String,
@@ -500,22 +529,13 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         }
         lastPowerMenuScanElapsedMs = nowElapsed
 
-        val uiContext = service.screenReader.extractPowerMenuOnlyContext(event, pkg)
-        val isPowerTamper = AntiTamperDetector.isPowerMenuTamperAttempt(
-            packageName = pkg,
-            screenTexts = uiContext.textsAndDescriptions,
-            viewIds = uiContext.viewIds,
-            classNames = uiContext.classNames,
-            isSetupComplete = prefs.isChildSetupComplete(),
-            isTamperBypassActive = prefs.isTamperBypassActive(),
-            blockPowerMenuEnabled = prefs.isBlockPowerMenuEnabled()
-        )
-        if (!isPowerTamper) return
+        if (!isPowerMenuOpen(event, pkg)) return
         if (nowElapsed - lastPowerMenuActionElapsedMs < 1_200L) return
         lastPowerMenuActionElapsedMs = nowElapsed
 
         service.mainHandler.post {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            closePowerMenuIfStillOpen(pkg, POWER_MENU_CLOSE_TRIES)
             if (service.container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
                 return@post
             }

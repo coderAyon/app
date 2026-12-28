@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import com.example.app.domain.model.AppPinUnlocks
 import com.example.app.domain.model.AppRole
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.ChildDevicePolicy
@@ -605,36 +606,32 @@ class AppPreferences(context: Context) {
         return remaining in 1L..cap
     }
 
-    fun grantContentOverrideBypass(durationMs: Long = 300_000L) {
-        val safeDuration = durationMs.coerceIn(0L, MAX_BYPASS_DURATION_MS)
-        val untilElapsed = SystemClock.elapsedRealtime() + safeDuration
+    /** Lets one app past its limit or block for a short while, after its popup was unlocked with the PIN. */
+    fun grantContentOverrideBypass(packageName: String, durationMs: Long = 300_000L) = synchronized(PREFS_LOCK) {
+        val now = SystemClock.elapsedRealtime()
+        val until = now + durationMs.coerceIn(0L, MAX_BYPASS_DURATION_MS)
         prefs.edit()
-            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, untilElapsed)
+            .putString(KEY_CONTENT_OVERRIDE_APPS, AppPinUnlocks.add(contentOverrideApps(), packageName, until, now))
             .putInt(KEY_CONTENT_OVERRIDE_BOOT_COUNT, readSystemBootCount())
-            .putLong(KEY_CONTENT_OVERRIDE_DURATION_CAP, safeDuration)
             .apply()
     }
 
     fun clearContentOverrideBypass() {
         prefs.edit()
-            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+            .remove(KEY_CONTENT_OVERRIDE_APPS)
             .remove(KEY_CONTENT_OVERRIDE_BOOT_COUNT)
-            .remove(KEY_CONTENT_OVERRIDE_DURATION_CAP)
             .apply()
     }
 
-    fun isContentOverrideActive(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
-        val until = prefs.getLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
-        if (until <= 0L) return false
+    fun isContentOverrideActive(packageName: String, nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        AppPinUnlocks.isUnlocked(contentOverrideApps(), packageName, nowElapsedMs, MAX_BYPASS_DURATION_MS)
+
+    private fun contentOverrideApps(): String {
+        val stored = prefs.getString(KEY_CONTENT_OVERRIDE_APPS, null).orEmpty()
+        if (stored.isBlank()) return ""
         val storedBoot = prefs.getInt(KEY_CONTENT_OVERRIDE_BOOT_COUNT, -1)
-        if (storedBoot > 0) {
-            val currentBoot = readSystemBootCount()
-            if (currentBoot > 0 && currentBoot != storedBoot) return false
-        }
-        val cap = prefs.getLong(KEY_CONTENT_OVERRIDE_DURATION_CAP, MAX_BYPASS_DURATION_MS)
-            .coerceIn(0L, MAX_BYPASS_DURATION_MS)
-        val remaining = until - nowElapsedMs
-        return remaining in 1L..cap
+        val currentBoot = if (storedBoot > 0) readSystemBootCount() else 0
+        return if (currentBoot > 0 && currentBoot != storedBoot) "" else stored
     }
 
     fun isRequirePinAfterBootEnabled(): Boolean =
@@ -753,9 +750,8 @@ class AppPreferences(context: Context) {
             .putLong(KEY_TAMPER_BYPASS_UNTIL, 0L)
             .remove(KEY_TAMPER_BYPASS_BOOT_COUNT)
             .remove(KEY_TAMPER_BYPASS_DURATION_CAP)
-            .putLong(KEY_CONTENT_OVERRIDE_UNTIL, 0L)
+            .remove(KEY_CONTENT_OVERRIDE_APPS)
             .remove(KEY_CONTENT_OVERRIDE_BOOT_COUNT)
-            .remove(KEY_CONTENT_OVERRIDE_DURATION_CAP)
             .putBoolean(KEY_PENDING_BOOT_PIN, false)
             .putBoolean(KEY_REQUIRE_PIN_AFTER_BOOT, true)
             .putBoolean(KEY_BLOCK_POWER_MENU, true)
@@ -1324,9 +1320,8 @@ class AppPreferences(context: Context) {
         private const val KEY_TAMPER_BYPASS_UNTIL = "tamper_bypass_until_ms"
         private const val KEY_TAMPER_BYPASS_BOOT_COUNT = "tamper_bypass_boot_count"
         private const val KEY_TAMPER_BYPASS_DURATION_CAP = "tamper_bypass_duration_cap"
-        private const val KEY_CONTENT_OVERRIDE_UNTIL = "content_override_until_ms"
+        private const val KEY_CONTENT_OVERRIDE_APPS = "content_override_apps"
         private const val KEY_CONTENT_OVERRIDE_BOOT_COUNT = "content_override_boot_count"
-        private const val KEY_CONTENT_OVERRIDE_DURATION_CAP = "content_override_duration_cap"
         private const val KEY_REQUIRE_PIN_AFTER_BOOT = "require_pin_after_boot"
         private const val KEY_BLOCK_POWER_MENU = "block_power_menu"
         private const val KEY_ANTI_BYPASS_GUARD_ENABLED = "anti_bypass_guard_enabled"

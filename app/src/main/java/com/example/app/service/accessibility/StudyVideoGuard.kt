@@ -35,7 +35,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Pauses YouTube videos that are not study content and keeps them paused while the popup is open. */
+/**
+ * Pauses YouTube videos that are not study content and keeps them paused while the popup is open.
+ *
+ * The short bypass after unlocking a limit or a blocked app does not apply here: Study Mode stays on
+ * until it is switched off, and a single video can be unlocked from its own popup.
+ */
 internal class StudyVideoGuard(private val service: GuardianAccessibilityService) {
 
     private val studyChecks = LatestOnly()
@@ -124,7 +129,6 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
             val prefs = service.container.preferences
             val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
             if (!prefs.isProtectionEnabled() ||
-                prefs.isContentOverrideActive() ||
                 lockManager.isMandatoryLockActive() ||
                 lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
             ) {
@@ -143,7 +147,7 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
             val snapshot = service.loadActiveLocalPolicySnapshot() ?: return@launch
             val policy = snapshot.policy
             val now = System.currentTimeMillis()
-            if (service.container.preferences.isContentOverrideActive() || !policy.isYoutubeStudyFilterActive()) {
+            if (!policy.isYoutubeStudyFilterActive()) {
                 studySessionState.clearTransientState()
                 service.mainHandler.post {
                     service.mediaControl.abandonPendingAudioFocus()
@@ -529,7 +533,7 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
         withContext(Dispatchers.Main) {
             val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
             val prefs = service.container.preferences
-            if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive() || lockManager.isMandatoryLockActive()) {
+            if (!prefs.isProtectionEnabled() || lockManager.isMandatoryLockActive()) {
                 return@withContext
             }
             if (lockManager.currentMode() != null) {
@@ -662,7 +666,6 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
                 val now = System.currentTimeMillis()
                 if (snapshot == null ||
                     !prefs.isProtectionEnabled() ||
-                    prefs.isContentOverrideActive() ||
                     !snapshot.policy.isYoutubeStudyFilterActive()
                 ) {
                     lastObservedTitle = ""
@@ -771,7 +774,7 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
                 if (!settled) continue
 
                 withContext(Dispatchers.Main) {
-                    if (!prefs.isProtectionEnabled() || prefs.isContentOverrideActive() ||
+                    if (!prefs.isProtectionEnabled() ||
                         lockManager.isMandatoryLockActive() || lockManager.currentMode() != null ||
                         service.currentForegroundPackage == service.packageName
                     ) {

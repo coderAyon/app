@@ -240,4 +240,52 @@ class YouTubeStudySessionStateTest {
         state.markPauseDispatched("wedding_dance", 1_000L, "Wedding dance")
         assertTrue(state.hasMovedToAnotherVideo("Ohm's law", 1_200L))
     }
+
+    private fun shortDecision(name: String) = StudyContentDecision(
+        verdict = ContentVerdict.SHORTS, categoryLabel = "YouTube Shorts", videoKey = "shorts_$name"
+    )
+
+    private fun closedShort() = YouTubeStudySessionState().apply {
+        evaluate(shortDecision("a"), 1_000L, false, true)
+        assertTrue(evaluate(shortDecision("a"), 1_300L, false, true) is StudySessionOutcome.PauseAndShowLock)
+        markPauseDispatched("shorts_a", 1_300L)
+        onDismissToScroll("shorts_a", 2_000L)
+    }
+
+    @Test
+    fun quickSwipeAfterCloseNeverPausesTheNextShortUnderTheOldTitle() {
+        val state = closedShort()
+        state.onShortAdvanced(2_400L)
+        // The next Short already sounds, but the closed one's title is still on screen.
+        assertTrue(state.evaluate(shortDecision("a"), 2_600L, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(shortDecision("b"), 2_900L, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(shortDecision("b"), 3_100L, false, true) is StudySessionOutcome.PauseAndShowLock)
+    }
+
+    @Test
+    fun aSilentNextShortStillGetsItsPopup() {
+        val state = closedShort()
+        // Its title was read just before the page move was noticed.
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(shortDecision("b"), 2_360L, false, false))
+        state.onShortAdvanced(2_400L)
+        assertTrue(state.evaluate(shortDecision("b"), 2_700L, false, false) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(shortDecision("b"), 2_950L, false, false) is StudySessionOutcome.PauseAndShowLock)
+    }
+
+    @Test
+    fun pressingPlayRightAfterCloseLocksAgain() {
+        val state = closedShort()
+        assertTrue(state.evaluate(shortDecision("a"), 2_800L, true, false) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(state.evaluate(shortDecision("a"), 3_250L, false, true) is StudySessionOutcome.PauseAndShowLock)
+    }
+
+    @Test
+    fun aShortWithTheSameTitleGetsAPopupAndTheClosedOneStaysQuiet() {
+        val state = closedShort()
+        assertEquals(StudySessionOutcome.SilentRePauseOnly, state.evaluate(shortDecision("a"), 2_500L, false, true))
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(shortDecision("a"), 3_000L, false, false))
+        state.onShortAdvanced(3_100L)
+        assertEquals(StudySessionOutcome.NoOp, state.evaluate(shortDecision("a"), 3_300L, false, false))
+        assertTrue(state.evaluate(shortDecision("a"), 4_400L, false, true) is StudySessionOutcome.PauseAndShowLock)
+    }
 }

@@ -110,6 +110,7 @@ class GuardianDeviceAdminReceiver : DeviceAdminReceiver() {
                             "$pinLabel verified — unlocked for 3 minutes",
                             Toast.LENGTH_LONG
                         ).show()
+                        TamperPinActivity.continueUninstall(appContext, actionLabel)
                     }
                 )
             }

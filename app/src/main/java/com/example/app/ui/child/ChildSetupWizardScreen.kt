@@ -105,6 +105,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.app.R
 import com.example.app.domain.model.ChildPermissionType
 import com.example.app.domain.model.PermissionCheckItem
 import com.example.app.service.admin.DeviceAdminHelper
@@ -119,8 +121,11 @@ import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PermissionStatusBadge
 import com.example.app.ui.components.SlideActionBar
+import com.example.app.ui.components.notificationAccessIntent
 import com.example.app.ui.components.openProtectionAccessibilitySettings
 import com.example.app.ui.components.protectionAppInfoIntent
+import com.example.app.ui.components.restrictedSettingsSteps
+import com.example.app.ui.components.usageAccessIntent
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.ElectricIndigo
@@ -183,8 +188,11 @@ fun ChildSetupWizardScreen(
             }
             ChildPermissionType.USAGE_ACCESS -> {
                 runCatching {
-                    activityLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                }.onFailure { openAppInfoSettings(context) }
+                    activityLauncher.launch(usageAccessIntent(context))
+                }.onFailure {
+                    runCatching { activityLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                        .onFailure { openAppInfoSettings(context) }
+                }
             }
             ChildPermissionType.OVERLAY -> {
                 val intent = Intent(
@@ -213,8 +221,11 @@ fun ChildSetupWizardScreen(
             }
             ChildPermissionType.NOTIFICATIONS -> {
                 runCatching {
-                    activityLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }.onFailure { openAppInfoSettings(context) }
+                    activityLauncher.launch(notificationAccessIntent(context))
+                }.onFailure {
+                    runCatching { activityLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                        .onFailure { openAppInfoSettings(context) }
+                }
             }
         }
     }
@@ -459,7 +470,7 @@ fun ChildSetupWizardScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Android 13–16 Restricted Settings Tip",
+                                        text = "Accessibility switch grey or blocked?",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = TextPrimary,
                                         modifier = Modifier.weight(1f)
@@ -473,7 +484,7 @@ fun ChildSetupWizardScreen(
                                 AnimatedVisibility(visible = showRestrictedHelpDialog) {
                                     Column(modifier = Modifier.padding(top = 8.dp)) {
                                         Text(
-                                            text = "If Accessibility is greyed out: tap below -> top-right 3-dot (⋮) -> \"Allow restricted settings\".",
+                                            text = restrictedSettingsSteps(stringResource(R.string.accessibility_service_label)),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )

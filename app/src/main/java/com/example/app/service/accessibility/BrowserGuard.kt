@@ -52,7 +52,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
             val expectedParentId = if (currentRole == AppRole.PERSONAL) "personal" else prefs.getChildParentId()
             if (!prefs.isLocalProtectionDevice() || policy.parentId != expectedParentId || !policy.protectionEnabled) return@launch
             val now = System.currentTimeMillis()
-            if (service.container.preferences.isContentOverrideActive()) return@launch
+            if (service.container.preferences.isContentOverrideActive(pkg)) return@launch
             val todayUsage = service.container.dailyUsageDao.getByDate(AppPreferences.todayDateKey(now))
             val currentReels = todayUsage?.dailyReelsCount ?: 0
             val perAppCounts = todayUsage?.perAppReelsMap().orEmpty()
@@ -100,7 +100,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
             }
             service.mainHandler.post {
                 if (!service.container.preferences.isProtectionEnabled() ||
-                    service.container.preferences.isContentOverrideActive() ||
+                    service.container.preferences.isContentOverrideActive(pkg) ||
                     !service.isPackageInForegroundOrWindow(pkg)
                 ) {
                     return@post
@@ -118,14 +118,14 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
-                        showAdultBrowserFallbackOverlay(decision.matchedTarget)
+                        showAdultBrowserFallbackOverlay(pkg, decision.matchedTarget)
                     }
                 }
             }
         } else {
             service.mainHandler.post {
                 if (!service.container.preferences.isProtectionEnabled() ||
-                    service.container.preferences.isContentOverrideActive() ||
+                    service.container.preferences.isContentOverrideActive(pkg) ||
                     service.container.policyEnforcementCoordinator.overlayLockManager.isShowing() ||
                     !service.isPackageInForegroundOrWindow(pkg)
                 ) {
@@ -143,7 +143,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
                         if (!leaveBlockedBrowserPage(pkg)) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     },
                     onParentOverride = {
-                        service.container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                        service.container.policyEnforcementCoordinator.grantShortOverrideBypass(pkg)
                     }
                 )
             }
@@ -183,7 +183,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
         }
     }
 
-    private fun showAdultBrowserFallbackOverlay(matchedTarget: String) {
+    private fun showAdultBrowserFallbackOverlay(pkg: String, matchedTarget: String) {
         val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
         if (!lockManager.isShowing() || lockManager.currentMode() != com.example.app.service.monitor.LockOverlayMode.BROWSER_BLOCKED) {
             lockManager.showBrowserBlocked(
@@ -196,7 +196,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
                     service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                 },
                 onParentOverride = {
-                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass()
+                    service.container.policyEnforcementCoordinator.grantShortOverrideBypass(pkg)
                 }
             )
         }

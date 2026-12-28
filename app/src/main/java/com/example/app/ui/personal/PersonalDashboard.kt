@@ -1,5 +1,6 @@
 package com.example.app.ui.personal
 
+import android.os.PowerManager
 import com.example.app.domain.model.ScheduleRule
 import com.example.app.domain.model.PrayerReminderSettings
 import com.example.app.ui.components.appSwitchColors
@@ -23,6 +24,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -87,9 +90,12 @@ import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.components.PinEntryPanel
 import com.example.app.ui.components.ShieldGuardEmblem
 import com.example.app.ui.components.ShieldGuardHeroBadge
+import com.example.app.ui.components.ignoreBatteryOptimizationIntent
 import com.example.app.ui.components.invalidateLocalAppIcon
+import com.example.app.ui.components.notificationAccessIntent
 import com.example.app.ui.components.openProtectionAccessibilitySettings
 import com.example.app.ui.components.protectionAppInfoIntent
+import com.example.app.ui.components.usageAccessIntent
 import com.example.app.ui.parent.*
 import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoTintBg
@@ -129,6 +135,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var awaitingExternalSettingsResult by remember { mutableStateOf(false) }
     val activated by prefs.setupCompleteFlow.collectAsStateWithLifecycle()
     var activating by remember { mutableStateOf(false) }
+    var welcoming by remember { mutableStateOf(false) }
+    val dashboardReveal = remember { Animatable(1f) }
     var pinDialog by remember { mutableStateOf<String?>(null) }
     var schedulesOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -149,6 +157,9 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var notificationAccessReady by remember(context) {
         mutableStateOf(ShieldNotificationHiderService.isNotificationAccessEnabled(context))
     }
+    val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
+    fun runsInBackground() = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+    var batteryReady by remember(context) { mutableStateOf(runsInBackground()) }
     fun refreshPermissions() {
         accessibilityReady = GuardianAccessibilityService.isServiceEnabled(context)
         overlayReady = Settings.canDrawOverlays(context)
@@ -156,6 +167,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         vpnReady = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
         adminReady = DeviceAdminHelper.isAdminActive(context)
         notificationAccessReady = ShieldNotificationHiderService.isNotificationAccessEnabled(context)
+        batteryReady = runsInBackground()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
@@ -243,23 +255,25 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         refreshPermissions()
         if (activating || !accessibilityReady || !usageAccessReady || !overlayReady || !adminReady) return
         activating = true
+        welcoming = policy?.childSetupComplete != true
         scope.launch {
             try {
-                val activatedAntiBypass = db.withTransaction {
+                val activatedPolicy = db.withTransaction {
                     val current = dao.getPolicy()?.toDomain() ?: return@withTransaction null
-                    dao.upsertPolicy(PolicyEntity.fromDomain(current.copy(
+                    current.copy(
                         childSetupComplete = true,
-                        protectionEnabled = true,
+                        // Off after the first setup, until the user turns it on from the dashboard.
+                        // Coming back from the other mode keeps what was chosen before.
+                        protectionEnabled = current.isEffectiveProtectionOn(),
                         updatedAt = System.currentTimeMillis()
-                    )))
-                    current.antiBypassGuardEnabled
+                    ).also { dao.upsertPolicy(PolicyEntity.fromDomain(it)) }
                 }
-                if (activatedAntiBypass != null && prefs.isPersonalUse()) {
+                if (activatedPolicy != null && prefs.isPersonalUse()) {
                     if (prefs.getChildUsageSessionStartMs() <= 0L) {
                         prefs.setChildUsageSessionStartMs(System.currentTimeMillis())
                     }
-                    prefs.setProtectionEnabled(true)
-                    prefs.setAntiBypassGuardEnabled(activatedAntiBypass)
+                    prefs.setProtectionEnabled(activatedPolicy.protectionEnabled)
+                    prefs.setAntiBypassGuardEnabled(activatedPolicy.antiBypassGuardEnabled)
                     settingsOpen = false
                     prefs.markChildSetupCompletedOnce()
                     prefs.setChildSetupComplete(true)
@@ -313,13 +327,14 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             vpnReady = vpnReady,
             adminReady = adminReady,
             notificationAccessReady = notificationAccessReady,
+            batteryReady = batteryReady,
             prayerReminders = (policy?.prayerReminders?.enabledMask ?: 0) != 0,
             onAccessibility = {
                 awaitingExternalSettingsResult = true
                 openProtectionAccessibilitySettings(context) { permissionLauncher.launch(it) }
             },
             onAppInfo = { openSettings(protectionAppInfoIntent(context)) },
-            onUsageAccess = { openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+            onUsageAccess = { openSettings(usageAccessIntent(context), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
             onOverlay = {
                 openSettings(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null)),
@@ -331,7 +346,12 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 if (prepareIntent != null) openSettings(prepareIntent)
                 else if (!firstSetup) GuardianForegroundService.notifyVpnPermissionChanged(context)
             },
-            onNotificationAccess = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            onNotificationAccess = {
+                openSettings(notificationAccessIntent(context), Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            },
+            onBattery = {
+                openSettings(ignoreBatteryOptimizationIntent(context), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            },
             onAdmin = {
                 openSettings(DeviceAdminHelper.createActivationIntent(context, personalUse = true))
             },
@@ -342,8 +362,13 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     }
 
     val personalEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    Box(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = stage,
+        modifier = Modifier.graphicsLayer {
+            scaleX = 0.95f + 0.05f * dashboardReveal.value
+            scaleY = scaleX
+        },
         transitionSpec = {
             (fadeIn(tween(240, easing = personalEasing)) +
                 slideInHorizontally(tween(280, easing = personalEasing)) {
@@ -763,6 +788,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 change { it.copy(blockPowerMenu = enabled) }
                             }
                         },
+                        onToggleHideChildApp = { hide ->
+                            // The dialog says how to open ShieldGuard again before the icon changes.
+                            if (hide) appearanceOpen = true
+                            else change { it.copy(hideAppIcon = false, hideAppMode = HideAppMode.VISIBLE) }
+                        },
                         onToggleAntiBypassGuard = { enabled ->
                             if (enabled && (!accessibilityReady || !overlayReady)) {
                                 settingsOpen = true
@@ -1024,6 +1054,10 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
     }
             }
+        }
+    }
+        if (welcoming) {
+            PersonalReadyOverlay(ready = activated && stage == 3, reveal = dashboardReveal) { welcoming = false }
         }
     }
 }
