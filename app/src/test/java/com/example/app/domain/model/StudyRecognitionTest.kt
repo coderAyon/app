@@ -108,6 +108,21 @@ class StudyRecognitionTest {
         "A trick for exams #math"
     )
 
+    @Test fun subjectsWithNoEverydayMeaning() = checkTitles(true,
+        "Seerah Series | The Life of Prophet Muhammad | Episode 1",
+        "Seerah: What did Khadija say Allah would never do to him? | Ep.11",
+        "সীরাত সিরিজ পর্ব ১ | নবীজির জীবনী", "বাংলা বর্ণমালা শিখি", "हिंदी वर्णमाला",
+        "onko shekhar sohoj upay", "english shikhun sohoj upaye", "How to Start Freelancing for Beginners 2023", "ফ্রিল্যান্সিং শেখার সম্পূর্ণ গাইডলাইন",
+        "বৃষ্টি কেন হয়?", "বৃষ্টি কেন হয়", "বজ্রপাত কেন হয়?", "ভূমিকম্প কিভাবে হয়?",
+        "The Big Bang Theory explained: how the universe began"
+    )
+
+    @Test fun showsThatBorrowLessonWords() = checkTitles(false,
+        "Walter Gives Jesse a Chemistry Lesson | Breaking Bad", "Young Sheldon solves the equation",
+        "Clocking In With 'The Big Bang Theory'", "How Does This Magic Trick Work (3D Animation In Hindi) #shorts",
+        "Java island travel", "Physics defying stunts", "ব্রেকআপ কেন হয়?", "প্রেম কেন হয়", "মেয়েরা এমন কেন?"
+    )
+
     @Test fun channelAndDescriptionResolveUnclearTitles() {
         fun verdict(title: String, caption: String = "", channel: String = "") =
             StudyContentClassifier.classifyTopicText(title, caption, channel).verdict

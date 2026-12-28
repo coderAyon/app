@@ -175,13 +175,29 @@ object LocalizedSafeTextFilter {
         return DOMAIN_LOCALIZED_SUBSTRINGS.any { body.contains(it) }
     }
 
+    private val recentMatches = RecentResults<Pair<String, Boolean>, SafeFilterMatch>()
+
+    // The phrase lists in the form that text is compared in, worked out once.
+    private fun normalizedPhrases(phrases: Collection<String>) =
+        phrases.map { it to normalizeForSafetyCheck(it) }.filter { it.second.isNotEmpty() }
+    private val safeAwareness by lazy { normalizedPhrases(SAFE_AWARENESS_PHRASES) }
+    private val banglaGambling by lazy { normalizedPhrases(BANGLA_GAMBLING_PHRASES) }
+    private val banglaAdult by lazy { normalizedPhrases(BANGLA_ADULT_PHRASES) }
+    private val banglaHarmful by lazy { normalizedPhrases(BANGLA_HARMFUL_PHRASES) }
+
     fun findMatch(
         rawText: String,
         allowContextual: Boolean = true
     ): SafeFilterMatch? {
         if (rawText.isBlank()) return null
+        // Long texts are whole pages, which rarely come back unchanged.
+        if (rawText.length > 600) return match(rawText, allowContextual)
+        return recentMatches.getOrCheck(rawText to allowContextual) { match(rawText, allowContextual) }
+    }
+
+    private fun match(rawText: String, allowContextual: Boolean): SafeFilterMatch? {
         val normalized = normalizeForSafetyCheck(rawText)
-        if (SAFE_AWARENESS_PHRASES.any { normalized.contains(normalizeForSafetyCheck(it)) }) {
+        if (safeAwareness.any { normalized.contains(it.second) }) {
             return null
         }
 
@@ -193,21 +209,18 @@ object LocalizedSafeTextFilter {
         }
 
         // 2. Check Bangla Unicode phrases
-        for (phrase in BANGLA_GAMBLING_PHRASES) {
-            val normPhrase = normalizeForSafetyCheck(phrase)
-            if (normPhrase.isNotEmpty() && normalized.contains(normPhrase)) {
+        for ((phrase, normPhrase) in banglaGambling) {
+            if (normalized.contains(normPhrase)) {
                 return SafeFilterMatch(matchedTerm = phrase, category = "Gambling / Betting")
             }
         }
-        for (phrase in BANGLA_ADULT_PHRASES) {
-            val normPhrase = normalizeForSafetyCheck(phrase)
-            if (normPhrase.isNotEmpty() && normalized.contains(normPhrase)) {
+        for ((phrase, normPhrase) in banglaAdult) {
+            if (normalized.contains(normPhrase)) {
                 return SafeFilterMatch(matchedTerm = phrase, category = "Adult Content")
             }
         }
-        for (phrase in BANGLA_HARMFUL_PHRASES) {
-            val normPhrase = normalizeForSafetyCheck(phrase)
-            if (normPhrase.isNotEmpty() && normalized.contains(normPhrase)) {
+        for ((phrase, normPhrase) in banglaHarmful) {
+            if (normalized.contains(normPhrase)) {
                 return SafeFilterMatch(matchedTerm = phrase, category = "Harmful Content")
             }
         }

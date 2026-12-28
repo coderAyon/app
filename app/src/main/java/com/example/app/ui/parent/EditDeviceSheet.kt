@@ -24,8 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -187,7 +187,7 @@ fun EditDeviceSheet(
                 value = deviceName,
                 onValueChange = { if (it.length <= 32) deviceName = it },
                 label = { Text("Device Display Name (e.g. Ayon's A36)") },
-                leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, contentDescription = null) },
                 singleLine = true,
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
@@ -220,12 +220,12 @@ fun EditDeviceSheet(
                         val active = photoBase64.isBlank() && liveProfile.finishPalette == palette
                         Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     photoBase64 = ""
                                     phoneFinish = palette.id
                                 },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (active) ElectricIndigo.copy(alpha = 0.14f) else com.example.app.ui.theme.MidnightSlate,
                             border = BorderStroke(
                                 width = if (active) 1.5.dp else 1.dp,
@@ -270,7 +270,7 @@ fun EditDeviceSheet(
                         )
                     },
                     enabled = !isProcessingPhoto && !isSaving,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     if (isProcessingPhoto) {
@@ -295,7 +295,7 @@ fun EditDeviceSheet(
                         enabled = !isSaving
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = null,
                             tint = CrimsonAlert,
                             modifier = Modifier.size(18.dp)
@@ -326,7 +326,7 @@ fun EditDeviceSheet(
                     )
                 },
                 enabled = !isSaving && !isProcessingPhoto,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

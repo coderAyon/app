@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.components.CardSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,11 +27,11 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,9 +98,10 @@ fun OverviewTab(
     onOpenAllDevices: () -> Unit,
     onToggleProtection: (Boolean) -> Unit,
     onRequestUnlinkDevice: () -> Unit = {},
-    isOverviewVisible: Boolean = true,
+    isOverviewVisible: () -> Boolean = { true },
     bottomContentPadding: Dp = 0.dp,
-    loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null
+    loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null,
+    loadHistory: (suspend (days: Int) -> List<DailyLogPoint>?)? = null
 ) {
     val policy = child.policy
     val devices = allDevices.ifEmpty { listOf(child) }
@@ -152,6 +154,7 @@ fun OverviewTab(
             todayDateKey = todayDateKey,
             openDetail = openWellbeingDetail,
             loadDayUsage = loadDayUsage,
+            loadHistory = loadHistory,
             onOpenDetailChange = { openWellbeingDetail = it }
         )
 
@@ -169,25 +172,24 @@ fun OverviewTab(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = IndigoTintBg,
-                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.25f)),
-                    modifier = Modifier
+                                        modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onOpenAllDevices)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhoneAndroid,
+                            imageVector = Icons.Outlined.PhoneAndroid,
                             contentDescription = null,
                             tint = ElectricIndigo,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "View All (${devices.size})",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = ElectricIndigo
                         )
@@ -197,17 +199,16 @@ fun OverviewTab(
         }
 
         // Master Protection Toggle Card
-        Surface(
-            shape = RoundedCornerShape(20.dp),
+        CardSurface(
+            shape = RoundedCornerShape(22.dp),
             color = SlateCard,
-            shadowElevation = 2.dp,
             border = BorderStroke(
                 1.dp,
-                if (effectiveProtectionOn) SlateBorder else AmberWarn.copy(alpha = 0.55f)
+                if (effectiveProtectionOn) Color.Transparent else AmberWarn.copy(alpha = 0.55f)
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .clickable(enabled = policy.childSetupComplete) {
                     onToggleProtection(!policy.protectionEnabled)
                 }
@@ -215,19 +216,19 @@ fun OverviewTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(15.dp))
                         .background(if (effectiveProtectionOn) EmeraldBg else AmberBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
+                        imageVector = Icons.Outlined.VerifiedUser,
                         contentDescription = null,
                         tint = if (effectiveProtectionOn) EmeraldText else AmberWarn,
                         modifier = Modifier.size(20.dp)
@@ -261,6 +262,7 @@ fun OverviewTab(
                     }
                 }
                 Switch(
+                    thumbContent = {},
                     checked = effectiveProtectionOn,
                     enabled = policy.childSetupComplete,
                     onCheckedChange = onToggleProtection,
@@ -279,11 +281,9 @@ fun OverviewTab(
         }
 
         // Compact live active app bar
-        Surface(
-            shape = RoundedCornerShape(16.dp),
+        CardSurface(
+            shape = RoundedCornerShape(18.dp),
             color = SlateCard,
-            shadowElevation = 1.dp,
-            border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -295,16 +295,16 @@ fun OverviewTab(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (effectiveProtectionOn) IndigoTintBg else AmberBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Smartphone,
+                        imageVector = Icons.Outlined.Smartphone,
                         contentDescription = null,
                         tint = if (effectiveProtectionOn) ElectricIndigo else AmberWarn,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Text(
@@ -314,7 +314,6 @@ fun OverviewTab(
                         else -> "Now: ${child.presence.activeAppName.ifBlank { "Idle" }}"
                     },
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
                     color = if (effectiveProtectionOn) TextPrimary else AmberWarn,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -635,7 +634,7 @@ private fun DeviceDetailsSheet(
                 )
             }
             DeviceDetailsActionRow(
-                icon = Icons.Rounded.DeleteOutline,
+                icon = Icons.Outlined.DeleteOutline,
                 label = "Remove Device",
                 tint = CrimsonAlert,
                 onClick = onRemoveDevice
@@ -654,7 +653,7 @@ private fun DeviceDetailsActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

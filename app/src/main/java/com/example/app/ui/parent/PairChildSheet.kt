@@ -130,7 +130,7 @@ fun PairChildSheet(
                 Box(
                     modifier = Modifier
                         .size(210.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MidnightSlate),
                     contentAlignment = Alignment.Center
                 ) {
@@ -138,7 +138,7 @@ fun PairChildSheet(
                 }
             } else if (!errorMessage.isNullOrBlank() || session == null) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = CrimsonBg.copy(alpha = 0.65f),
                     border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
@@ -156,7 +156,7 @@ fun PairChildSheet(
                         Spacer(modifier = Modifier.height(14.dp))
                         PrimaryButton(
                             onClick = onRegenerate,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -174,7 +174,7 @@ fun PairChildSheet(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -221,7 +221,7 @@ fun PairChildSheet(
                 val copyScope = rememberCoroutineScope()
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -255,7 +255,7 @@ fun PairChildSheet(
                                         copiedUrlJustNow = false
                                     }
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
@@ -279,7 +279,7 @@ fun PairChildSheet(
                                     }
                                     context.startActivity(Intent.createChooser(shareIntent, "Share Invite URL"))
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
@@ -311,7 +311,7 @@ fun PairChildSheet(
                                 copiedJustNow = false
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -330,7 +330,7 @@ fun PairChildSheet(
 
                     PrimaryButton(
                         onClick = onRegenerate,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(

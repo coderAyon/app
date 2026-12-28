@@ -167,7 +167,7 @@ fun ChildPairingScreen(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(EmeraldSafe.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -364,7 +364,7 @@ fun ChildPairingScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(CrimsonBg.copy(alpha = 0.75f))
                             .padding(12.dp)
                     ) {
@@ -381,7 +381,7 @@ fun ChildPairingScreen(
                 Button(
                     onClick = { onPairSubmitted(effectivePayload) },
                     enabled = effectivePayload.isNotBlank() && !uiState.isPairingLoading,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()

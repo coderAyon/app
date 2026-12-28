@@ -57,6 +57,43 @@ class PrayerTimetableTest {
     }
 
     @Test
+    fun customTimeReplacesTheCalculatedOneAndTheNearestAlarmWins() {
+        val dayStart = referenceDay.timeInMillis
+        val settings = PrayerReminderSettings(enabledMask = Prayer.ALL)
+            .withCustomTime(Prayer.DHUHR, 13 * 60 + 30)
+            .withCustomTime(Prayer.ISHA, 5)
+        val times = PrayerTimetable.forDay(settings, referenceDay).associate { it.prayer to it.atMillis }
+        assertEquals(dayStart + 810 * 60_000L, times[Prayer.DHUHR])
+        assertEquals(PrayerTimetable.forDay(settings.city, referenceDay)[2].atMillis, times[Prayer.ASR])
+        // Isha moved to 00:05 comes before Fajr, and rings at that minute because the lead is 0.
+        val next = PrayerTimetable.next(settings, dayStart)
+        assertEquals(PrayerTime(Prayer.ISHA, dayStart + 5 * 60_000L), next)
+        assertEquals(next?.atMillis, next?.reminderAt(settings.leadMinutes))
+        assertEquals(Prayer.FAJR, PrayerTimetable.next(settings, dayStart + 5 * 60_000L)?.prayer)
+
+        assertEquals(settings, PrayerReminderSettings.decode(settings.encode()))
+        assertEquals(PrayerReminderSettings(enabledMask = Prayer.ALL), PrayerReminderSettings.decode("DHAKA,31,0,0,15,x;9999;;;"))
+        assertEquals(emptyMap<Prayer, Int>(), settings.withCustomTime(Prayer.DHUHR, null).withCustomTime(Prayer.ISHA, null).customMinutes)
+    }
+
+    @Test
+    fun ringLengthAndRepeatArePersistedAndDefaultToOneMinuteOnce() {
+        val settings = PrayerReminderSettings(enabledMask = Prayer.ISHA.flag, ringSeconds = 300, repeatMinutes = 10)
+        assertEquals(settings, PrayerReminderSettings.decode(settings.encode()))
+        val older = PrayerReminderSettings.decode("DHAKA,16,5,0,15")
+        assertEquals(60 to 0, older.ringSeconds to older.repeatMinutes)
+        val broken = PrayerReminderSettings.decode("DHAKA,16,5,0,15,;;;;,9999,-3")
+        assertEquals(60 to 0, broken.ringSeconds to broken.repeatMinutes)
+    }
+
+    @Test
+    fun olderSettingsKeepAPickedLeadButNotTheOldDefault() {
+        assertEquals(5, PrayerReminderSettings.decode("DHAKA,16,5,0,15").leadMinutes)
+        assertEquals(0, PrayerReminderSettings.decode("DHAKA,0,5,0,15").leadMinutes)
+        assertEquals(10, PrayerReminderSettings.decode("DHAKA,0,10,0,15,;;;;").leadMinutes)
+    }
+
+    @Test
     fun reminderWindowAcceptsJitterAndRejectsStaleOrPrematureAlarms() {
         val prayerAt = 1_700_000_000_000L
         val leadMinutes = 7

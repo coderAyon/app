@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -147,7 +147,7 @@ fun ManagedAppIcon(packageName: String, modifier: Modifier = Modifier, size: Dp 
                 val fallback = remember(packageName) {
                     if (SocialAppCatalog.isShortFormCapablePackage(packageName)) Icons.Rounded.PlayCircleOutline
                     else when (SocialAppCatalog.guessCategoryLabel(packageName)) {
-                        "Browsers" -> Icons.Rounded.Language
+                        "Browsers" -> Icons.Outlined.Language
                         "Messaging" -> Icons.Rounded.ChatBubbleOutline
                         else -> Icons.Rounded.Apps
                     }

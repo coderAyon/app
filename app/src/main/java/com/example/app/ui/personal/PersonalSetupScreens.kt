@@ -1,5 +1,6 @@
 package com.example.app.ui.personal
 
+import com.example.app.ui.components.softShadow
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -24,9 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -34,7 +35,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VpnLock
@@ -83,7 +84,7 @@ import com.example.app.ui.theme.TextSecondary
 @Composable
 internal fun UseModePicker(onPersonal: () -> Unit, onRemote: () -> Unit) {
     Box(
-        modifier = Modifier.fillMaxSize().background(SlateCard).safeDrawingPadding(),
+        modifier = Modifier.fillMaxSize().background(MidnightSlate).safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -103,14 +104,14 @@ internal fun UseModePicker(onPersonal: () -> Unit, onRemote: () -> Unit) {
             ModeOption(
                 title = "For personal use",
                 description = "Track Reels and set limits on this phone.",
-                icon = Icons.Rounded.PhoneAndroid,
+                icon = Icons.Outlined.PhoneAndroid,
                 highlighted = true,
                 onClick = onPersonal
             )
             ModeOption(
                 title = "For remote control",
                 description = "Connect parent and child devices to manage limits.",
-                icon = Icons.Rounded.AdminPanelSettings,
+                icon = Icons.Outlined.AdminPanelSettings,
                 highlighted = false,
                 onClick = onRemote
             )
@@ -128,17 +129,16 @@ private fun ModeOption(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().softShadow(RoundedCornerShape(22.dp)),
         shape = RoundedCornerShape(22.dp),
-        color = if (highlighted) IndigoTintBg else SlateCard,
-        border = BorderStroke(1.dp, if (highlighted) IndigoSoft.copy(alpha = 0.23f) else SlateBorder)
+        color = SlateCard
     ) {
         Row(
             Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            SetupIcon(icon, if (highlighted) Color.White else IndigoSoft, if (highlighted) IndigoSoft else IndigoTintBg)
+            SetupIcon(icon, if (highlighted) Color.White else IndigoSoft, if (highlighted) ElectricIndigo else IndigoTintBg)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                 Text(description, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -224,7 +224,7 @@ internal fun PersonalProtectionScreen(
                 PermissionOption("Display over other apps", "Shows the blocking screen when a limit is reached.", Icons.Rounded.Layers, overlayReady, onOverlay)
             }
             item {
-                PermissionOption("Device admin", "Protects against direct uninstall and allows phone lock.", Icons.Rounded.AdminPanelSettings, adminReady, onAdmin)
+                PermissionOption("Device admin", "Protects against direct uninstall and allows phone lock.", Icons.Outlined.AdminPanelSettings, adminReady, onAdmin)
             }
             item {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = SlateBorder)
@@ -236,7 +236,7 @@ internal fun PersonalProtectionScreen(
             item {
                 PermissionOption(
                     "Notification access", "Lets Study Mode read the playing video's title, even behind an ad.",
-                    Icons.Rounded.Notifications, notificationAccessReady, onNotificationAccess
+                    Icons.Outlined.Notifications, notificationAccessReady, onNotificationAccess
                 )
             }
             if (prayerReminders) item { PrayerReminderSetup() }
@@ -288,10 +288,9 @@ private fun PermissionOption(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().softShadow(RoundedCornerShape(22.dp)),
         color = SlateCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, SlateBorder)
+        shape = RoundedCornerShape(22.dp)
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -316,7 +315,7 @@ private fun PermissionOption(
 private fun RestrictedAccessibilityHelp(expanded: Boolean, onToggle: () -> Unit, onAppInfo: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = AmberBg,
         border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.18f))
     ) {
@@ -349,7 +348,7 @@ private fun RestrictedAccessibilityHelp(expanded: Boolean, onToggle: () -> Unit,
 
 @Composable
 private fun SetupIcon(icon: ImageVector, tint: Color, background: Color) {
-    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(background), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(background), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(23.dp))
     }
 }

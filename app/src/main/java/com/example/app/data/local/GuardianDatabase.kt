@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppNetworkUsageEntity::class,
         PendingSyncEventEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = true
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -154,6 +154,12 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE daily_usage ADD COLUMN appUsageMsJson TEXT NOT NULL DEFAULT '{}'")
+            }
+        }
+
         @Volatile
         private var personalInstance: GuardianDatabase? = null
 
@@ -186,7 +192,8 @@ abstract class GuardianDatabase : RoomDatabase() {
                         MIGRATION_15_16,
                         MIGRATION_16_17,
                         MIGRATION_17_18,
-                        MIGRATION_18_19
+                        MIGRATION_18_19,
+                        MIGRATION_19_20
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()

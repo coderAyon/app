@@ -1,0 +1,8 @@
+# Compiled ahead of time once installed, so the first tab changes do not wait for the JIT.
+HSPLcom/example/app/ui/**->**(**)**
+Lcom/example/app/ui/**;
+# The same for judging the first video, which should not keep playing meanwhile.
+HSPLcom/example/app/domain/model/**->**(**)**
+Lcom/example/app/domain/model/**;
+HSPLcom/example/app/service/accessibility/**->**(**)**
+Lcom/example/app/service/accessibility/**;

@@ -94,7 +94,9 @@ data class DailyLogPoint(
     val date: String,
     val dailyReelsCount: Int,
     val totalScreenTimeMs: Long,
-    val wellbeingScore: Int
+    val wellbeingScore: Int,
+    /** Screen time by package; empty when the phone did not record it for that day. */
+    val appUsageMs: Map<String, Long> = emptyMap()
 )
 
 enum class HideAppMode {
@@ -129,6 +131,7 @@ data class ChildDevicePolicy(
     val studyModeEnabled: Boolean = false,
     val youtubeStudyModeEnabled: Boolean = false,
     val browserStudyModeEnabled: Boolean = false,
+    // Exam Mode was removed. Both fields stay so that saved databases and cloud records still match.
     val examModeEnabled: Boolean = false,
     val examDateMs: Long = 0L,
     val studyModeBlockedPackages: Set<String> = emptySet(),
@@ -163,42 +166,21 @@ data class ChildDevicePolicy(
 ) {
     fun hasGlobalReelsLimit(): Boolean = reelsLimit in 1..500
 
-    fun isExamModeActive(nowMs: Long = System.currentTimeMillis()): Boolean =
-        examModeEnabled && (examDateMs <= 0L || nowMs <= examDateMs + 24L * 3_600_000L)
+    fun isYoutubeStudyFilterActive(): Boolean =
+        youtubeStudyModeEnabled
 
-    fun examDaysRemaining(nowMs: Long = System.currentTimeMillis()): Int? {
-        if (!examModeEnabled || examDateMs <= 0L) return null
-        val diff = examDateMs - nowMs
-        if (diff <= 0L) return 0
-        return ((diff + 86_400_000L - 1L) / 86_400_000L).toInt()
-    }
-
-    fun isYoutubeStudyFilterActive(nowMs: Long = System.currentTimeMillis()): Boolean =
-        youtubeStudyModeEnabled || isExamModeActive(nowMs)
-
-    fun isBrowserStudyFilterActive(nowMs: Long = System.currentTimeMillis()): Boolean =
-        browserStudyModeEnabled || isExamModeActive(nowMs)
+    fun isBrowserStudyFilterActive(): Boolean =
+        browserStudyModeEnabled
 
     fun activeSalahPause(nowMs: Long = System.currentTimeMillis()): ActivePrayerPause? =
         PrayerTimetable.activePrayerPauseWindow(prayerReminders, nowMs)
-
-    fun effectiveExamAdjustedReelsLimit(baseLimit: Int, nowMs: Long = System.currentTimeMillis()): Int {
-        if (baseLimit <= 0 || !isExamModeActive(nowMs)) return baseLimit
-        val daysLeft = examDaysRemaining(nowMs) ?: return baseLimit
-        return when {
-            daysLeft <= 3 -> maxOf(1, (baseLimit * 0.25).toInt())
-            daysLeft <= 7 -> maxOf(1, (baseLimit * 0.50).toInt())
-            daysLeft <= 14 -> maxOf(1, (baseLimit * 0.75).toInt())
-            else -> baseLimit
-        }
-    }
 
     fun isGlobalReelsLimitExceeded(
         totalDailyReels: Int,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (!hasGlobalReelsLimit()) return false
-        val effective = effectiveExamAdjustedReelsLimit(reelsLimit.coerceIn(1, 500), nowMs)
+        val effective = reelsLimit.coerceIn(1, 500)
         return totalDailyReels >= effective
     }
 
@@ -229,8 +211,8 @@ data class ChildDevicePolicy(
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return 0 to 0
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         val customBase = customReelsLimitForPackage(canonical)
-        val effectiveCustom = customBase?.let { effectiveExamAdjustedReelsLimit(it, nowMs) }
-        val effectiveGlobal = if (hasGlobalReelsLimit()) effectiveExamAdjustedReelsLimit(reelsLimit, nowMs) else null
+        val effectiveCustom = customBase
+        val effectiveGlobal = if (hasGlobalReelsLimit()) reelsLimit else null
         val appCount = perAppReelsCount[canonical] ?: 0
         val customExceeded = effectiveCustom != null && appCount >= effectiveCustom
         val globalExceeded = effectiveGlobal != null && totalDailyReels >= effectiveGlobal
@@ -259,7 +241,7 @@ data class ChildDevicePolicy(
         val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
         val customLimit = customReelsLimitForPackage(canonical)
         val customExceeded = customLimit != null &&
-            (perAppReelsCount[canonical] ?: 0) >= effectiveExamAdjustedReelsLimit(customLimit, nowMs)
+            (perAppReelsCount[canonical] ?: 0) >= customLimit
         return customExceeded || isGlobalReelsLimitExceeded(totalDailyReels, nowMs)
     }
 
@@ -280,7 +262,7 @@ data class ChildDevicePolicy(
             if (!SocialAppCatalog.isShortFormCapablePackage(rawPkg)) continue
             val canonical = SocialAppCatalog.canonicalPackageFor(rawPkg)
             val count = perAppReelsCount[canonical] ?: 0
-            if (count >= effectiveExamAdjustedReelsLimit(rawCap.coerceIn(1, 500), nowMs)) return canonical
+            if (count >= rawCap.coerceIn(1, 500)) return canonical
         }
         return null
     }
@@ -335,7 +317,7 @@ data class ChildDevicePolicy(
         val base = SocialAppCatalog.expandWithAliases(blockedPackages)
         val studyAdded = if (studyModeEnabled || scheduleStudyActive) {
             val studySet = effectiveStudyModeBlockedPackages()
-            if (isYoutubeStudyFilterActive(nowMs)) {
+            if (isYoutubeStudyFilterActive()) {
                 studySet - SocialAppCatalog.expandWithAliases(setOf(YOUTUBE_PACKAGE))
             } else {
                 studySet
@@ -419,7 +401,7 @@ data class ChildDevicePolicy(
             } else {
                 emptySet()
             }
-            val allowedYoutubeDomains = if (isYoutubeStudyFilterActive(nowMs) &&
+            val allowedYoutubeDomains = if (isYoutubeStudyFilterActive() &&
                 YOUTUBE_PACKAGE !in internetBlocked &&
                 YOUTUBE_PACKAGE !in SocialAppCatalog.expandWithAliases(blockedPackages)
             ) {

@@ -57,18 +57,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -367,7 +367,7 @@ fun ChildSetupWizardScreen(
                                         },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Rounded.VerifiedUser,
+                                                imageVector = Icons.Outlined.VerifiedUser,
                                                 contentDescription = null,
                                                 tint = EmeraldSafe
                                             )
@@ -439,12 +439,12 @@ fun ChildSetupWizardScreen(
                     }
                     AnimatedVisibility(visible = accessibilityStillPending) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = AmberBg.copy(alpha = 0.28f),
                             border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable { showRestrictedHelpDialog = !showRestrictedHelpDialog }
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -480,7 +480,7 @@ fun ChildSetupWizardScreen(
                                         Spacer(modifier = Modifier.height(8.dp))
                                         OutlinedButton(
                                             onClick = { openAppInfoSettings(context) },
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(13.dp),
                                             border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -577,7 +577,7 @@ fun ChildSetupWizardScreen(
                         Button(
                             onClick = { onBackToProtection() },
                             enabled = uiState.allMandatoryGranted,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldSafe,
                                 contentColor = Color.White,
@@ -676,12 +676,12 @@ fun ChildSetupWizardScreen(
                         } else {
                             allowedPermissions.forEach { grantedItem ->
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = SlateCard,
                                     border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable {
                                             showAllowedSheet = false
                                             launchPermission(grantedItem.type)
@@ -900,7 +900,7 @@ private fun HoldToFillPermissionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .pointerInput(item.type, item.isGranted, forceFullBar, launchCoolingDown) {
                 if (item.isGranted || forceFullBar || launchCoolingDown) return@pointerInput
                 awaitEachGesture {
@@ -948,7 +948,7 @@ private fun HoldToFillPermissionCard(
                     }
                 }
             },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = SlateCard,
         border = BorderStroke(1.dp, borderTint)
     ) {
@@ -1071,7 +1071,7 @@ private fun HoldToFillPermissionCard(
 }
 
 private fun permissionIcon(type: ChildPermissionType) = when (type) {
-    ChildPermissionType.DEVICE_ADMIN -> Icons.Rounded.AdminPanelSettings
+    ChildPermissionType.DEVICE_ADMIN -> Icons.Outlined.AdminPanelSettings
     ChildPermissionType.ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
     ChildPermissionType.USAGE_ACCESS -> Icons.Rounded.QueryStats
     ChildPermissionType.OVERLAY -> Icons.Rounded.Layers

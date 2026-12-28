@@ -1,5 +1,7 @@
 package com.example.app.service.accessibility
 
+import com.example.app.domain.model.SocialApp
+
 /** One visible accessibility node, in screen pixels. */
 internal data class FeedNode(
     val text: String,
@@ -25,23 +27,27 @@ internal object FeedReelFinder {
     // "এপ্রিল" also contains "রিল", so the word has to stand on its own.
     private val banglaLabel = Regex("""^.{0,60}(?<![\p{L}\p{M}])রিল(?:টি)?\s*(?:দেখুন|চালান|শেয়ার করেছেন).*""", RegexOption.DOT_MATCHES_ALL)
 
+    /** The label of a card that only says that it is a Reel, not whose. */
+    const val UNNAMED = "reel"
+
     fun isReelLabel(text: String): Boolean {
         val clean = text.trim()
         return clean.length in 6..400 && (label.matches(clean) || banglaLabel.matches(clean))
     }
 
-    private val markSeparators = Regex("[,·•|\\n]")
+    internal val markSeparators = Regex("[,·•|\\n]")
     private val marks = setOf("reel", "reels", "facebook reels", "instagram reels", "রিল", "রিলস", "রিলস ভিডিও")
 
     /** Some cards only carry the word "Reels" next to the author, alone or in one long description. */
-    private fun hasReelMark(node: FeedNode): Boolean = node.reelView ||
+    private fun hasReelMark(node: FeedNode, app: SocialApp?): Boolean = node.reelView ||
+        ReelsRules.current.isFeedMark(app, node.text) ||
         (node.text.length in 3..400 && node.text.split(markSeparators).any { it.trim().lowercase() in marks })
 
     /**
      * The card nearest the middle of the screen. Tray thumbnails are too narrow, and a card
      * that is only peeking in at an edge is not being watched yet.
      */
-    fun find(nodes: List<FeedNode>, screenWidth: Int, screenHeight: Int): FeedReel? {
+    fun find(nodes: List<FeedNode>, screenWidth: Int, screenHeight: Int, app: SocialApp? = null): FeedReel? {
         if (screenWidth <= 0 || screenHeight <= 0) return null
         fun visibleHeight(n: FeedNode) = minOf(n.bottom, screenHeight) - maxOf(n.top, 0)
         // The feed itself and the layouts around it are large as well, but they are not a card.
@@ -55,7 +61,7 @@ internal object FeedReelFinder {
         if (cards.isEmpty()) return null
         val named = nodes.filter { isReelLabel(it.text) }
         return pick(nodes, cards, named, screenWidth, screenHeight)
-            ?: findMarkedCard(nodes, cards, lists, screenWidth, screenHeight)
+            ?: findMarkedCard(nodes, cards, lists, screenWidth, screenHeight, app)
     }
 
     private fun findMarkedCard(
@@ -63,23 +69,33 @@ internal object FeedReelFinder {
         cards: List<FeedNode>,
         lists: List<FeedNode>,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        app: SocialApp?
     ): FeedReel? {
         // The bottom bar and the top tabs say "Reels" as well, but they are outside the list.
         val marks = nodes.filter { mark ->
             val y = (mark.top + mark.bottom) / 2
-            hasReelMark(mark) && mark !in lists && lists.any { y in it.top..it.bottom }
+            hasReelMark(mark, app) && mark !in lists && lists.any { y in it.top..it.bottom }
         }
         if (marks.isEmpty()) return null
         val middle = screenHeight / 2
         val card = cards.filter { card ->
             marks.any { (it.top + it.bottom) / 2 in card.top..card.bottom } && !holdsTray(card, nodes, screenWidth, screenHeight)
         }.minWithOrNull(compareBy({ kotlin.math.abs((it.top + it.bottom) / 2 - middle) }, { it.bottom - it.top })) ?: return null
-        return FeedReel("reel", detailsOf(card, nodes))
+        return FeedReel(UNNAMED, detailsOf(card, nodes))
     }
 
     private fun detailsOf(card: FeedNode, nodes: List<FeedNode>): Set<String> = ReelsDetector.contentTokens(
         nodes.filter { (it.top + it.bottom) / 2 in card.top..card.bottom && !isReelLabel(it.text) }.map { it.text }
+    ).filterNotTo(linkedSetOf()) { commonLabel.matches(it) }
+
+    /** Buttons and tabs that every post carries. With them two different Reels would look the same. */
+    private val commonLabel = Regex(
+        "reels?|react|(?:un)?mute sound|like button.*|comment button.*|share button.*|comment|(?:comment, |view )?[\\d.,]+[km]? comments?|" +
+            "save post|hide(?: post| ad)?|unseen story|meta verified account|follow|play current reel.*|(?:.*, )?tab \\d+ of \\d+.*|" +
+            "[\\d+]+(?: or more)? new|people you may know|more options for reels|see more options for this post|" +
+            "(?:\\S{1,12}|ad|sponsored)?\\s?•?\\s?shared with: \\S+(?: group)?",
+        RegexOption.DOT_MATCHES_ALL
     )
 
     /** Tall pictures side by side are a tray of previews; none of them is being watched. */
@@ -144,19 +160,23 @@ internal class FeedReelTracker {
             return Result.NONE
         }
         lastSeenMs = nowMs
-        counted.firstOrNull { it.matches(reel) }?.let {
+        val active = current
+        if (active == null || !active.matches(reel)) counted.firstOrNull {
+            it.matches(reel) && (it.label != FeedReelFinder.UNNAMED || it.details.isNotEmpty() || reel.details.isEmpty())
+        }?.let {
             it.details += reel.details
             current = null
             return Result.NONE
         }
-        val active = current
         if (active == null || !active.matches(reel)) {
             current = Seen(reel.label, reel.details.toMutableSet())
             sinceMs = nowMs
             return Result.WAIT
         }
         active.details += reel.details
-        if (nowMs - sinceMs < DWELL_MS) return Result.WAIT
+        // The author and the caption can load later than the video.
+        val unknown = active.label == FeedReelFinder.UNNAMED && active.details.isEmpty()
+        if (nowMs - sinceMs < if (unknown) UNKNOWN_DWELL_MS else DWELL_MS) return Result.WAIT
         counted.addLast(active)
         if (counted.size > MAX_REMEMBERED) counted.removeFirst()
         current = null
@@ -177,6 +197,7 @@ internal class FeedReelTracker {
 
     companion object {
         const val DWELL_MS = 1_000L
+        private const val UNKNOWN_DWELL_MS = 3_000L
         private const val LAYOUT_GAP_MS = 400L
         private const val MAX_REMEMBERED = 60
     }

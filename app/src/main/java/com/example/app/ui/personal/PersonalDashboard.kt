@@ -1,5 +1,10 @@
 package com.example.app.ui.personal
 
+import com.example.app.domain.model.ScheduleRule
+import com.example.app.domain.model.PrayerReminderSettings
+import com.example.app.ui.components.appSwitchColors
+import com.example.app.ui.components.CardSurface
+import com.example.app.ui.components.HeaderIconButton
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -39,14 +44,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LockReset
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.LockReset
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -448,7 +453,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     var todayKey by remember { mutableStateOf(AppPreferences.todayDateKey()) }
     val dailyFlow = remember(db, todayKey) { db.dailyUsageDao().observeByDate(todayKey) }
     val daily by dailyFlow.collectAsStateWithLifecycle(initialValue = null)
-    val logsFlow = remember(db) { db.dailyUsageDao().observeRecentDays() }
+    val logsFlow = remember(db) { db.dailyUsageDao().observeRecentDays(WELLBEING_HISTORY_DAYS) }
     val logs by logsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var inventoryRevision by remember { mutableIntStateOf(0) }
     var inventoryResumedOnce by remember { mutableStateOf(false) }
@@ -536,7 +541,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
         }
     }
     val totalUsageMs = remember(usage) { usage.values.sum() }
-    val dashboard = remember(activePolicy, activeApp, batteryStatus, daily, inventory, totalUsageMs, usage, network) {
+    val latestDashboard = remember(activePolicy, activeApp, batteryStatus, daily, inventory, totalUsageMs, usage, network) {
         ChildDeviceDashboardState(
             policy = activePolicy,
             presence = ChildPresence(
@@ -555,31 +560,64 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 daily?.totalScreenTimeMs ?: totalUsageMs, daily?.doomscrollBursts ?: 0)
         )
     }
-    val history = remember(logs, activePolicy.reelsLimit) {
+    val dashboard = nav.holdWhileSliding(latestDashboard)
+    val latestHistory = remember(logs, activePolicy.reelsLimit) {
         logs.map {
             DailyLogPoint(it.date, it.dailyReelsCount, it.totalScreenTimeMs,
-                WellbeingScorer.computeScore(it.dailyReelsCount, activePolicy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts))
+                WellbeingScorer.computeScore(it.dailyReelsCount, activePolicy.reelsLimit, it.totalScreenTimeMs, it.doomscrollBursts),
+                it.appUsageMap())
+        }
+    }
+    val history = nav.holdWhileSliding(latestHistory)
+    fun saveSchedules(rules: List<ScheduleRule>, prayers: PrayerReminderSettings) {
+        val needsOverlayForBedtime = rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } &&
+            !Settings.canDrawOverlays(context)
+        val effectiveRules = if (needsOverlayForBedtime) {
+            rules.map { rule ->
+                if (rule.enabled && rule.type == ScheduleType.BEDTIME_LOCK) {
+                    rule.copy(enabled = false)
+                } else {
+                    rule
+                }
+            }
+        } else {
+            rules
+        }
+        change { it.copy(schedules = effectiveRules, prayerReminders = prayers) }
+        val alarmReady = PrayerReminderAlarm.canScheduleExact(context)
+        val notificationsReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (needsOverlayForBedtime) {
+            Toast.makeText(
+                context,
+                "Study Hours & reminders saved. Allow Display over other apps to enable Bedtime Lock.",
+                Toast.LENGTH_LONG
+            ).show()
+            settingsOpen = true
+        } else if (prayers.enabledMask != 0 && (!alarmReady || !notificationsReady)) {
+            settingsOpen = true
         }
     }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(SlateCard)
+            .background(MidnightSlate)
             .safeDrawingPadding()
             .nestedScroll(bottomNavVisibility.nestedScrollConnection),
-        containerColor = SlateCard,
+        containerColor = MidnightSlate,
         topBar = {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ShieldGuardEmblem(
-                        size = 32.dp,
-                        cornerRadius = 9.dp,
+                        size = 42.dp,
+                        cornerRadius = 14.dp,
                         foregroundScale = 1.24f
                     )
                     Text(
@@ -587,27 +625,27 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary
                     )
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
+                        HeaderIconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = TextPrimary)
                         }
                         DropdownMenu(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(22.dp),
                             containerColor = SlateCard,
                             shadowElevation = 4.dp,
                             border = BorderStroke(1.dp, SlateBorder),
                             modifier = Modifier.widthIn(min = 220.dp)
                         ) {
-                            PersonalMenuItem("App appearance", Icons.Rounded.Visibility) { menuOpen = false; appearanceOpen = true }
-                            PersonalMenuItem("Activity alerts", Icons.Rounded.Notifications) { menuOpen = false; alertsOpen = true }
+                            PersonalMenuItem("App appearance", Icons.Outlined.Visibility) { menuOpen = false; appearanceOpen = true }
+                            PersonalMenuItem("Activity alerts", Icons.Outlined.Notifications) { menuOpen = false; alertsOpen = true }
                             PersonalMenuItem(
-                                "Permissions", Icons.Rounded.VerifiedUser,
+                                "Permissions", Icons.Outlined.VerifiedUser,
                                 if (hasReelsLimit && (!accessibilityReady || !overlayReady)) "Reels setup needed" else null
                             ) { menuOpen = false; settingsOpen = true }
                             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = SlateBorder)
-                            PersonalMenuItem("Change Personal PIN", Icons.Rounded.LockReset) { menuOpen = false; pinDialog = "change" }
-                            PersonalMenuItem("Unlock uninstall", Icons.Rounded.DeleteOutline) { menuOpen = false; pinDialog = "uninstall" }
+                            PersonalMenuItem("Change Personal PIN", Icons.Outlined.LockReset) { menuOpen = false; pinDialog = "change" }
+                            PersonalMenuItem("Unlock uninstall", Icons.Outlined.DeleteOutline) { menuOpen = false; pinDialog = "uninstall" }
                             PersonalMenuItem("Switch use mode", Icons.Rounded.SwapHoriz) { menuOpen = false; pinDialog = "exit" }
                         }
                     }
@@ -636,10 +674,11 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         { active ->
                             if (active && (hasReelsLimit || floatingCounterEnabled)) enableReelsProtection()
                             else change { it.copy(protectionEnabled = active) }
-                        }, isOverviewVisible = nav.isOverviewActive, bottomContentPadding = bottomPadding,
+                        }, isOverviewVisible = { nav.isOverviewActive }, bottomContentPadding = bottomPadding,
                         loadDayUsage = loadDayUsage)
                     1 -> ControlsTab(
                         child = dashboard,
+                        isPersonal = true,
                         onToggleDeviceLock = { lock ->
                             if (lock && !Settings.canDrawOverlays(context)) {
                                 settingsOpen = true
@@ -679,6 +718,8 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                 it.copy(
                                     cutAllSocialInternet = enabled,
                                     cutSocialInternetPackages = apps ?: it.cutSocialInternetPackages,
+                                    // The filter now runs for the cut alone; Safe Browsing stays off if it was off.
+                                    blockAdultDomains = it.blockAdultDomains && it.dnsFilterEnabled,
                                     dnsFilterEnabled = if (enabled) true else stillNeedsVpn
                                 )
                             }
@@ -735,6 +776,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                         isParentTamperGuardReady = accessibilityReady && usageAccessReady && overlayReady && adminReady,
                         onOpenParentTamperGuard = { settingsOpen = true },
                         onOpenSchedules = { schedulesOpen = true },
+                        onSavePrayerReminders = { saveSchedules(activePolicy.schedules, it) },
                         bottomContentPadding = bottomPadding
                     )
                     2 -> SocialControlTab(dashboard,
@@ -806,6 +848,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                                     it.blockedDomains.isNotEmpty()
                                 it.copy(
                                     internetBlockedPackages = nextPkgs,
+                                    blockAdultDomains = it.blockAdultDomains && it.dnsFilterEnabled,
                                     dnsFilterEnabled = if (cut) true else stillNeedsVpn
                                 )
                             }
@@ -845,7 +888,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     ) {
         val msg = protectionNotice.orEmpty()
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = SlateCard,
             border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
             shadowElevation = 6.dp,
@@ -858,7 +901,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
             ) {
                 Surface(shape = CircleShape, color = IndigoTintBg) {
                     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(18.dp))
                     }
                 }
                 Text(
@@ -898,46 +941,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
     if (schedulesOpen) {
         SchedulesSheet(
             schedules = activePolicy.schedules,
-            prayerReminders = activePolicy.prayerReminders,
-            examModeEnabled = activePolicy.examModeEnabled,
-            examDateMs = activePolicy.examDateMs,
-            onSaveExamMode = { enabled, dateMs ->
-                if (enabled) {
-                    warnIfProtectionPaused("Exam Mode")
-                    if (!accessibilityReady || !overlayReady) settingsOpen = true
-                }
-                change { it.copy(examModeEnabled = enabled, examDateMs = dateMs) }
-            },
-            onSaveSchedules = { rules, prayers ->
-                val needsOverlayForBedtime = rules.any { it.enabled && it.type == ScheduleType.BEDTIME_LOCK } &&
-                    !Settings.canDrawOverlays(context)
-                val effectiveRules = if (needsOverlayForBedtime) {
-                    rules.map { rule ->
-                        if (rule.enabled && rule.type == ScheduleType.BEDTIME_LOCK) {
-                            rule.copy(enabled = false)
-                        } else {
-                            rule
-                        }
-                    }
-                } else {
-                    rules
-                }
-                change { it.copy(schedules = effectiveRules, prayerReminders = prayers) }
-                val alarmReady = PrayerReminderAlarm.canScheduleExact(context)
-                val notificationsReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (needsOverlayForBedtime) {
-                    Toast.makeText(
-                        context,
-                        "Study Hours & reminders saved. Allow Display over other apps to enable Bedtime Lock.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    settingsOpen = true
-                } else if (prayers.enabledMask != 0 && (!alarmReady || !notificationsReady)) {
-                    settingsOpen = true
-                }
-            },
+            onSaveSchedules = { rules -> saveSchedules(rules, activePolicy.prayerReminders) },
             onDismiss = { schedulesOpen = false },
             childDeviceId = activePolicy.childDeviceId
         )
@@ -1032,10 +1036,9 @@ private fun FloatingCounterSetting(
     onChange: (Boolean) -> Unit
 ) {
     var previewOpacity by remember(opacity) { mutableFloatStateOf(opacity.toFloat()) }
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (enabled) IndigoTintBg else SlateCard,
-        border = BorderStroke(1.dp, SlateBorder)
+    CardSurface(
+        shape = RoundedCornerShape(22.dp),
+        color = if (enabled) IndigoTintBg else SlateCard
     ) {
         Column {
             Row(
@@ -1044,9 +1047,9 @@ private fun FloatingCounterSetting(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(shape = RoundedCornerShape(12.dp), color = IndigoTintBg) {
-                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Pin, null, tint = ElectricIndigo, modifier = Modifier.size(21.dp))
+                Surface(shape = RoundedCornerShape(14.dp), color = IndigoTintBg) {
+                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Pin, null, tint = ElectricIndigo, modifier = Modifier.size(21.dp))
                     }
                 }
                 Column(Modifier.weight(1f)) {
@@ -1057,7 +1060,7 @@ private fun FloatingCounterSetting(
                         color = TextSecondary
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = null)
+                Switch(checked = enabled, onCheckedChange = null, thumbContent = {}, colors = appSwitchColors())
             }
             if (enabled) {
                 Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
@@ -1275,7 +1278,7 @@ private fun PersonalPinPanel(
                         )
                     }
                 ) {
-                    Icon(Icons.Rounded.LockReset, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricIndigo)
+                    Icon(Icons.Outlined.LockReset, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricIndigo)
                     Spacer(Modifier.width(6.dp))
                     Text("Forgot PIN? Verify Device Lock", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
                 }

@@ -182,8 +182,8 @@ object BrowserGuardDetector {
 
         val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, nowMs)
         val studyActive = policy.studyModeEnabled || scheduleState.isStudyModeActive
-        val youtubeStudyFilterActive = policy.isYoutubeStudyFilterActive(nowMs)
-        val browserStudyFilterActive = policy.isBrowserStudyFilterActive(nowMs)
+        val youtubeStudyFilterActive = policy.isYoutubeStudyFilterActive()
+        val browserStudyFilterActive = policy.isBrowserStudyFilterActive()
         val webShieldActive = policy.dnsFilterEnabled
         val cutAllSocialInternet = webShieldActive &&
             policy.cutAllSocialInternet &&

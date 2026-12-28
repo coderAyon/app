@@ -1,5 +1,7 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.components.pillChipColors
+import com.example.app.ui.components.CardSurface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -13,6 +15,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,9 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +63,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +77,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.UsageDayDetail
+import com.example.app.domain.model.sumAppUsage
 import com.example.app.ui.components.Formatters
 import com.example.app.ui.components.ManagedAppIcon
 import com.example.app.ui.theme.AmberWarn
@@ -96,6 +103,8 @@ private class AppUsageRow(val pkg: String, val name: String, val ms: Long, val c
 // Checked for color-blind separation on white; each color is also named in the legend below the bar.
 private val segmentColors = listOf(ElectricIndigo, Color(0xFF0FA37F), Color(0xFFE08A00), Color(0xFFD6409F))
 private const val COLLAPSED_APP_COUNT = 6
+private const val WEEK_DAYS = 7
+internal const val WELLBEING_HISTORY_DAYS = 30
 
 /** Full-screen report: where the day's screen time went, app by app. */
 @Composable
@@ -107,6 +116,7 @@ internal fun WellbeingDetailsSheet(
     dailyLogs: List<DailyLogPoint>,
     todayDateKey: String,
     loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)?,
+    loadHistory: (suspend (days: Int) -> List<DailyLogPoint>?)?,
     onSelect: (WellbeingDetail) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -115,6 +125,22 @@ internal fun WellbeingDetailsSheet(
     LaunchedEffect(visibility.isIdle, visibility.currentState) {
         if (visibility.isIdle && !visibility.currentState && !visibility.targetState) onDismiss()
     }
+    val childId = child.policy.childDeviceId
+    var days by rememberSaveable(childId) { mutableIntStateOf(WEEK_DAYS) }
+    var olderLogs by remember(childId, todayDateKey) { mutableStateOf<List<DailyLogPoint>>(emptyList()) }
+    var historyMissing by remember(childId, todayDateKey) { mutableStateOf(false) }
+    if (loadHistory != null) {
+        LaunchedEffect(childId, todayDateKey, days) {
+            if (days > WEEK_DAYS && olderLogs.isEmpty()) {
+                val loaded = loadHistory(days)
+                historyMissing = loaded == null
+                olderLogs = loaded.orEmpty()
+            }
+        }
+    }
+    // The live days win over the copy that was read once.
+    val logs = remember(dailyLogs, olderLogs) { (olderLogs + dailyLogs).associateBy { it.date } }
+    val dates = remember(todayDateKey, days) { recentReportDates(todayDateKey, days) }
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -131,8 +157,9 @@ internal fun WellbeingDetailsSheet(
                         ReportHeader(child, detail, onSelect, close)
                         when (detail) {
                             WellbeingDetail.SCREEN_TIME ->
-                                ScreenTimeReport(child, dailyLogs, todayDateKey, loadDayUsage)
-                            WellbeingDetail.REELS -> ReelsReport(globalReels, perAppReels)
+                                ScreenTimeReport(child, logs, dates, historyMissing, todayDateKey, loadDayUsage) { days = it }
+                            WellbeingDetail.REELS ->
+                                ReelsReport(globalReels, perAppReels, logs, dates, historyMissing) { days = it }
                         }
                     }
                 }
@@ -168,7 +195,7 @@ private fun ReportHeader(
     }
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WellbeingDetail.entries.forEach { section ->
-            FilterChip(selected = detail == section, onClick = { onSelect(section) }, label = { Text(section.label) })
+            FilterChip(colors = pillChipColors(), border = null, shape = RoundedCornerShape(14.dp), selected = detail == section, onClick = { onSelect(section) }, label = { Text(section.label) })
         }
     }
 }
@@ -176,11 +203,14 @@ private fun ReportHeader(
 @Composable
 private fun ScreenTimeReport(
     child: ChildDeviceDashboardState,
-    dailyLogs: List<DailyLogPoint>,
+    logs: Map<String, DailyLogPoint>,
+    dates: List<ReportDate>,
+    historyMissing: Boolean,
     todayDateKey: String,
-    loadDayUsage: (suspend (Long) -> UsageDayDetail?)?
+    loadDayUsage: (suspend (Long) -> UsageDayDetail?)?,
+    onDaysChange: (Int) -> Unit
 ) {
-    val dates = remember(todayDateKey) { recentReportDates(todayDateKey) }
+    var wholePeriod by rememberSaveable { mutableStateOf(false) }
     var selectedKey by rememberSaveable(todayDateKey) { mutableStateOf(todayDateKey) }
     val selectedIndex = dates.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
     val date = dates[selectedIndex]
@@ -197,9 +227,14 @@ private fun ScreenTimeReport(
                 loadDayUsage(previous.startMs)?.let { details[previous.key] = it }
             }
         }
+        // Android itself keeps about a week; older days come from the stored history.
+        LaunchedEffect(wholePeriod, dates) {
+            if (wholePeriod) dates.take(WEEK_DAYS).forEach { day ->
+                if (day.key !in details) loadDayUsage(day.startMs)?.let { details[day.key] = it }
+            }
+        }
     }
 
-    val logs = remember(dailyLogs) { dailyLogs.associateBy { it.date } }
     fun totalFor(key: String): Long? {
         val fromEvents = details[key]?.totalMs?.takeIf { it > 0L }
         if (fromEvents != null) return fromEvents
@@ -208,15 +243,14 @@ private fun ScreenTimeReport(
     }
 
     val detail = details[date.key]?.takeIf { it.totalMs > 0L }
-    val previousDetail = dates.getOrNull(selectedIndex + 1)?.let { details[it.key] }?.takeIf { it.totalMs > 0L }
-    val appUsage = detail?.appUsageMs ?: if (isToday) child.socialAppUsageMs else emptyMap()
-    val rows = remember(appUsage, child.installedApps) {
-        appUsage.entries.filter { it.value > 0L }
-            .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-            .mapIndexed { index, (pkg, ms) ->
-                AppUsageRow(pkg, wellbeingAppLabel(child, pkg), ms, segmentColors.getOrElse(index) { TextMuted })
-            }
-    }
+    fun appsFor(key: String): Map<String, Long> = details[key]?.appUsageMs?.takeIf { it.isNotEmpty() }
+        ?: if (key == todayDateKey) child.socialAppUsageMs else logs[key]?.appUsageMs.orEmpty()
+    val appUsage = appsFor(date.key)
+    val previousApps = dates.getOrNull(selectedIndex + 1)?.let { appsFor(it.key) }?.takeIf { it.isNotEmpty() }
+    val rows = remember(appUsage, child.installedApps) { usageRows(child, appUsage) }
+    val recordedDays = if (wholePeriod) dates.map { appsFor(it.key) }.filter { it.isNotEmpty() } else emptyList()
+    val periodUsage = sumAppUsage(recordedDays)
+    val listed = if (wholePeriod) remember(periodUsage, child.installedApps) { usageRows(child, periodUsage) } else rows
     val total = totalFor(date.key)
     val previousTotal = dates.getOrNull(selectedIndex + 1)?.let { totalFor(it.key) }
     val log = logs[date.key]
@@ -252,20 +286,10 @@ private fun ScreenTimeReport(
             }
         }
         item(key = "week") {
-            ReportCard {
-                val totals = dates.map { totalFor(it.key) }
-                val recorded = totals.filterNotNull().filter { it > 0L }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Last 7 days", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    if (recorded.isNotEmpty()) {
-                        Text(
-                            "Average ${Formatters.formatDurationMs(recorded.sum() / recorded.size)}",
-                            style = MaterialTheme.typography.labelMedium, color = TextSecondary
-                        )
-                    }
-                }
-                WeekBars(dates, totals, selectedIndex) { selectedKey = dates[it].key }
-            }
+            HistoryCard(
+                dates, dates.map { totalFor(it.key) }, selectedIndex, Formatters::formatDurationMs,
+                historyMissing, onDaysChange
+            ) { selectedKey = dates[it].key }
         }
         if (detail != null) {
             item(key = "hours") { HourlyCard(date.key, detail.hourlyMs) }
@@ -281,11 +305,28 @@ private fun ScreenTimeReport(
         item(key = "apps-title") {
             Column(Modifier.padding(top = 4.dp)) {
                 Text("App usage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
-                if (rows.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        colors = pillChipColors(), border = null, shape = RoundedCornerShape(14.dp), selected = !wholePeriod, onClick = { wholePeriod = false },
+                        label = { Text(if (isToday) "Today" else date.label) }
+                    )
+                    FilterChip(
+                        colors = pillChipColors(), border = null, shape = RoundedCornerShape(14.dp), selected = wholePeriod, onClick = { wholePeriod = true },
+                        label = { Text("All ${dates.size} days") }
+                    )
+                }
+                if (wholePeriod && recordedDays.isNotEmpty() && recordedDays.size < dates.size) {
+                    Text(
+                        if (recordedDays.size == 1) "App details were recorded on 1 day." else "App details were recorded on ${recordedDays.size} days.",
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                    )
+                }
+                if (listed.isEmpty()) {
                     Text(
                         when {
+                            wholePeriod -> "App by app details for these days are not available."
                             isToday -> "No app has been used yet today."
-                            loadDayUsage == null -> "App by app details of a linked phone are available for today only."
+                            loadDayUsage == null -> "The linked phone did not send app details for this day."
                             else -> "App by app details for this day are not available."
                         },
                         Modifier.padding(top = 4.dp),
@@ -294,24 +335,25 @@ private fun ScreenTimeReport(
                 }
             }
         }
-        items(if (showAll) rows else rows.take(COLLAPSED_APP_COUNT), key = { it.pkg }, contentType = { "app" }) { row ->
+        items(if (showAll) listed else listed.take(COLLAPSED_APP_COUNT), key = { it.pkg }, contentType = { "app" }) { row ->
             AppUsageCard(
                 child = child,
                 row = row,
-                longestMs = rows.first().ms,
-                totalMs = rows.sumOf { it.ms },
-                opens = detail?.appOpens?.get(row.pkg),
-                previousMs = previousDetail?.let { it.appUsageMs[row.pkg] ?: 0L },
+                longestMs = listed.first().ms,
+                totalMs = listed.sumOf { it.ms },
+                opens = if (wholePeriod) null else detail?.appOpens?.get(row.pkg),
+                previousMs = previousApps?.let { it[row.pkg] ?: 0L },
+                averageMs = if (wholePeriod) row.ms / recordedDays.size.coerceAtLeast(1) else null,
                 limitMinutes = if (isToday) child.policy.timeLimitForPackage(row.pkg) else null,
                 expanded = expandedPackage == row.pkg,
                 onToggle = { expandedPackage = if (expandedPackage == row.pkg) null else row.pkg },
                 modifier = Modifier.animateItem()
             )
         }
-        if (rows.size > COLLAPSED_APP_COUNT) {
+        if (listed.size > COLLAPSED_APP_COUNT) {
             item(key = "show-all") {
                 TextButton(onClick = { showAll = !showAll }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (showAll) "Show fewer" else "Show all ${rows.size} apps", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
+                    Text(if (showAll) "Show fewer" else "Show all ${listed.size} apps", color = ElectricIndigo, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -370,18 +412,107 @@ private fun UsageSegments(rows: List<AppUsageRow>) {
     }
 }
 
+private fun usageRows(child: ChildDeviceDashboardState, appUsage: Map<String, Long>): List<AppUsageRow> =
+    appUsage.entries.filter { it.value > 0L }
+        .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+        .mapIndexed { index, (pkg, ms) ->
+            AppUsageRow(pkg, wellbeingAppLabel(child, pkg), ms, segmentColors.getOrElse(index) { TextMuted })
+        }
+
+/** One bar per day with a choice between a week and a month. */
 @Composable
-private fun WeekBars(dates: List<ReportDate>, totals: List<Long?>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+private fun HistoryCard(
+    dates: List<ReportDate>,
+    totals: List<Long?>,
+    selectedIndex: Int,
+    format: (Long) -> String,
+    historyMissing: Boolean,
+    onDaysChange: (Int) -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    ReportCard {
+        val recorded = totals.filterNotNull().filter { it > 0L }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(WEEK_DAYS, WELLBEING_HISTORY_DAYS).forEach { days ->
+                FilterChip(colors = pillChipColors(), border = null, shape = RoundedCornerShape(14.dp), selected = dates.size == days, onClick = { onDaysChange(days) }, label = { Text("$days days") })
+            }
+            if (recorded.isNotEmpty()) {
+                Text(
+                    "Average ${format(recorded.sum() / recorded.size)}", Modifier.weight(1f), textAlign = TextAlign.End,
+                    style = MaterialTheme.typography.labelMedium, color = TextSecondary
+                )
+            }
+        }
+        if (dates.size <= WEEK_DAYS) WeekBars(dates, totals, selectedIndex, format, onSelect)
+        else MonthBars(dates, totals, selectedIndex, format, onSelect)
+        if (historyMissing && dates.size > WEEK_DAYS) {
+            Text(
+                "Older days could not be loaded. Check the internet connection and open this page again.",
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonthBars(
+    dates: List<ReportDate>,
+    totals: List<Long?>,
+    selectedIndex: Int,
+    format: (Long) -> String,
+    onSelect: (Int) -> Unit
+) {
+    val longest = totals.maxOf { it ?: 0L }.coerceAtLeast(1L)
+    val select by rememberUpdatedState(onSelect)
+    // The bars are narrow, so a finger can also slide across them.
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp).pointerInput(dates.size) {
+            detectHorizontalDragGestures { change, _ ->
+                val fromLeft = (change.position.x / size.width * dates.size).toInt().coerceIn(0, dates.lastIndex)
+                select(dates.lastIndex - fromLeft)
+            }
+        }
+    ) {
+        dates.indices.reversed().forEach { index ->
+            val value = totals[index]
+            Box(
+                Modifier.weight(1f)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button) { onSelect(index) }
+                    .semantics { contentDescription = "${dates[index].label}, ${value?.let(format) ?: "no data"}" },
+                contentAlignment = Alignment.Center
+            ) {
+                Bar((value ?: 0L) / longest.toFloat(), if (index == selectedIndex) ElectricIndigo else ElectricIndigo.copy(alpha = 0.28f), 96.dp, 7.dp)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        listOf(dates.last(), dates[dates.size / 2], dates.first()).forEachIndexed { place, date ->
+            Text(
+                date.label, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = TextSecondary,
+                textAlign = listOf(TextAlign.Start, TextAlign.Center, TextAlign.End)[place]
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeekBars(
+    dates: List<ReportDate>,
+    totals: List<Long?>,
+    selectedIndex: Int,
+    format: (Long) -> String,
+    onSelect: (Int) -> Unit
+) {
     val longest = totals.maxOf { it ?: 0L }.coerceAtLeast(1L)
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         dates.indices.reversed().forEach { index ->
             val selected = index == selectedIndex
             val value = totals[index]
             Column(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
                     .clickable(role = Role.Button) { onSelect(index) }
                     .semantics {
-                        contentDescription = "${dates[index].label}, ${value?.let(Formatters::formatDurationMs) ?: "no data"}"
+                        contentDescription = "${dates[index].label}, ${value?.let(format) ?: "no data"}"
                     }
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -458,14 +589,15 @@ private fun AppUsageCard(
     totalMs: Long,
     opens: Int?,
     previousMs: Long?,
+    averageMs: Long?,
     limitMinutes: Int?,
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val percent = (row.ms * 100f / totalMs.coerceAtLeast(1L)).roundToInt()
-    val shape = RoundedCornerShape(18.dp)
-    Surface(modifier.fillMaxWidth(), shape = shape, color = SlateCard, border = BorderStroke(1.dp, SlateBorder)) {
+    val shape = RoundedCornerShape(22.dp)
+    CardSurface(modifier.fillMaxWidth(), shape = shape, color = SlateCard) {
         Column(
             Modifier.clickable(onClickLabel = if (expanded) "Hide details" else "Show details", onClick = onToggle)
                 .animateContentSize(tween(200)).padding(12.dp)
@@ -499,6 +631,9 @@ private fun AppUsageCard(
             }
             if (expanded) {
                 Column(Modifier.padding(start = 52.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (averageMs != null) {
+                        FactLine("Average per day", Formatters.formatDurationMs(averageMs))
+                    } else {
                     if (opens != null && opens > 0) FactLine("Average per open", Formatters.formatDurationMs(row.ms / opens))
                     if (previousMs != null) FactLine("The day before", Formatters.formatDurationMs(previousMs))
                     if (limitMinutes != null) {
@@ -510,6 +645,7 @@ private fun AppUsageCard(
                         )
                     } else {
                         FactLine("Daily limit", "Not set")
+                    }
                     }
                 }
             }
@@ -527,7 +663,7 @@ private fun FactLine(label: String, value: String) {
 
 @Composable
 private fun Fact(label: String, value: String, valueColor: Color, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = SlateCard, border = BorderStroke(1.dp, SlateBorder)) {
+    CardSurface(modifier, shape = RoundedCornerShape(18.dp), color = SlateCard) {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = valueColor, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondary, maxLines = 1)
@@ -537,9 +673,8 @@ private fun Fact(label: String, value: String, valueColor: Color, modifier: Modi
 
 @Composable
 private fun ReportCard(content: @Composable () -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = SlateCard,
-        border = BorderStroke(1.dp, SlateBorder)
+    CardSurface(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = SlateCard
     ) { Column(Modifier.padding(16.dp)) { content() } }
 }
 
@@ -556,13 +691,35 @@ private fun UsageProgress(progress: Float, color: Color) {
 }
 
 @Composable
-private fun ReelsReport(globalReels: ReelsUsage, perAppReels: List<ReelsUsage>) {
+private fun ReelsReport(
+    globalReels: ReelsUsage,
+    perAppReels: List<ReelsUsage>,
+    logs: Map<String, DailyLogPoint>,
+    dates: List<ReportDate>,
+    historyMissing: Boolean,
+    onDaysChange: (Int) -> Unit
+) {
+    var selectedKey by rememberSaveable { mutableStateOf(dates.first().key) }
+    val selectedIndex = dates.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
+    val counts = dates.mapIndexed { index, date ->
+        if (index == 0) globalReels.count.toLong() else logs[date.key]?.dailyReelsCount?.toLong()
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { ReelsUsageRow(globalReels) }
+        item {
+            HistoryCard(dates, counts, selectedIndex, Long::toString, historyMissing, onDaysChange) { selectedKey = dates[it].key }
+        }
+        item {
+            Text(
+                "${if (selectedIndex == 0) "Today" else dates[selectedIndex].label}: " +
+                    (counts[selectedIndex]?.let { "$it Reels" } ?: "no data"),
+                style = MaterialTheme.typography.bodyMedium, color = TextSecondary
+            )
+        }
         item { Text("Reels by app", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary) }
         if (perAppReels.isEmpty()) {
             item { Text("No Reels watched and no app limits set today.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary) }
@@ -614,12 +771,12 @@ private fun hourLabel(hour: Int): String = when {
     else -> "${hour - 12} PM"
 }
 
-private fun recentReportDates(todayDateKey: String): List<ReportDate> {
+private fun recentReportDates(todayDateKey: String, days: Int): List<ReportDate> {
     val keyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val weekdayFormat = SimpleDateFormat("EEE", Locale.getDefault())
     val labelFormat = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
     val date = Calendar.getInstance().apply { keyFormat.parse(todayDateKey)?.let { time = it } }
-    return List(7) {
+    return List(days) {
         val value = date.time
         ReportDate(keyFormat.format(value), value.time, weekdayFormat.format(value), labelFormat.format(value))
             .also { date.add(Calendar.DATE, -1) }

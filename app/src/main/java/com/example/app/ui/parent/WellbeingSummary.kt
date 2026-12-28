@@ -1,5 +1,9 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.theme.EmeraldSafe
+import com.example.app.ui.theme.SlateCard
+import androidx.compose.foundation.background
+import com.example.app.ui.components.softShadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +58,7 @@ internal fun WellbeingSummary(
     todayDateKey: String,
     openDetail: WellbeingDetail?,
     loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null,
+    loadHistory: (suspend (days: Int) -> List<DailyLogPoint>?)? = null,
     onOpenDetailChange: (WellbeingDetail?) -> Unit
 ) {
     val policy = child.policy
@@ -98,7 +103,7 @@ internal fun WellbeingSummary(
             .fillMaxWidth()
             .padding(top = 2.dp, bottom = 4.dp)
     ) {
-        val dialSize = ((maxWidth - 16.dp) / 2).coerceAtMost(134.dp)
+        val dialSize = ((maxWidth - 12.dp) / 2 - 24.dp).coerceIn(96.dp, 146.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -111,33 +116,37 @@ internal fun WellbeingSummary(
                 accentStart = IndigoBright,
                 accentEnd = ElectricIndigo,
                 size = dialSize,
-                strokeWidth = 10.dp,
+                strokeWidth = 11.dp,
                 replayTrigger = policy.childDeviceId,
                 modifier = Modifier
                     .weight(1f)
-                    .clip(MaterialTheme.shapes.medium)
+                    .softShadow(MaterialTheme.shapes.large)
+                    .clip(MaterialTheme.shapes.large)
+                    .background(SlateCard)
                     .clickable(role = Role.Button, onClickLabel = "Open Reels details") {
                         onOpenDetailChange(WellbeingDetail.REELS)
                     }
-                    .padding(vertical = 4.dp)
+                    .padding(top = 14.dp, bottom = 14.dp)
             )
             CircularGauge(
                 progress = child.totalScreenTimeMs / timeScale,
                 primaryValue = Formatters.formatDurationMs(child.totalScreenTimeMs),
                 secondaryValue = "Today total",
                 title = "Screen Time",
-                accentStart = IndigoBright,
-                accentEnd = ElectricIndigo,
+                accentStart = EmeraldSafe,
+                accentEnd = EmeraldSafe,
                 size = dialSize,
-                strokeWidth = 10.dp,
+                strokeWidth = 11.dp,
                 replayTrigger = policy.childDeviceId,
                 modifier = Modifier
                     .weight(1f)
-                    .clip(MaterialTheme.shapes.medium)
+                    .softShadow(MaterialTheme.shapes.large)
+                    .clip(MaterialTheme.shapes.large)
+                    .background(SlateCard)
                     .clickable(role = Role.Button, onClickLabel = "Open screen time details") {
                         onOpenDetailChange(WellbeingDetail.SCREEN_TIME)
                     }
-                    .padding(vertical = 4.dp)
+                    .padding(top = 14.dp, bottom = 14.dp)
             )
         }
     }
@@ -151,6 +160,7 @@ internal fun WellbeingSummary(
             dailyLogs = dailyLogs,
             todayDateKey = todayDateKey,
             loadDayUsage = loadDayUsage,
+            loadHistory = loadHistory,
             onSelect = { onOpenDetailChange(it) },
             onDismiss = { onOpenDetailChange(null) }
         )

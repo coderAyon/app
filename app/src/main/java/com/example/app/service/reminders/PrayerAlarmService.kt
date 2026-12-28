@@ -1,5 +1,9 @@
 package com.example.app.service.reminders
 
+import com.example.app.domain.model.PrayerReminderSettings
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.app.Service
 import android.content.Intent
 import android.media.AudioAttributes
@@ -17,6 +21,12 @@ class PrayerAlarmService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
     private var activeReminder: PrayerTime? = null
+        set(value) {
+            field = value
+            ringingPrayer.value = value
+        }
+    private var settings = PrayerReminderSettings()
+    private var repeatsDone = 0
     private var focusRequest: Any? = null
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -37,7 +47,8 @@ class PrayerAlarmService : Service() {
         val prayer = Prayer.entries.firstOrNull { it.flag == flag }
         val at = intent?.getLongExtra(PrayerReminderAlarm.PRAYER_AT, 0L) ?: 0L
         val now = System.currentTimeMillis()
-        if (prayer == null || now - at > 120_000L) {
+        val repeats = intent?.getIntExtra(PrayerReminderAlarm.REPEAT, 0) ?: 0
+        if (prayer == null || (repeats == 0 && now - at > 120_000L)) {
             val fallback = androidx.core.app.NotificationCompat.Builder(this, PrayerReminderAlarm.CHANNEL_ID)
                 .setSmallIcon(applicationInfo.icon)
                 .setContentTitle("Prayer reminder")
@@ -56,6 +67,10 @@ class PrayerAlarmService : Service() {
             return START_NOT_STICKY
         }
         val reminder = PrayerTime(prayer, at)
+        repeatsDone = repeats
+        settings = PrayerReminderSettings.decode(intent?.getStringExtra(PrayerReminderAlarm.CONFIG).orEmpty())
+        val ringMs = settings.ringSeconds * 1_000L
+        PrayerReminderAlarm.dismiss(this)
         val notification = PrayerReminderAlarm.notification(this, reminder, ringing = true, silent = true)
         try {
             startAlarmForeground(notification)
@@ -63,14 +78,14 @@ class PrayerAlarmService : Service() {
             finishReminder(reminder, silent = false)
             return START_NOT_STICKY
         }
-        PrayerReminderAlarm.acquireWakeLock(this, 45_000L)
+        PrayerReminderAlarm.acquireWakeLock(this, ringMs + 15_000L)
         activeReminder = reminder
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null
         requestAlarmFocus()
-        val duration = (at - now).coerceIn(15_000L, 30_000L)
-        handler.postDelayed({ finishReminder(reminder, silent = true) }, duration)
+        handler.postDelayed({ finishReminder(reminder, silent = true) }, ringMs)
+        PrayerAlarmActivity.showOverOtherApps(this)
         play(reminder, RingtoneManager.TYPE_ALARM)
         return START_NOT_STICKY
     }
@@ -174,10 +189,12 @@ class PrayerAlarmService : Service() {
         abandonAlarmFocus()
         PrayerReminderAlarm.releaseWakeLock()
         stopSelf()
-        PrayerReminderAlarm.notify(this, reminder, silent)
+        val ringsAgain = PrayerReminderAlarm.scheduleRepeat(this, reminder, settings, repeatsDone)
+        PrayerReminderAlarm.notify(this, reminder, silent, ringsAgain)
     }
 
     override fun onDestroy() {
+        activeReminder = null
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null
@@ -185,5 +202,12 @@ class PrayerAlarmService : Service() {
         PrayerReminderAlarm.releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    companion object {
+        private val ringingPrayer = MutableStateFlow<PrayerTime?>(null)
+
+        /** The prayer whose alarm is sounding now. The full screen closes when this becomes null. */
+        val ringing: StateFlow<PrayerTime?> = ringingPrayer.asStateFlow()
     }
 }

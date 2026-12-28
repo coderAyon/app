@@ -23,13 +23,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.PublicOff
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.outlined.PublicOff
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -144,12 +144,12 @@ fun AlertsAndRequestsSheet(
                         val appLabel = req.targetAppName.ifBlank { "Daily Reels" }
 
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = EmeraldBg.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable { onInspectRequest(req) }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
@@ -194,7 +194,7 @@ fun AlertsAndRequestsSheet(
                                     OutlinedButton(
                                         onClick = { onRespondToRequest(req, false) },
                                         enabled = !isProcessing,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
@@ -202,7 +202,7 @@ fun AlertsAndRequestsSheet(
                                     Button(
                                         onClick = { onRespondToRequest(req, true) },
                                         enabled = !isProcessing,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = androidx.compose.ui.graphics.Color.White),
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -235,7 +235,7 @@ fun AlertsAndRequestsSheet(
 
             if (alerts.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -278,11 +278,11 @@ fun AlertsAndRequestsSheet(
                         }
 
                         val (icon, tint) = when (alert.type) {
-                            SecurityAlertType.TAMPER_ATTEMPT -> Icons.Rounded.Security to CrimsonAlert
-                            SecurityAlertType.WEBSITE_BLOCKED -> Icons.Rounded.PublicOff to AmberWarn
-                            SecurityAlertType.DOOMSCROLL_BURST -> Icons.Rounded.Speed to IndigoSoft
+                            SecurityAlertType.TAMPER_ATTEMPT -> Icons.Outlined.Security to CrimsonAlert
+                            SecurityAlertType.WEBSITE_BLOCKED -> Icons.Outlined.PublicOff to AmberWarn
+                            SecurityAlertType.DOOMSCROLL_BURST -> Icons.Outlined.Speed to IndigoSoft
                             SecurityAlertType.REELS_LIMIT_REACHED -> Icons.Rounded.WarningAmber to CrimsonAlert
-                            SecurityAlertType.SCHEDULE_TRIGGERED -> Icons.Rounded.Schedule to ElectricIndigo
+                            SecurityAlertType.SCHEDULE_TRIGGERED -> Icons.Outlined.Schedule to ElectricIndigo
                             SecurityAlertType.OFFLINE_DISCONNECT -> Icons.Rounded.WarningAmber to AmberWarn
                             SecurityAlertType.DEVICE_LINKED -> Icons.Rounded.AddLink to EmeraldSafe
                             SecurityAlertType.DEVICE_UNLINKED -> Icons.Rounded.LinkOff to CrimsonAlert
@@ -296,7 +296,7 @@ fun AlertsAndRequestsSheet(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(CrimsonBg.copy(alpha = 0.85f))
                                         .padding(horizontal = 18.dp),
                                     contentAlignment = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
@@ -310,7 +310,7 @@ fun AlertsAndRequestsSheet(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            imageVector = Icons.Outlined.DeleteOutline,
                                             contentDescription = "Dismiss notification",
                                             tint = CrimsonAlert
                                         )
@@ -325,7 +325,7 @@ fun AlertsAndRequestsSheet(
                             }
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MidnightSlate,
                                 border = BorderStroke(1.dp, SlateBorder),
                                 modifier = Modifier.fillMaxWidth()

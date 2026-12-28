@@ -20,6 +20,10 @@ internal class WatchedReels {
     private var wentBack = false
     private var sameMoveUntilMs = 0L
 
+    /** Whether the last look at the screen showed the caption of a Reel that was never watched. */
+    var sawNewCaption = false
+        private set
+
     fun reset() {
         watched.clear()
         current = emptySet()
@@ -36,7 +40,12 @@ internal class WatchedReels {
     }
 
     private fun remember(nowMs: Long) {
-        if (current.isEmpty() || nowMs - currentSinceMs < WATCHED_AFTER_MS || current in watched) return
+        if (nowMs - currentSinceMs >= WATCHED_AFTER_MS) rememberCounted()
+    }
+
+    /** The Reel on the screen was counted, so it is watched even if a slow phone read its caption only just now. */
+    fun rememberCounted() {
+        if (current.isEmpty() || current in watched) return
         watched.addLast(current)
         if (watched.size > MAX_REMEMBERED) watched.removeFirst()
     }
@@ -46,6 +55,34 @@ internal class WatchedReels {
         furthestOffset = 0L
         lastIndex = -1
         furthestIndex = -1
+        wentBack = false
+        sameMoveUntilMs = 0L
+    }
+
+    /** Where the player is, without the captions. */
+    class Position internal constructor(
+        internal val offset: Long,
+        internal val furthestOffset: Long,
+        internal val lastIndex: Int,
+        internal val furthestIndex: Int,
+        internal val wentBack: Boolean
+    )
+
+    fun position() = Position(offset, furthestOffset, lastIndex, furthestIndex, wentBack)
+
+    /** The page sprang back, so nothing has moved. */
+    fun restore(position: Position) {
+        offset = position.offset
+        furthestOffset = position.furthestOffset
+        lastIndex = position.lastIndex
+        furthestIndex = position.furthestIndex
+        wentBack = position.wentBack
+        sameMoveUntilMs = 0L
+    }
+
+    /** The next page is on the screen and the player has set its offset back. */
+    fun pageAdvanced() {
+        offset = furthestOffset
         wentBack = false
         sameMoveUntilMs = 0L
     }
@@ -91,19 +128,24 @@ internal class WatchedReels {
         return again
     }
 
+    fun isWatched(caption: Set<String>): Boolean =
+        caption.isNotEmpty() && watched.any { seen -> caption.count { it in seen } * 5 >= caption.size * 3 }
+
     private fun look(pkg: String, tokens: Set<String>, nowMs: Long): Caption {
         if (pkg != packageName) {
             reset()
             packageName = pkg
         }
+        sawNewCaption = false
         if (tokens.isEmpty() || tokens == current) return Caption.SAME_PAGE
         // Whatever was already on the previous page is a button or a tab, not this Reel's caption.
         val own = tokens - current
         val result = when {
             own.isEmpty() || current.isEmpty() -> Caption.SAME_PAGE
-            watched.any { seen -> own.count { it in seen } * 5 >= own.size * 3 } -> Caption.WATCHED
+            isWatched(own) -> Caption.WATCHED
             else -> Caption.NEW
         }
+        sawNewCaption = result == Caption.NEW
         remember(nowMs)
         current = tokens
         currentSinceMs = nowMs

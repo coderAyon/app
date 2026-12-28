@@ -1043,14 +1043,16 @@ class FirebaseRepository(
     suspend fun setCutAllSocialInternet(
         childDeviceId: String,
         enabled: Boolean,
-        selectedPackages: Set<String>? = null
+        selectedPackages: Set<String>? = null,
+        keepSafeBrowsingOff: Boolean = false
     ): Result<Unit> = updatePackageToggleMode(
         childDeviceId = childDeviceId,
         enabledField = "cutAllSocialInternet",
         packagesField = "cutSocialInternetPackages",
         enabled = enabled,
         selectedPackages = selectedPackages,
-        ensureDnsOnEnable = true
+        ensureDnsOnEnable = true,
+        keepSafeBrowsingOff = keepSafeBrowsingOff
     )
 
     private suspend fun updatePackageToggleMode(
@@ -1059,7 +1061,8 @@ class FirebaseRepository(
         packagesField: String,
         enabled: Boolean,
         selectedPackages: Set<String>?,
-        ensureDnsOnEnable: Boolean = false
+        ensureDnsOnEnable: Boolean = false,
+        keepSafeBrowsingOff: Boolean = false
     ): Result<Unit> {
         val fields = mutableMapOf<String, Any>(
             enabledField to enabled,
@@ -1067,6 +1070,8 @@ class FirebaseRepository(
         )
         if (ensureDnsOnEnable && enabled) {
             fields["dnsFilterEnabled"] = true
+            // Safe Browsing shares this filter and would otherwise switch itself on with it.
+            if (keepSafeBrowsingOff) fields["blockAdultDomains"] = false
         }
         if (selectedPackages != null) {
             fields[packagesField] = selectedPackages
@@ -1482,17 +1487,6 @@ class FirebaseRepository(
             childDeviceId,
             mapOf(
                 "browserStudyModeEnabled" to enabled,
-                "updatedAt" to System.currentTimeMillis()
-            )
-        )
-    }
-
-    suspend fun setExamMode(childDeviceId: String, enabled: Boolean, examDateMs: Long): Result<Unit> {
-        return updateDeviceFields(
-            childDeviceId,
-            mapOf(
-                "examModeEnabled" to enabled,
-                "examDateMs" to examDateMs,
                 "updatedAt" to System.currentTimeMillis()
             )
         )
@@ -2173,18 +2167,7 @@ class FirebaseRepository(
                         }
                         if (snapshots == null) return@addSnapshotListener
                         retryDelayMs = 4_000L
-                        val points = snapshots.documents.mapNotNull { doc ->
-                            runCatching {
-                                val date = doc.getString("date") ?: doc.id
-                                DailyLogPoint(
-                                    date = date,
-                                    dailyReelsCount = (doc.getLong("dailyReelsCount") ?: 0L).toInt(),
-                                    totalScreenTimeMs = doc.getLong("totalScreenTimeMs") ?: 0L,
-                                    wellbeingScore = (doc.getLong("wellbeingScore") ?: 100L).toInt()
-                                )
-                            }.getOrNull()
-                        }.sortedBy { it.date }
-                        trySend(points)
+                        trySend(snapshots.documents.mapNotNull(::readDailyLog).sortedBy { it.date })
                     }
             }
         }
@@ -2196,6 +2179,35 @@ class FirebaseRepository(
             }
         }
     }
+
+    /** Reads a longer history once; the live listener stays at seven days to keep it light. */
+    suspend fun loadDailyLogs(childDeviceId: String, days: Int): List<DailyLogPoint>? {
+        val db = firestore()?.takeIf { childDeviceId.isNotBlank() } ?: return null
+        return runCatching {
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                db.collection(COLLECTION_DEVICES)
+                    .document(childDeviceId)
+                    .collection(SUBCOLLECTION_DAILY_LOGS)
+                    .orderBy("date", Query.Direction.DESCENDING)
+                    .limit(days.toLong())
+                    .get()
+                    .await()
+            }.documents.mapNotNull(::readDailyLog)
+        }.getOrNull()
+    }
+
+    private fun readDailyLog(doc: DocumentSnapshot): DailyLogPoint? = runCatching {
+        DailyLogPoint(
+            date = doc.getString("date") ?: doc.id,
+            dailyReelsCount = (doc.getLong("dailyReelsCount") ?: 0L).toInt(),
+            totalScreenTimeMs = doc.getLong("totalScreenTimeMs") ?: 0L,
+            wellbeingScore = (doc.getLong("wellbeingScore") ?: 100L).toInt(),
+            appUsageMs = (doc.get("socialAppUsageMs") as? Map<*, *>).orEmpty().entries.mapNotNull { (pkg, ms) ->
+                val used = (ms as? Number)?.toLong() ?: 0L
+                if (pkg is String && used > 0L) pkg to used else null
+            }.toMap()
+        )
+    }.getOrNull()
 
     suspend fun pushSecurityAlert(childDeviceId: String, alert: SecurityAlert) {
         if (preferences.isPersonalUse()) {
@@ -2459,7 +2471,7 @@ class FirebaseRepository(
                 "totalScreenTimeMs" to entry.totalScreenTimeMs,
                 "doomscrollBursts" to entry.doomscrollBursts,
                 "wellbeingScore" to score,
-                "socialAppUsageMs" to entry.socialUsageMap(),
+                "socialAppUsageMs" to entry.socialUsageMap() + entry.appUsageMap(),
                 "networkStats" to networkList.take(80).map { item ->
                     mapOf(
                         "packageName" to item.packageName,

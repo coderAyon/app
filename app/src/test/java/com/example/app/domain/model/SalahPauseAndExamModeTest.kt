@@ -1,6 +1,5 @@
 package com.example.app.domain.model
 
-import com.example.app.ui.parent.shouldPersistExamModeChange
 import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,31 +53,19 @@ class SalahPauseAndExamModeTest {
     }
 
     @Test
-    fun examModeProgressivelyTightensReelsLimitsAndEnablesYoutubeStudyFilter() {
+    fun removedExamModeSavedByAnOlderVersionHasNoEffect() {
         val now = 1_790_000_000_000L
-        val base = ChildDevicePolicy(
+        val policy = ChildDevicePolicy(
             childDeviceId = "c1",
             parentId = "p1",
             reelsLimit = 40,
-            studyModeEnabled = true,
-            examModeEnabled = true
+            examModeEnabled = true,
+            examDateMs = now + 2L * 86_400_000L
         )
-
-        val twentyDays = base.copy(examDateMs = now + 20L * 86_400_000L)
-        assertEquals(40, twentyDays.effectiveReelsLimitForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE, now))
-        assertTrue(twentyDays.isYoutubeStudyFilterActive(now))
-        assertFalse(ChildDevicePolicy.YOUTUBE_PACKAGE in twentyDays.effectiveBlockedPackages(nowMs = now))
-
-        val tenDays = base.copy(examDateMs = now + 10L * 86_400_000L)
-        assertEquals(30, tenDays.effectiveReelsLimitForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE, now))
-
-        val fiveDays = base.copy(examDateMs = now + 5L * 86_400_000L)
-        assertEquals(20, fiveDays.effectiveReelsLimitForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE, now))
-
-        val twoDays = base.copy(examDateMs = now + 2L * 86_400_000L)
-        assertEquals(10, twoDays.effectiveReelsLimitForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE, now))
-        assertTrue(twoDays.isGlobalReelsLimitExceeded(10, now))
-        assertFalse(twoDays.isGlobalReelsLimitExceeded(9, now))
+        assertEquals(40, policy.effectiveReelsLimitForPackage(ChildDevicePolicy.YOUTUBE_PACKAGE, now))
+        assertFalse(policy.isGlobalReelsLimitExceeded(10, now))
+        assertFalse(policy.isYoutubeStudyFilterActive())
+        assertFalse(policy.isBrowserStudyFilterActive())
     }
 
     @Test
@@ -91,15 +78,5 @@ class SalahPauseAndExamModeTest {
             blockedPackages = setOf(ChildDevicePolicy.YOUTUBE_PACKAGE)
         )
         assertTrue(ChildDevicePolicy.YOUTUBE_PACKAGE in policy.effectiveBlockedPackages())
-    }
-
-    @Test
-    fun scheduleSaveOnlyPersistsExamModeWhenExamSettingsChanged() {
-        assertFalse(shouldPersistExamModeChange(false, 0L, false, 0L))
-        assertFalse(shouldPersistExamModeChange(false, 1_790_000_000_000L, false, 0L))
-        assertFalse(shouldPersistExamModeChange(true, 1_790_000_000_000L, true, 1_790_000_000_000L))
-        assertTrue(shouldPersistExamModeChange(true, 1_790_000_000_000L, false, 0L))
-        assertTrue(shouldPersistExamModeChange(false, 1_790_000_000_000L, true, 1_790_000_000_000L))
-        assertTrue(shouldPersistExamModeChange(true, 1_790_500_000_000L, true, 1_790_000_000_000L))
     }
 }

@@ -508,11 +508,15 @@ class GuardianForegroundService : Service() {
         if (lastPrunedDateKey != dateKey) {
             lastPrunedDateKey = dateKey
             val cutoffKey = AppPreferences.todayDateKey(now - 7L * 24L * 3_600_000L)
+            val usageCutoffKey = AppPreferences.todayDateKey(now - USAGE_HISTORY_DAYS * 24L * 3_600_000L)
             runCatching {
                 netUsageDao.deleteOlderThan(cutoffKey)
-                usageDao.deleteOlderThan(cutoffKey)
+                usageDao.deleteOlderThan(usageCutoffKey)
             }
         }
+
+        // Runs beside the sync so that a slow connection cannot hold it up.
+        serviceScope.launch { container.reelsRulesLoader.refreshIfDue(container.firebaseRepository.isOnline()) }
 
         val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
         val networkStats = container.networkUsageCollector.collectTodayNetworkUsage(now)
@@ -529,7 +533,11 @@ class GuardianForegroundService : Service() {
             instagramTimeMs = screenSnapshot.instagramTimeMs,
             youtubeTimeMs = screenSnapshot.youtubeTimeMs,
             tiktokTimeMs = screenSnapshot.tiktokTimeMs,
-            nowMs = now
+            nowMs = now,
+            // A linked phone only shares the apps that its parent sees in the app list.
+            appUsageMs = installedInventory?.takeIf { !isPersonal }
+                ?.let { inventory -> screenSnapshot.packageUsageMs.filterKeys { it in inventory.apps } }
+                ?: screenSnapshot.packageUsageMs
         )
 
         if (networkStats.isNotEmpty() && isActiveTelemetryAllowed() && prefs.getRole() == role) {
@@ -706,6 +714,8 @@ class GuardianForegroundService : Service() {
     }
 
     companion object {
+        private const val USAGE_HISTORY_DAYS = 31L
+
         fun readDeviceBatteryStatus(context: Context, intent: Intent? = null): Pair<Int, Boolean> {
             val batteryIntent = intent ?: runCatching {
                 context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

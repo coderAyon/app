@@ -805,8 +805,8 @@ class ChildViewModel(
             PermissionCheckItem(
                 type = ChildPermissionType.NOTIFICATIONS,
                 stepNumber = 7,
-                title = "Hide Background System Alerts (Recommended)",
-                subtitle = "Auto-hides Android system alert banners so protection stays silent in notification shade.",
+                title = "Notification Access (Recommended)",
+                subtitle = "Lets Study Mode read the playing video's title, even behind an ad, and hides system alert banners.",
                 isGranted = ShieldNotificationHiderService.isNotificationAccessEnabled(appContext),
                 isMandatory = false
             )

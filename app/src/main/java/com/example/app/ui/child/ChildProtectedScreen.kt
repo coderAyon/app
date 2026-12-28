@@ -45,7 +45,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -325,7 +325,7 @@ fun ChildProtectedScreen(
                         PrimaryButton(
                             onClick = { showRequestPopup = true },
                             enabled = !isPendingWaiting && !uiState.isRequestingBonus,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp)
@@ -474,7 +474,7 @@ fun ChildProtectedScreen(
                         onClearPinError()
                         showUnlinkPinDialog = true
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
                     modifier = Modifier
@@ -650,7 +650,7 @@ private fun AnimatedFirewallWebShield(
                     imageVector = when {
                         !protectionActive -> Icons.Rounded.PauseCircle
                         limitReached -> Icons.Rounded.Shield
-                        else -> Icons.Rounded.VerifiedUser
+                        else -> Icons.Outlined.VerifiedUser
                     },
                     contentDescription = null,
                     tint = coreColor,

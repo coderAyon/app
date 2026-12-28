@@ -14,7 +14,7 @@ import kotlin.math.tan
 
 enum class Prayer(val label: String, val flag: Int) {
     FAJR("Fajr", 1),
-    DHUHR("Dhuhr", 2),
+    DHUHR("Zuhr", 2),
     ASR("Asr", 4),
     MAGHRIB("Maghrib", 8),
     ISHA("Isha", 16);
@@ -38,9 +38,15 @@ enum class PrayerCity(val label: String, val latitude: Double, val longitude: Do
 data class PrayerReminderSettings(
     val city: PrayerCity = PrayerCity.DHAKA,
     val enabledMask: Int = 0,
-    val leadMinutes: Int = 5,
+    /** 0 rings at the prayer time itself. */
+    val leadMinutes: Int = 0,
     val autoFocusPauseEnabled: Boolean = false,
-    val pauseMinutes: Int = 15
+    val pauseMinutes: Int = 15,
+    /** Minutes after midnight for the prayers whose calculated time was replaced by hand. */
+    val customMinutes: Map<Prayer, Int> = emptyMap(),
+    val ringSeconds: Int = 60,
+    /** Minutes until an alarm nobody stopped rings again; 0 rings once. */
+    val repeatMinutes: Int = 0
 ) {
     fun isEnabled(prayer: Prayer): Boolean = enabledMask and prayer.flag != 0
 
@@ -50,20 +56,40 @@ data class PrayerReminderSettings(
     fun withPrayer(prayer: Prayer, enabled: Boolean): PrayerReminderSettings =
         copy(enabledMask = if (enabled) enabledMask or prayer.flag else enabledMask and prayer.flag.inv())
 
-    fun encode(): String = "${city.name},$enabledMask,$leadMinutes,${if (autoFocusPauseEnabled) 1 else 0},$pauseMinutes"
+    /** A null [minuteOfDay] goes back to the calculated time. */
+    fun withCustomTime(prayer: Prayer, minuteOfDay: Int?): PrayerReminderSettings =
+        copy(customMinutes = if (minuteOfDay == null) customMinutes - prayer else customMinutes + (prayer to minuteOfDay))
+
+    fun encode(): String = listOf(
+        city.name, enabledMask, leadMinutes, if (autoFocusPauseEnabled) 1 else 0, pauseMinutes,
+        Prayer.entries.joinToString(";") { customMinutes[it]?.toString().orEmpty() },
+        ringSeconds, repeatMinutes
+    ).joinToString(",")
 
     companion object {
-        val leadOptions = listOf(5, 7, 10)
+        val leadOptions = listOf(0, 5, 7, 10)
         val pauseOptions = listOf(10, 15, 20, 30)
+        val ringOptions = listOf(30, 60, 120, 300)
+        val repeatOptions = listOf(0, 5, 10, 15)
+        const val MAX_REPEATS = 3
 
         fun decode(raw: String): PrayerReminderSettings {
             val fields = raw.split(',')
+            val enabledMask = fields.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..Prayer.ALL } ?: 0
+            // Before custom times were added, "5 minutes before" was the default nobody had picked.
+            val untouchedOldDefault = fields.size < 6 && enabledMask == 0
+            val customFields = fields.getOrNull(5).orEmpty().split(';')
             return PrayerReminderSettings(
                 city = PrayerCity.entries.firstOrNull { it.name == fields.getOrNull(0) } ?: PrayerCity.DHAKA,
-                enabledMask = fields.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..Prayer.ALL } ?: 0,
-                leadMinutes = fields.getOrNull(2)?.toIntOrNull()?.takeIf { it in leadOptions } ?: 5,
+                enabledMask = enabledMask,
+                leadMinutes = fields.getOrNull(2)?.toIntOrNull()?.takeIf { it in leadOptions && !untouchedOldDefault } ?: 0,
                 autoFocusPauseEnabled = fields.getOrNull(3) == "1",
-                pauseMinutes = fields.getOrNull(4)?.toIntOrNull()?.takeIf { it in pauseOptions } ?: 15
+                pauseMinutes = fields.getOrNull(4)?.toIntOrNull()?.takeIf { it in pauseOptions } ?: 15,
+                customMinutes = Prayer.entries.mapIndexedNotNull { index, prayer ->
+                    customFields.getOrNull(index)?.toIntOrNull()?.takeIf { it in 0 until 24 * 60 }?.let { prayer to it }
+                }.toMap(),
+                ringSeconds = fields.getOrNull(6)?.toIntOrNull()?.takeIf { it in ringOptions } ?: 60,
+                repeatMinutes = fields.getOrNull(7)?.toIntOrNull()?.takeIf { it in repeatOptions } ?: 0
             )
         }
     }
@@ -121,22 +147,27 @@ object PrayerTimetable {
         }
     }
 
+    /** The day's times with the ones set by hand in place of the calculated ones. */
+    fun forDay(settings: PrayerReminderSettings, localDay: Calendar): List<PrayerTime> =
+        forDay(settings.city, localDay).map { calculated ->
+            settings.customMinutes[calculated.prayer]?.let { minutes ->
+                calculated.copy(atMillis = day(localDay.timeInMillis).timeInMillis + minutes * 60_000L)
+            } ?: calculated
+        }
+
+    /** Times set by hand can be in any order, so this looks at both days before it picks the nearest. */
     fun next(settings: PrayerReminderSettings, nowMillis: Long): PrayerTime? {
         if (settings.enabledMask == 0) return null
-        for (offset in 0..1) {
-            val upcoming = forDay(settings.city, day(nowMillis, offset)).firstOrNull {
-                settings.isEnabled(it.prayer) && it.reminderAt(settings.leadMinutes) > nowMillis
-            }
-            if (upcoming != null) return upcoming
-        }
-        return null
+        return (0..1).flatMap { forDay(settings, day(nowMillis, it)) }
+            .filter { settings.isEnabled(it.prayer) && it.reminderAt(settings.leadMinutes) > nowMillis }
+            .minByOrNull { it.atMillis }
     }
 
     fun activePrayerPauseWindow(settings: PrayerReminderSettings, nowMillis: Long): ActivePrayerPause? {
         if (!settings.autoFocusPauseEnabled) return null
         val durationMs = settings.pauseMinutes.coerceIn(5, 60) * 60_000L
         for (offset in -1..0) {
-            val match = forDay(settings.city, day(nowMillis, offset)).firstOrNull { entry ->
+            val match = forDay(settings, day(nowMillis, offset)).firstOrNull { entry ->
                 settings.isFocusPauseEnabledFor(entry.prayer) &&
                     nowMillis >= entry.atMillis &&
                     nowMillis < entry.atMillis + durationMs

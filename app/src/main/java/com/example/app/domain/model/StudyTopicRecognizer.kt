@@ -5,7 +5,11 @@ import java.text.Normalizer
 /** Independent evidence from the active title, its description and the actual channel. */
 internal object StudyTopicRecognizer {
     sealed interface Match {
-        data class Study(val evidence: String) : Match
+        /**
+         * [strength] is 3 for an actual lesson, 2 for a clear subject, 1 for a hint and 0 for a known
+         * channel. [fromCaption] is true when only the description gave the evidence.
+         */
+        data class Study(val evidence: String, val strength: Int, val fromCaption: Boolean = false) : Match
         data class Distraction(val hint: String) : Match
         data object Unknown : Match
     }
@@ -23,7 +27,7 @@ internal object StudyTopicRecognizer {
     // "Class 10" also labels skits. "Chapter 2" alone is as likely to be a film sequel.
     private val numberedClass = Regex("""(?:^| )(?:class|unit|module|exercise|problem) \d{1,3}(?: |$)""")
     private val explanation = Regex(
-        """^(?:what (?:is|are)|why (?:is|are|do|does|did|can)|how (?:do|does)|understanding|(?:an )?intro(?:duction)? to|fundamentals of|basics of|the science (?:of|behind)|the history of|কীভাবে|কিভাবে) .{3,}|^how .+ works?(?: |$)|.{4,} (?:কেন|কীভাবে হয়|কিভাবে কাজ করে|কীভাবে কাজ করে)$"""
+        """^(?:what (?:is|are)|why (?:is|are|do|does|did|can)|how (?:do|does)|understanding|(?:an )?intro(?:duction)? to|fundamentals of|basics of|the science (?:of|behind)|the history of|কীভাবে|কিভাবে) .{3,}|^how .+ works?(?: |$)|.{4,} (?:কেন|কেন হ\u09DF|কিভাবে হ\u09DF|কীভাবে হয়|কিভাবে কাজ করে|কীভাবে কাজ করে)$"""
     )
     // Past events and gossip share this form, so it also needs a study term.
     private val narrativeQuestion = Regex("""^why (?:did|can)(?: |$)""")
@@ -71,6 +75,8 @@ internal object StudyTopicRecognizer {
     private val teachingWords = StudyVocabulary.TEACHING_CHANNEL_WORDS.mapTo(hashSetOf(), ::words)
     private val allTerms = studyTerms + strongDistractions + contextDistractions + StudyVocabulary.DISTRACTION_SOFT_TOKENS
     private val channels = StudyVocabulary.EDUCATIONAL_CHANNELS.mapTo(hashSetOf()) { words(it).replace(" ", "") }
+    private val longChannels = channels.filter { it.length >= 10 || it == "teded" }
+    private val fanChannelWords = setOf("fan", "fans", "clips", "clip", "edits", "parody", "unofficial", "reacts")
     private val entertainmentChannels = StudyVocabulary.ENTERTAINMENT_CHANNELS.mapTo(hashSetOf()) { words(it).replace(" ", "") }
     private val acronyms = shortCodes + studyTerms.filter { it.length in 2..4 && it !in ambiguous }
 
@@ -93,9 +99,13 @@ internal object StudyTopicRecognizer {
             return paddedPhrases.firstOrNull { it in padded }?.trim() ?: tokens.firstNotNullOfOrNull { joined[it] }
         }
     }
-    private val educational = PhraseIndex(StudyVocabulary.STUDY_STRONG_PHRASES)
+    private val educational = PhraseIndex(
+        StudyVocabulary.STUDY_STRONG_PHRASES + StudyVocabulary.STUDY_TOKENS.filter { ' ' in it }
+    )
+    private val clearSubjects = StudyVocabulary.CLEAR_SUBJECTS.mapTo(hashSetOf(), ::words)
+    private val shows = StudyVocabulary.SHOWS.mapTo(hashSetOf(), ::words)
     private val instructional = PhraseIndex(StudyVocabulary.GENERIC_PHRASES)
-    private val entertainment = PhraseIndex(StudyVocabulary.DISTRACTION_STRONG_PHRASES)
+    private val entertainment = PhraseIndex(StudyVocabulary.DISTRACTION_STRONG_PHRASES + StudyVocabulary.SHOWS)
 
     private fun banglaDigitsToAscii(raw: String): String {
         var changed = false
@@ -140,7 +150,7 @@ internal object StudyTopicRecognizer {
             val base = word.dropLast(ending.length)
             if (base in allTerms) return base
         }
-        if (word.length !in 7..24 || !word.all { it in 'a'..'z' }) return word
+        if (word.length !in 7..24 || word in StudyVocabulary.NOT_MISSPELLINGS || !word.all { it in 'a'..'z' }) return word
         val candidates = (deletions(word) + word).flatMap { fuzzyIndex[it].orEmpty() }.distinct()
         return candidates.singleOrNull { other ->
             if (other.length != word.length) true
@@ -181,7 +191,7 @@ internal object StudyTopicRecognizer {
         val contextualSubject = tokens.firstOrNull { it in contextual }
         val hasStudyTerm = tokens.any { it in studyTerms && it !in campus }
         private val contextualIsSupported = tokens.size == 1 || question || classNumber || genericPhrase != null ||
-            tokens.any { it in supportCues } || tokens.count { it in studyTerms && it !in campus } >= 2
+            tokens.any { it in supportCues && it !in contextual } || tokens.count { it in studyTerms && it !in campus } >= 2
 
         /** 2: skits, fandom and lifestyle. 1: words that lessons use as well. */
         val entertainmentWeight = if (context.isNotEmpty()) 2 else if (soft.isNotEmpty()) 1 else 0
@@ -202,16 +212,16 @@ internal object StudyTopicRecognizer {
 
         /** 3: an actual lesson. 2: a clear subject. 1: wording that only suggests teaching. */
         val signal: Signal? = when {
-            hasMath -> Signal("mathematical expression", 3)
+            hasMath -> Signal(MATH, 3)
             lesson -> Signal("numbered lesson", 3)
             teachesLanguage -> Signal("language instruction", 3)
             phrase != null -> Signal(phrase, 3)
             subjects.size >= 2 -> Signal(subjects.first(), 3)
-            buildsProject -> Signal("practical project", 2)
+            buildsProject -> Signal(PROJECT, 2)
             subjects.isNotEmpty() -> Signal(subjects.first(), 2)
             classNumber -> Signal("numbered lesson", 2)
             contextualSubject != null && contextualIsSupported -> Signal(contextualSubject, 2)
-            question -> Signal("concept explanation", 1)
+            question -> Signal(CONCEPT, 1)
             genericPhrase != null -> Signal(genericPhrase, 1)
             tokens.any { it in generic } -> Signal(tokens.first { it in generic }, 1)
             taggedSubject != null -> Signal(taggedSubject, 1)
@@ -224,9 +234,23 @@ internal object StudyTopicRecognizer {
         }
     }
 
+    private const val KNOWN_CHANNEL = 0
+    private const val MATH = "mathematical expression"
+    private const val CONCEPT = "concept explanation"
+
     private data class Signal(val evidence: String, val weight: Int)
 
-    fun recognize(title: String, caption: String, channel: String): Match {
+    // "Khan Academy Kids" and "Kurzgesagt – In a Nutshell" belong to the channel they start with.
+    private fun isKnownEducator(channel: Evidence): Boolean {
+        val key = channel.text.replace(" ", "")
+        return key in channels || (
+            channel.distractions.isEmpty() && channel.entertainmentWeight == 0 &&
+                channel.tokens.none { it in fanChannelWords } && longChannels.any(key::startsWith)
+            )
+    }
+
+    /** Evidence from known words and channels alone. */
+    internal fun matchVocabulary(title: String, caption: String, channel: String): Match {
         val primary = Evidence(title)
         primary.distraction()?.let { return Match.Distraction(it) }
         val signal = primary.signal
@@ -236,25 +260,122 @@ internal object StudyTopicRecognizer {
 
         val channelEvidence = Evidence(channel.take(100))
         val channelKey = channelEvidence.text.replace(" ", "")
-        val knownEducator = channelKey in channels
+        val knownEducator = isKnownEducator(channelEvidence)
         val channelWeight = when {
             knownEducator -> 0
-            channelKey in entertainmentChannels || channelEvidence.distractions.isNotEmpty() -> 2
+            channelKey in entertainmentChannels ||
+                (channelEvidence.distractions - StudyVocabulary.DUAL_MEANING_DISTRACTIONS).isNotEmpty() -> 2
             else -> channelEvidence.entertainmentWeight
         }
         val opposing = maxOf(primary.entertainmentWeight, channelWeight)
-        val hint = primary.entertainmentHint ?: "entertainment channel"
-        if (signal != null && signal.weight > opposing) return Match.Study(signal.evidence)
-        if (knownEducator && opposing < 2) return Match.Study("educational channel")
+        val hint = primary.entertainmentHint ?: ENTERTAINMENT_CHANNEL
+        if (signal != null && signal.weight > opposing) return Match.Study(signal.evidence, signal.weight)
+        if (knownEducator && opposing < 2) return Match.Study("educational channel", KNOWN_CHANNEL)
         if (opposing > 0) return Match.Distraction(hint)
 
-        extra?.signal?.let { if (it.weight > extra.entertainmentWeight) return Match.Study(it.evidence) }
+        extra?.signal?.let { if (it.weight > extra.entertainmentWeight) return Match.Study(it.evidence, 1, fromCaption = true) }
         val channelSubject = channelEvidence.subjects.isNotEmpty() || channelEvidence.contextualSubject != null
         val teachingChannel = channelEvidence.tokens.any { it in teachingWords }
-        if (channelSubject && teachingChannel) return Match.Study("teaching channel")
+        if (channelSubject && teachingChannel) return Match.Study("teaching channel", 1)
         primary.contextualSubject?.let {
-            if (teachingChannel || channelSubject || extra?.hasStudyTerm == true) return Match.Study(it)
+            if (teachingChannel || channelSubject || extra?.hasStudyTerm == true) return Match.Study(it, 1)
         }
         return Match.Unknown
     }
+
+    /**
+     * Known words say which subject a title touches; the model says whether the whole title reads
+     * like a lesson. Both have to agree, and the weaker the words, the surer the model must be.
+     */
+    fun recognize(title: String, caption: String, channel: String): Match =
+        recentTitles.getOrCheck(Triple(title, caption, channel)) { judge(title, caption, channel) }!!
+
+    /** "Polytechnic admission process 2026" is about studying, but nothing is taught in it. */
+    private fun isNotice(title: String): Boolean {
+        val text = Normalizer.normalize(title.take(500), Normalizer.Form.NFKC)
+        return notice.containsMatchIn(text) && !solvedPaper.containsMatchIn(text)
+    }
+
+    private val notice = Regex(
+        """\b(?:recruitment|hiring|vacanc(?:y|ies)|paper leak(?:ed|s)?|coming soon|coaching cent(?:er|re)s?|best coaching|""" +
+            """admission (?:process|going|opens?|update|notice|circular|form|date|requirements?)|""" +
+            """cut ?offs?|results? (?:out|published|date|announced|update|day)|date ?sheet|answer key out|final result|""" +
+            """exam (?:date|schedule|routine|postponed)|admit cards?|form fill ?up|job circular|seats? vacant|""" +
+            """salary|scholarships?|internships?|success story|giveaway|\d+% off)\b|""" +
+            """ফর(?:ম|্ম) ফিলাপ|রেজাল্ট|ফলাফল প্রকাশ|রুটিন প্রকাশ|নতুন রুটিন|নিয\u09BCোগ বিজ্ঞপ্তি|ভর্তি বিজ্ঞপ্তি|""" +
+            """ভর্তির আবেদন|সার্কুলার|কাট অফ|এডমিট কার্ড|প্রবেশপত্র|ছুটির তালিকা|বেতন কত|স্কলারশিপ|পরীক্ষা স্থগিত""",
+        RegexOption.IGNORE_CASE
+    )
+    private val solvedPaper = Regex(
+        """\b(?:question|paper|mcq|cq)s? (?:solution|solve|solved)|\bsolutions?\b|\blecture \d|সমাধান""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val recentTitles = RecentResults<Triple<String, String, String>, Match>()
+
+    private fun judge(title: String, caption: String, channel: String): Match {
+        val match = matchVocabulary(title, caption, channel)
+        val fromCaption = match is Match.Study && match.fromCaption
+        val titleScore = StudyTitleModel.score(if (fromCaption) caption else title, channel) ?: return match
+        if (isNotice(if (fromCaption) caption else title)) return Match.Distraction(NOTICE)
+        // Television and news channels also show a real lesson now and then.
+        val usual = StudyChannels.adjustment(channel)
+        val clearLesson = match is Match.Study && match.strength >= 2
+        val score = titleScore + if (usual < 0f && clearLesson) usual / 2 else usual
+        val length = words(title).split(' ').size
+        val needed = when (match) {
+            is Match.Study -> maxOf(scoreNeeded(match, length, channel), leastScore(match, length, channel))
+            // "Decoding the Decimal Dance: Rational Numbers" is a lesson in spite of one word. A
+            // channel known for entertainment, or a show named in full, is not overruled.
+            is Match.Distraction ->
+                if (length > SHORT_TITLE_WORDS && match.hint != ENTERTAINMENT_CHANNEL && match.hint !in shows) SURE_LESSON
+                else return match
+            // "Part two" says nothing yet; the description may.
+            else -> UNCLEAR_EXTRA +
+                if (length <= TINY_TITLE_WORDS + 1) 3.6f else if (length <= SHORT_TITLE_WORDS) 2.5f else 2f
+        }
+        return when {
+            match is Match.Study -> if (score > needed) match else Match.Unknown
+            score > needed -> Match.Study("lesson title", 1)
+            else -> match
+        }
+    }
+
+    /**
+     * Measured on thousands of titles from topics the model had never seen. A short title gives the
+     * model little to work with, so a clear subject word counts for more there.
+     */
+    private fun scoreNeeded(match: Match.Study, length: Int, channel: String): Float = when {
+        match.evidence == MATH -> Float.NEGATIVE_INFINITY
+        match.evidence in clearSubjects -> -4.5f
+        match.strength == KNOWN_CHANNEL || isKnownEducator(Evidence(channel.take(100))) -> -2f
+        match.strength >= 2 && length <= TINY_TITLE_WORDS -> -4.5f
+        match.evidence == PROJECT && length <= SHORT_TITLE_WORDS -> -4f
+        match.strength == 3 -> if (length <= SHORT_TITLE_WORDS) -3.3f else -1.5f
+        match.strength == 2 -> -1f
+        else -> 0f
+    }
+
+    /** "Physics teacher recruitment" has a subject word too, so words alone never let a title through. */
+    private fun leastScore(match: Match.Study, length: Int, channel: String): Float = when {
+        match.evidence == MATH || match.strength == KNOWN_CHANNEL ||
+            isKnownEducator(Evidence(channel.take(100))) -> Float.NEGATIVE_INFINITY
+        // Two or three words are too few for the model to judge by, and these phrases have one meaning.
+        match.strength >= 2 && (length <= TINY_TITLE_WORDS || match.evidence in clearSubjects) -> Float.NEGATIVE_INFINITY
+        match.strength >= 2 && length <= SHORT_TITLE_WORDS -> LEAST_WITH_SUBJECT_SHORT
+        match.strength >= 2 -> LEAST_WITH_SUBJECT
+        else -> LEAST_WITH_HINT
+    }
+
+    // Chosen on hand-labelled titles that no model was trained on.
+    private const val LEAST_WITH_SUBJECT = 1f
+    private const val LEAST_WITH_SUBJECT_SHORT = 0.2f
+    private const val LEAST_WITH_HINT = 1f
+    private const val SURE_LESSON = 2f
+    private const val UNCLEAR_EXTRA = 0f
+    private const val TINY_TITLE_WORDS = 3
+    private const val SHORT_TITLE_WORDS = 6
+    private const val ENTERTAINMENT_CHANNEL = "entertainment channel"
+    private const val PROJECT = "practical project"
+    private const val NOTICE = "exam or job notice"
 }

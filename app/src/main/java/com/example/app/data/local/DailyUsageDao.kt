@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.example.app.domain.model.IntMapCodec
+import com.example.app.domain.model.LongMapCodec
 import com.example.app.domain.model.SocialAppCatalog
 import kotlinx.coroutines.flow.Flow
 
@@ -70,7 +71,8 @@ interface DailyUsageDao {
         instagramTimeMs: Long,
         youtubeTimeMs: Long,
         tiktokTimeMs: Long,
-        nowMs: Long
+        nowMs: Long,
+        appUsageMs: Map<String, Long> = emptyMap()
     ): DailyUsageEntity {
         val current = getByDate(date) ?: DailyUsageEntity(date = date, lastUpdatedAt = nowMs)
         val nextTotal = maxOf(current.totalScreenTimeMs, totalScreenTimeMs)
@@ -78,6 +80,9 @@ interface DailyUsageDao {
         val nextIg = maxOf(current.instagramTimeMs, instagramTimeMs)
         val nextYt = maxOf(current.youtubeTimeMs, youtubeTimeMs)
         val nextTt = maxOf(current.tiktokTimeMs, tiktokTimeMs)
+        val recordedApps = current.appUsageMap()
+        val nextApps = recordedApps.toMutableMap()
+        appUsageMs.forEach { (pkg, ms) -> if (ms > (nextApps[pkg] ?: 0L)) nextApps[pkg] = ms }
         val recordedReels = current.perAppReelsMap()
         val filteredReels = recordedReels.filterKeys(SocialAppCatalog::isShortFormCapablePackage)
         val removedCount = recordedReels.entries.sumOf { (pkg, count) ->
@@ -88,6 +93,7 @@ interface DailyUsageDao {
             nextIg != current.instagramTimeMs ||
             nextYt != current.youtubeTimeMs ||
             nextTt != current.tiktokTimeMs ||
+            nextApps != recordedApps ||
             removedCount > 0L
         val updated = current.copy(
             totalScreenTimeMs = nextTotal,
@@ -95,6 +101,7 @@ interface DailyUsageDao {
             instagramTimeMs = nextIg,
             youtubeTimeMs = nextYt,
             tiktokTimeMs = nextTt,
+            appUsageMsJson = if (nextApps != recordedApps) LongMapCodec.encode(nextApps) else current.appUsageMsJson,
             dailyReelsCount = (current.dailyReelsCount - removedCount).coerceAtLeast(0L).toInt(),
             appReelsCountsJson = if (removedCount > 0L) IntMapCodec.encode(filteredReels) else current.appReelsCountsJson,
             lastUpdatedAt = if (metricsChanged || current.lastUpdatedAt == 0L) nowMs else current.lastUpdatedAt,

@@ -1,5 +1,6 @@
 package com.example.app.ui.onboarding
 
+import com.example.app.ui.components.CardSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,10 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.Icon
 import com.example.app.ui.components.ShieldGuardLogo
 import androidx.compose.material3.MaterialTheme
@@ -123,7 +124,7 @@ fun RoleSelectionScreen(
                 MinimalRoleCard(
                     title = "Parent Mode",
                     subtitle = "Manage limits, locks & live activity",
-                    icon = Icons.Rounded.AdminPanelSettings,
+                    icon = Icons.Outlined.AdminPanelSettings,
                     iconTint = IndigoSoft,
                     iconBg = ElectricIndigo.copy(alpha = 0.16f),
                     borderColor = IndigoSoft.copy(alpha = 0.35f),
@@ -135,7 +136,7 @@ fun RoleSelectionScreen(
                 MinimalRoleCard(
                     title = "Child Mode",
                     subtitle = "Pair with parent & activate protection",
-                    icon = Icons.Rounded.PhoneAndroid,
+                    icon = Icons.Outlined.PhoneAndroid,
                     iconTint = EmeraldSafe,
                     iconBg = EmeraldSafe.copy(alpha = 0.15f),
                     borderColor = SlateBorder,
@@ -149,7 +150,7 @@ fun RoleSelectionScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lock,
+                    imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
                     tint = TextMuted,
                     modifier = Modifier.size(14.dp)
@@ -174,15 +175,13 @@ private fun MinimalRoleCard(
     borderColor: Color,
     onClick: () -> Unit
 ) {
-    Surface(
+    CardSurface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
-        color = SlateCard,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, borderColor)
+        color = SlateCard
     ) {
         Row(
             modifier = Modifier
@@ -194,7 +193,7 @@ private fun MinimalRoleCard(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {

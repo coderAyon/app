@@ -89,3 +89,8 @@ class UsageDayAggregator(
         const val SAME_VISIT_GAP_MS = 3_000L
     }
 }
+
+/** Adds up the app usage of several days. */
+fun sumAppUsage(days: List<Map<String, Long>>): Map<String, Long> = buildMap {
+    days.forEach { day -> day.forEach { (pkg, ms) -> put(pkg, (this[pkg] ?: 0L) + ms) } }
+}

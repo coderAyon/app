@@ -1,5 +1,8 @@
 package com.example.app.ui.parent
 
+import androidx.compose.material.icons.outlined.NotificationsActive
+import com.example.app.domain.model.PrayerReminderSettings
+import com.example.app.ui.components.CardSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -36,24 +39,24 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.PublicOff
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.PublicOff
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -119,6 +122,7 @@ import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SwitchOffTrack
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
@@ -145,6 +149,8 @@ fun ControlsTab(
     onOpenParentTamperGuard: () -> Unit = {},
     onToggleHideChildApp: (Boolean) -> Unit = {},
     onOpenSchedules: () -> Unit,
+    onSavePrayerReminders: (PrayerReminderSettings) -> Unit = {},
+    isPersonal: Boolean = false,
     bottomContentPadding: Dp = 0.dp
 ) {
     val policy = child.policy
@@ -153,6 +159,7 @@ fun ControlsTab(
     var showCutSocialSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     var showCutSocialPicker by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     var showDoomscrollDialog by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
+    var showPrayerSheet by rememberSaveable(policy.childDeviceId) { mutableStateOf(false) }
     val safeBrowsingOn = policy.dnsFilterEnabled && policy.blockAdultDomains
     val enabledSchedules = policy.schedules.count { it.enabled }
 
@@ -182,7 +189,7 @@ fun ControlsTab(
             ControlToggleTile(
                 title = "Phone Lock",
                 subtitle = if (policy.isDeviceLocked) "Locked" else "Off",
-                icon = if (policy.isDeviceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                icon = if (policy.isDeviceLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                 checked = policy.isDeviceLocked,
                 activeColor = CrimsonAlert,
                 iconContainerBg = IndigoTintBg,
@@ -192,9 +199,6 @@ fun ControlsTab(
 
             val youtubeStudyActive = policy.isYoutubeStudyFilterActive()
             val browserStudyActive = policy.isBrowserStudyFilterActive()
-            val examActive = policy.isExamModeActive()
-            val examForcesYoutubeStudy = !policy.youtubeStudyModeEnabled && examActive
-            val examForcesBrowserStudy = !policy.browserStudyModeEnabled && examActive
             val pausedAppsLabel = if (policy.studyModeEnabled) {
                 if (policy.studyModeBlockedPackages.isNotEmpty()) {
                     "${appCountLabel(policy.studyModeBlockedPackages.size)} paused"
@@ -213,10 +217,6 @@ fun ControlsTab(
                 subtitle = when {
                     activeStudyTargets.isNotEmpty() && pausedAppsLabel.isNotEmpty() ->
                         "$activeStudyTargets · $pausedAppsLabel"
-                    (examForcesYoutubeStudy || examForcesBrowserStudy) &&
-                        !policy.youtubeStudyModeEnabled &&
-                        !policy.browserStudyModeEnabled ->
-                        "Exam Mode · $activeStudyTargets study only"
                     youtubeStudyActive && browserStudyActive ->
                         "YouTube + Browser · Study only"
                     youtubeStudyActive ->
@@ -230,7 +230,7 @@ fun ControlsTab(
                     else ->
                         "YouTube, Browser & app focus"
                 },
-                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                icon = Icons.AutoMirrored.Outlined.MenuBook,
                 checked = youtubeStudyActive || browserStudyActive || policy.studyModeEnabled,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
@@ -249,13 +249,6 @@ fun ControlsTab(
                         }
                         if (policy.studyModeEnabled) {
                             onToggleStudyMode(false, null)
-                        }
-                        if (!policy.youtubeStudyModeEnabled &&
-                            !policy.browserStudyModeEnabled &&
-                            !policy.studyModeEnabled &&
-                            examActive
-                        ) {
-                            showStudyModeSheet = true
                         }
                     }
                 }
@@ -279,7 +272,7 @@ fun ControlsTab(
                     else ->
                         "Paused"
                 },
-                icon = Icons.Rounded.PublicOff,
+                icon = Icons.Outlined.PublicOff,
                 checked = policy.cutAllSocialInternet,
                 activeColor = if (policy.cutAllSocialInternet && (!policy.protectionEnabled || !isVpnReady)) AmberWarn else ElectricIndigo,
                 iconContainerBg = if (policy.cutAllSocialInternet && (!policy.protectionEnabled || !isVpnReady)) AmberBg else IndigoTintBg,
@@ -321,7 +314,7 @@ fun ControlsTab(
                     !policy.protectionEnabled -> "Paused"
                     else -> "Break after ${policy.doomscrollReelsThreshold} Reels"
                 },
-                icon = Icons.Rounded.Speed,
+                icon = Icons.Outlined.Speed,
                 checked = policy.doomscrollGuardEnabled,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
@@ -332,66 +325,19 @@ fun ControlsTab(
                 }
             )
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = SlateCard,
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, SlateBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenSchedules)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(IndigoTintBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = ElectricIndigo,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Schedules",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = when {
-                                policy.prayerReminders.enabledMask != 0 -> "Prayer reminders on"
-                                enabledSchedules > 0 -> "$enabledSchedules active"
-                                else -> "Bedtime, focus & prayer"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            ControlNavTile(
+                title = "Prayer Reminder",
+                subtitle = prayerReminderSummary(policy.prayerReminders),
+                icon = Icons.Outlined.NotificationsActive,
+                onClick = { showPrayerSheet = true }
+            )
+
+            ControlNavTile(
+                title = "Schedules",
+                subtitle = if (enabledSchedules > 0) "$enabledSchedules active" else "Bedtime & study hours",
+                icon = Icons.Outlined.Schedule,
+                onClick = onOpenSchedules
+            )
         }
 
         Text(
@@ -406,7 +352,7 @@ fun ControlsTab(
             ControlToggleTile(
                 title = "Boot PIN Lock",
                 subtitle = if (policy.requirePinAfterBoot) "On restart" else "Off",
-                icon = Icons.Rounded.RestartAlt,
+                icon = Icons.Outlined.RestartAlt,
                 checked = policy.requirePinAfterBoot,
                 activeColor = ElectricIndigo,
                 iconContainerBg = IndigoTintBg,
@@ -417,7 +363,7 @@ fun ControlsTab(
             ControlToggleTile(
                 title = "Power Menu Lock",
                 subtitle = if (policy.blockPowerMenu) "PIN required" else "Off",
-                icon = Icons.Rounded.PowerSettingsNew,
+                icon = Icons.Outlined.PowerSettingsNew,
                 checked = policy.blockPowerMenu,
                 activeColor = AmberTrack,
                 iconContainerBg = AmberBg,
@@ -425,37 +371,71 @@ fun ControlsTab(
                 onCheckedChange = onToggleBlockPowerMenu
             )
 
+            val hideMode = policy.effectiveHideAppMode()
+            val isAppHidden = hideMode != HideAppMode.VISIBLE
+            ControlToggleTile(
+                title = when {
+                    isAppHidden -> "Restore ShieldGuard Icon"
+                    isPersonal -> "Hide My App"
+                    else -> "Hide Child App"
+                },
+                subtitle = when (hideMode) {
+                    HideAppMode.VISIBLE -> if (isPersonal) "App icon visible on this phone" else "App icon visible on child phone"
+                    HideAppMode.STEALTH_CALCULATOR -> "Hidden as Calculator decoy"
+                    HideAppMode.HIDDEN_NO_ICON -> if (isPersonal) "App icon hidden" else "Child app icon hidden"
+                },
+                icon = if (isAppHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                checked = isAppHidden,
+                activeColor = if (isAppHidden) EmeraldSafe else ElectricIndigo,
+                iconContainerBg = if (isAppHidden) EmeraldBg else IndigoTintBg,
+                iconTintOverride = if (isAppHidden) EmeraldText else ElectricIndigo,
+                onCheckedChange = onToggleHideChildApp
+            )
+
+            ControlToggleTile(
+                title = "Anti-Bypass Guard",
+                subtitle = when {
+                    !policy.antiBypassGuardEnabled -> "Off"
+                    !policy.protectionEnabled -> "Paused"
+                    else -> "Blocks VPN, Proxy & Cloner bypasses"
+                },
+                icon = Icons.Outlined.Security,
+                checked = policy.antiBypassGuardEnabled,
+                activeColor = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldSafe,
+                iconContainerBg = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberBg else EmeraldBg,
+                iconTintOverride = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldText,
+                onCheckedChange = onToggleAntiBypassGuard
+            )
+
             val guardBadgeBg = if (isParentTamperGuardReady) EmeraldBg else AmberBg
             val guardTint = if (isParentTamperGuardReady) EmeraldText else AmberWarn
-            Surface(
-                shape = RoundedCornerShape(18.dp),
+            CardSurface(
+                shape = RoundedCornerShape(22.dp),
                 color = SlateCard,
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .clickable(onClick = onOpenParentTamperGuard)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(15.dp))
                             .background(guardBadgeBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
+                            imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
                             tint = guardTint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -490,41 +470,18 @@ fun ControlsTab(
                     }
                 }
             }
-
-            val hideMode = policy.effectiveHideAppMode()
-            val isAppHidden = hideMode != HideAppMode.VISIBLE
-            ControlToggleTile(
-                title = if (isAppHidden) "Restore ShieldGuard Icon" else "Hide Child App",
-                subtitle = when (hideMode) {
-                    HideAppMode.VISIBLE -> "App icon visible on child phone"
-                    HideAppMode.STEALTH_CALCULATOR -> "Hidden as Calculator decoy"
-                    HideAppMode.HIDDEN_NO_ICON -> "Child app icon hidden"
-                },
-                icon = if (isAppHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                checked = isAppHidden,
-                activeColor = if (isAppHidden) EmeraldSafe else ElectricIndigo,
-                iconContainerBg = if (isAppHidden) EmeraldBg else IndigoTintBg,
-                iconTintOverride = if (isAppHidden) EmeraldText else ElectricIndigo,
-                onCheckedChange = onToggleHideChildApp
-            )
-
-            ControlToggleTile(
-                title = "Anti-Bypass Guard",
-                subtitle = when {
-                    !policy.antiBypassGuardEnabled -> "Off"
-                    !policy.protectionEnabled -> "Paused"
-                    else -> "Blocks VPN, Proxy & Cloner bypasses"
-                },
-                icon = Icons.Rounded.Security,
-                checked = policy.antiBypassGuardEnabled,
-                activeColor = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldSafe,
-                iconContainerBg = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberBg else EmeraldBg,
-                iconTintOverride = if (policy.antiBypassGuardEnabled && !policy.protectionEnabled) AmberWarn else EmeraldText,
-                onCheckedChange = onToggleAntiBypassGuard
-            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+    }
+
+    if (showPrayerSheet) {
+        PrayerReminderSheet(
+            childDeviceId = policy.childDeviceId,
+            settings = policy.prayerReminders,
+            onSave = onSavePrayerReminders,
+            onDismiss = { showPrayerSheet = false }
+        )
     }
 
     if (showDoomscrollDialog) {
@@ -600,7 +557,7 @@ fun ControlsTab(
                 else ->
                     "Choose specific social or browser apps to block internet access"
             },
-            icon = Icons.Rounded.PublicOff,
+            icon = Icons.Outlined.PublicOff,
             isCurrentlyEnabled = policy.cutAllSocialInternet,
             selectedCount = policy.cutSocialInternetPackages.size,
             startLabel = "Cut Internet",
@@ -647,6 +604,32 @@ fun ControlsTab(
 }
 
 @Composable
+private fun ControlNavTile(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    CardSurface(
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(15.dp)).background(IndigoTintBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = ElectricIndigo, modifier = Modifier.size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
 private fun DoomscrollLimitDialog(
     initialLimit: Int,
     isEnabled: Boolean,
@@ -662,7 +645,7 @@ private fun DoomscrollLimitDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SlateCard,
-        icon = { Icon(Icons.Rounded.Speed, contentDescription = null, tint = ElectricIndigo) },
+        icon = { Icon(Icons.Outlined.Speed, contentDescription = null, tint = ElectricIndigo) },
         title = { Text("Doomscroll Guard") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -732,27 +715,25 @@ private fun ControlToggleTile(
         animationSpec = tween(220),
         label = "controlTileBg"
     )
-    Surface(
-        shape = RoundedCornerShape(18.dp),
+    CardSurface(
+        shape = RoundedCornerShape(22.dp),
         color = SlateCard,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, SlateBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable { onRowClick?.invoke() ?: onCheckedChange(!checked) }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(15.dp))
                     .background(iconBoxBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -760,7 +741,7 @@ private fun ControlToggleTile(
                     imageVector = icon,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
@@ -783,14 +764,14 @@ private fun ControlToggleTile(
             }
 
             Switch(
+                thumbContent = {},
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                modifier = Modifier.scale(0.9f),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
                     checkedTrackColor = activeColor,
                     uncheckedThumbColor = Color.White,
-                    uncheckedTrackColor = SlateBorder,
+                    uncheckedTrackColor = SwitchOffTrack,
                     uncheckedBorderColor = Color.Transparent
                 )
             )
@@ -814,8 +795,6 @@ private fun StudyModeSheet(
     val scope = rememberCoroutineScope()
     val youtubeEffectiveOn = policy.isYoutubeStudyFilterActive()
     val browserEffectiveOn = policy.isBrowserStudyFilterActive()
-    val examForcedYoutube = !policy.youtubeStudyModeEnabled && policy.isExamModeActive()
-    val examForcedBrowser = !policy.browserStudyModeEnabled && policy.isExamModeActive()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -867,12 +846,10 @@ private fun StudyModeSheet(
                 StudyFilterSourceCard(
                     title = "YouTube",
                     subtitle = when {
-                        examForcedYoutube -> "Active via Exam Mode"
                         youtubeEffectiveOn -> "Study videos only"
                         else -> "Tap to filter content"
                     },
                     checked = youtubeEffectiveOn,
-                    enabled = !examForcedYoutube,
                     onClick = { onToggleYoutubeStudy(!policy.youtubeStudyModeEnabled) },
                     onCheckedChange = onToggleYoutubeStudy,
                     modifier = Modifier.weight(1f),
@@ -888,12 +865,10 @@ private fun StudyModeSheet(
                 StudyFilterSourceCard(
                     title = "Browser",
                     subtitle = when {
-                        examForcedBrowser -> "Active via Exam Mode"
                         browserEffectiveOn -> "Study sites only"
                         else -> "Tap to filter web"
                     },
                     checked = browserEffectiveOn,
-                    enabled = !examForcedBrowser,
                     onClick = { onToggleBrowserStudy(!policy.browserStudyModeEnabled) },
                     onCheckedChange = onToggleBrowserStudy,
                     modifier = Modifier.weight(1f),
@@ -901,12 +876,12 @@ private fun StudyModeSheet(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (browserEffectiveOn) ElectricIndigo.copy(alpha = 0.14f) else SlateCard),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Language,
+                                imageVector = Icons.Outlined.Language,
                                 contentDescription = "Browser Study Filter",
                                 tint = ElectricIndigo,
                                 modifier = Modifier.size(24.dp)
@@ -919,7 +894,7 @@ private fun StudyModeSheet(
             HorizontalDivider(color = SlateBorder)
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = SlateCard,
                 border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -934,12 +909,12 @@ private fun StudyModeSheet(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(13.dp))
                             .background(IndigoTintBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            imageVector = Icons.AutoMirrored.Outlined.MenuBook,
                             contentDescription = null,
                             tint = ElectricIndigo,
                             modifier = Modifier.size(18.dp)
@@ -980,7 +955,7 @@ private fun StudyModeSheet(
                     }
                     OutlinedButton(
                         onClick = onOpenAppLockPicker,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, SlateBorder),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -1002,14 +977,13 @@ private fun StudyFilterSourceCard(
     title: String,
     subtitle: String,
     checked: Boolean,
-    enabled: Boolean,
     onClick: () -> Unit,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     iconContent: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = if (checked) IndigoTintBg else SlateCardElevated,
         border = BorderStroke(
             width = if (checked) 1.5.dp else 1.dp,
@@ -1017,8 +991,8 @@ private fun StudyFilterSourceCard(
         ),
         modifier = modifier
             .height(114.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -1033,15 +1007,14 @@ private fun StudyFilterSourceCard(
             ) {
                 iconContent()
                 Switch(
+                    thumbContent = {},
                     checked = checked,
-                    enabled = enabled,
                     onCheckedChange = onCheckedChange,
-                    modifier = Modifier.scale(0.84f),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = ElectricIndigo,
                         uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = SlateBorder,
+                        uncheckedTrackColor = SwitchOffTrack,
                         uncheckedBorderColor = Color.Transparent
                     )
                 )
@@ -1161,7 +1134,7 @@ private fun ModeOverviewSheet(
             if (onStartSaved != null) {
                 PrimaryButton(
                     onClick = onStartSaved,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1170,7 +1143,7 @@ private fun ModeOverviewSheet(
                 }
                 OutlinedButton(
                     onClick = onOpenPicker,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1187,7 +1160,7 @@ private fun ModeOverviewSheet(
             } else {
                 PrimaryButton(
                     onClick = onOpenPicker,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1207,7 +1180,7 @@ private fun ModeOverviewSheet(
             if (isCurrentlyEnabled) {
                 OutlinedButton(
                     onClick = onTurnOff,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1314,7 +1287,7 @@ internal fun AppSelectionGridDialog(
                 .widthIn(max = 420.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1351,7 +1324,7 @@ internal fun AppSelectionGridDialog(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MidnightSlate,
                         unfocusedContainerColor = MidnightSlate,
@@ -1424,7 +1397,7 @@ internal fun AppSelectionGridDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .toggleable(value = isChecked, role = Role.Checkbox) { checked ->
                                         selectedPackages = if (checked) {
                                             selectedPackages + app.packageName

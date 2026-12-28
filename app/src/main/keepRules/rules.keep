@@ -10,3 +10,6 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# Called from src/main/cpp/study_math.cpp by name.
+-keep class com.example.app.domain.model.StudyMath { native <methods>; }

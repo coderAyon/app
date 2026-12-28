@@ -83,6 +83,7 @@ data class ParentUiState(
     val isGeneratingPairCode: Boolean = false,
     val pairingError: String? = null,
     val showPairSheet: Boolean = false,
+    val justPairedChildId: String? = null,
     val showProfileSheet: Boolean = false,
     val showAlertsSheet: Boolean = false,
     val showSchedulesSheet: Boolean = false,
@@ -305,6 +306,9 @@ class ParentViewModel(
         if (cid.isBlank()) flowOf(emptyList()) else firebaseRepository.observeSevenDayLogs(cid)
     }.onStart { emit(emptyList()) }
 
+    suspend fun loadHistory(childDeviceId: String, days: Int): List<DailyLogPoint>? =
+        firebaseRepository.loadDailyLogs(childDeviceId, days)
+
     private val pairAutoCloseFlow: Flow<List<ChildDeviceDashboardState>> = _localState
         .map { it.showPairSheet }
         .distinctUntilChanged()
@@ -461,7 +465,7 @@ class ParentViewModel(
                         showPairSheet = false,
                         pairingSession = null,
                         relinkTargetDevice = null,
-                        statusBanner = "${newlyPaired.policy.deviceName} paired!"
+                        justPairedChildId = newlyPaired.policy.childDeviceId
                     )
                 }
             }
@@ -1368,7 +1372,10 @@ class ParentViewModel(
         val child = uiState.value.selectedChild ?: return
         val policy = child.policy
         viewModelScope.launch {
-            firebaseRepository.setCutAllSocialInternet(child.policy.childDeviceId, enabled, selectedPackages)
+            firebaseRepository.setCutAllSocialInternet(
+                child.policy.childDeviceId, enabled, selectedPackages,
+                keepSafeBrowsingOff = !policy.dnsFilterEnabled
+            )
                 .onSuccess {
                     if (!enabled &&
                         !policy.blockAdultDomains &&
@@ -1804,14 +1811,6 @@ class ParentViewModel(
         }
     }
 
-    fun setExamMode(enabled: Boolean, examDateMs: Long) {
-        val child = uiState.value.selectedChild ?: return
-        viewModelScope.launch {
-            firebaseRepository.setExamMode(child.policy.childDeviceId, enabled, examDateMs)
-                .onFailure { showBanner(it.localizedMessage ?: "Failed to update Exam Mode") }
-        }
-    }
-
     fun saveSchedules(schedules: List<ScheduleRule>, prayerReminders: PrayerReminderSettings) {
         val child = uiState.value.selectedChild ?: return
         viewModelScope.launch {
@@ -1903,6 +1902,10 @@ class ParentViewModel(
             firebaseRepository.updateBlockedDomain(child.policy.childDeviceId, domain, add = false)
                 .onFailure { showBanner(it.localizedMessage ?: "Failed to remove domain") }
         }
+    }
+
+    fun onPairedDeviceShown() {
+        _localState.update { it.copy(justPairedChildId = null) }
     }
 
     fun dismissBanner() {

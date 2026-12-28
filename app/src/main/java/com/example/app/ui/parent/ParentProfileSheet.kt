@@ -19,8 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LockReset
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
@@ -152,7 +152,7 @@ fun ParentProfileSheet(
                         )
                     },
                     enabled = !isProcessingPhoto && !isSaving,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     if (isProcessingPhoto) {
                         CircularProgressIndicator(
@@ -176,7 +176,7 @@ fun ParentProfileSheet(
                         enabled = !isSaving
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = null,
                             tint = CrimsonAlert,
                             modifier = Modifier.size(18.dp)
@@ -221,7 +221,7 @@ fun ParentProfileSheet(
             PrimaryButton(
                 onClick = { onSave(nickname, avatarBase64) },
                 enabled = !isSaving && !isProcessingPhoto,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -242,14 +242,14 @@ fun ParentProfileSheet(
             OutlinedButton(
                 onClick = onOpenResetPin,
                 enabled = !isSaving && !isProcessingPhoto,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.LockReset,
+                    imageVector = Icons.Outlined.LockReset,
                     contentDescription = null,
                     tint = ElectricIndigo,
                     modifier = Modifier.size(18.dp)

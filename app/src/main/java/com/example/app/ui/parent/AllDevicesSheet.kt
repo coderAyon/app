@@ -23,10 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -152,7 +152,7 @@ fun AllDevicesSheet(
 
             if (devices.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -165,7 +165,7 @@ fun AllDevicesSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Smartphone,
+                            imageVector = Icons.Outlined.Smartphone,
                             contentDescription = null,
                             tint = IndigoSoft,
                             modifier = Modifier.size(36.dp)
@@ -204,10 +204,10 @@ fun AllDevicesSheet(
                                     device = device,
                                     isSelected = device.policy.childDeviceId == selectedChildId,
                                     onSelect = {
-                                        // Clear the sheet away first so the switch animation is visible.
+                                        // The connecting screen starts at once, behind the sheet as it slides away.
+                                        onSelectChild(device.policy.childDeviceId)
                                         scope.launch {
                                             sheetState.hide()
-                                            onSelectChild(device.policy.childDeviceId)
                                             onDismiss()
                                         }
                                     },
@@ -231,7 +231,7 @@ fun AllDevicesSheet(
                     onDismiss()
                     onAddDevice()
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 contentPadding = PaddingValues(vertical = 13.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -264,11 +264,11 @@ private fun DeviceGridTile(
     val borderWidth = if (isSelected) 1.6.dp else 1.dp
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MidnightSlate,
         border = BorderStroke(borderWidth, borderColor),
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onSelect)
     ) {
         Column(
@@ -376,7 +376,7 @@ fun CatalogDeviceCard(
         .joinToString(" • ")
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MidnightSlate,
         border = BorderStroke(1.dp, SlateBorder),
         modifier = modifier
@@ -427,7 +427,7 @@ fun CatalogDeviceCard(
             }
             PrimaryButton(
                 onClick = onRelink,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(13.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.height(34.dp)
             ) {
@@ -449,7 +449,7 @@ fun CatalogDeviceCard(
                 modifier = Modifier.size(32.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    imageVector = Icons.Outlined.DeleteOutline,
                     contentDescription = "Remove from catalog",
                     tint = CrimsonAlert,
                     modifier = Modifier.size(18.dp)

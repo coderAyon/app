@@ -9,14 +9,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.example.app.ui.theme.ElectricIndigo
 
-private val ButtonFill = Brush.verticalGradient(listOf(Color(0xFF6672FF), Color(0xFF4149E0)))
-private val ButtonFillOff = Brush.verticalGradient(listOf(Color(0xFFDDE1F0), Color(0xFFDDE1F0)))
+private val ButtonFill = SolidColor(ElectricIndigo)
+private val ButtonFillOff = SolidColor(Color(0xFFDDE1F0))
 
 /** The app's main action: a blue button that always has a white label. */
 @Composable
@@ -24,7 +24,7 @@ fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -39,7 +39,7 @@ fun PrimaryButton(
             containerColor = Color.Transparent,
             contentColor = Color.White,
             disabledContainerColor = Color.Transparent,
-            disabledContentColor = Color(0xFF6B7280)
+            disabledContentColor = Color(0xFF555E75)
         ),
         contentPadding = contentPadding,
         content = content

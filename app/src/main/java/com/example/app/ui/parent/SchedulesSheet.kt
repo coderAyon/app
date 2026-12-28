@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.components.appSwitchColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,11 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +74,7 @@ import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SwitchOffTrack
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextPrimary
@@ -88,20 +90,11 @@ private val ScheduleListSaver = Saver<List<ScheduleRule>, String>(
 @Composable
 fun SchedulesSheet(
     schedules: List<ScheduleRule>,
-    prayerReminders: PrayerReminderSettings,
-    onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
+    onSaveSchedules: (List<ScheduleRule>) -> Unit,
     onDismiss: () -> Unit,
-    childDeviceId: String = "",
-    examModeEnabled: Boolean = false,
-    examDateMs: Long = 0L,
-    onSaveExamMode: ((Boolean, Long) -> Unit)? = null
+    childDeviceId: String = ""
 ) {
     var draftRules by rememberSaveable(childDeviceId, stateSaver = ScheduleListSaver) { mutableStateOf(schedules) }
-    var draftPrayerReminders by rememberSaveable(childDeviceId, stateSaver = PrayerSettingsSaver) {
-        mutableStateOf(prayerReminders)
-    }
-    var draftExamEnabled by rememberSaveable(childDeviceId) { mutableStateOf(examModeEnabled) }
-    var draftExamDateMs by rememberSaveable(childDeviceId) { mutableStateOf(examDateMs) }
     var editingIndex by rememberSaveable(childDeviceId) { mutableIntStateOf(-1) }
     var editingIsStart by rememberSaveable(childDeviceId) { mutableStateOf(true) }
     var showAddSchedulePicker by remember { mutableStateOf(false) }
@@ -134,7 +127,7 @@ fun SchedulesSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Bedtime, focus and reminders",
+                        text = "Bedtime and study hours",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -155,76 +148,6 @@ fun SchedulesSheet(
                 modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                PrayerReminderCard(draftPrayerReminders) { draftPrayerReminders = it }
-
-                if (onSaveExamMode != null) {
-                    val nowMs = System.currentTimeMillis()
-                    val daysLeft = if (draftExamEnabled && draftExamDateMs > 0L) {
-                        ((draftExamDateMs - nowMs).coerceAtLeast(0L) + 86_400_000L - 1L).div(86_400_000L).toInt()
-                    } else null
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SlateCard,
-                        border = BorderStroke(1.dp, if (draftExamEnabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = IndigoTintBg) {
-                                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.School, null, tint = ElectricIndigo, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("Exam Mode", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text(
-                                        when {
-                                            draftExamEnabled && daysLeft != null -> "$daysLeft days left · YouTube Study Filter ON"
-                                            draftExamEnabled -> "Active · Tightens Reels & enables Study Filter"
-                                            else -> "Progressive Reels taper & YouTube Study Filter"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                Switch(
-                                    checked = draftExamEnabled,
-                                    onCheckedChange = { enabled ->
-                                        draftExamEnabled = enabled
-                                        if (enabled && draftExamDateMs <= nowMs) {
-                                            draftExamDateMs = nowMs + 14L * 86_400_000L
-                                        }
-                                    }
-                                )
-                            }
-                            if (draftExamEnabled) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(7, 14, 30).forEach { days ->
-                                        val selected = daysLeft != null && kotlin.math.abs(daysLeft - days) <= 1
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = { draftExamDateMs = nowMs + days * 86_400_000L },
-                                            label = { Text("In ${days}d") }
-                                        )
-                                    }
-                                }
-                                Text(
-                                    "Reels limit scales to 75% (≤14d), 50% (≤7d), and 25% (≤3d) without changing your saved base limit.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
                 draftRules.forEachIndexed { index, rule ->
                     val isBedtime = rule.type == ScheduleType.BEDTIME_LOCK
                     val iconBg = if (isBedtime) IndigoTintBg else AmberBg
@@ -232,9 +155,8 @@ fun SchedulesSheet(
                     val isCustomExtra = rule.id != "bedtime_default" && rule.id != "study_default"
 
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = SlateCard,
-                        shadowElevation = 2.dp,
                         border = BorderStroke(
                             1.dp,
                             if (rule.enabled) ElectricIndigo.copy(alpha = 0.45f) else SlateBorder
@@ -260,7 +182,7 @@ fun SchedulesSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (isBedtime) Icons.Rounded.Bedtime else Icons.AutoMirrored.Rounded.MenuBook,
+                                            imageVector = if (isBedtime) Icons.Outlined.Bedtime else Icons.AutoMirrored.Outlined.MenuBook,
                                             contentDescription = null,
                                             tint = if (rule.enabled) iconTint else TextSecondary,
                                             modifier = Modifier.size(20.dp)
@@ -289,7 +211,7 @@ fun SchedulesSheet(
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            imageVector = Icons.Outlined.DeleteOutline,
                                             contentDescription = "Delete schedule",
                                             tint = CrimsonAlert,
                                             modifier = Modifier.size(18.dp)
@@ -298,18 +220,18 @@ fun SchedulesSheet(
                                 }
 
                                 Switch(
+                                    thumbContent = {},
                                     checked = rule.enabled,
                                     onCheckedChange = { enabled ->
                                         draftRules = draftRules.toMutableList().apply {
                                             this[index] = rule.copy(enabled = enabled)
                                         }
                                     },
-                                    modifier = Modifier.scale(0.9f),
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.White,
                                         checkedTrackColor = ElectricIndigo,
                                         uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = SlateBorder,
+                                        uncheckedTrackColor = SwitchOffTrack,
                                         uncheckedBorderColor = Color.Transparent
                                     )
                                 )
@@ -326,7 +248,7 @@ fun SchedulesSheet(
                                         editingIndex = index
                                         editingIsStart = true
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, SlateBorder),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -340,7 +262,7 @@ fun SchedulesSheet(
                                         editingIndex = index
                                         editingIsStart = false
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, SlateBorder),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -366,7 +288,7 @@ fun SchedulesSheet(
                 if (draftRules.size < 6) {
                     OutlinedButton(
                         onClick = { showAddSchedulePicker = true },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -400,19 +322,10 @@ fun SchedulesSheet(
             PrimaryButton(
                 enabled = !hasSameTimeConflict,
                 onClick = {
-                    onSaveSchedules(draftRules, draftPrayerReminders)
-                    if (shouldPersistExamModeChange(
-                            draftEnabled = draftExamEnabled,
-                            draftDateMs = draftExamDateMs,
-                            savedEnabled = examModeEnabled,
-                            savedDateMs = examDateMs
-                        )
-                    ) {
-                        onSaveExamMode?.invoke(draftExamEnabled, draftExamDateMs)
-                    }
+                    onSaveSchedules(draftRules)
                     onDismiss()
                 },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -430,12 +343,12 @@ fun SchedulesSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MidnightSlate,
                         border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 showAddSchedulePicker = false
                                 val n = draftRules.count { it.type == ScheduleType.BEDTIME_LOCK } + 1
@@ -456,7 +369,7 @@ fun SchedulesSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = ElectricIndigo)
+                            Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = ElectricIndigo)
                             Column {
                                 Text("Bedtime Lock", fontWeight = FontWeight.Bold, color = TextPrimary)
                                 Text("Locks the phone on schedule", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -464,12 +377,12 @@ fun SchedulesSheet(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MidnightSlate,
                         border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 showAddSchedulePicker = false
                                 val n = draftRules.count { it.type == ScheduleType.STUDY_MODE } + 1
@@ -490,7 +403,7 @@ fun SchedulesSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AmberWarn)
+                            Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, tint = AmberWarn)
                             Column {
                                 Text("Focus Time", fontWeight = FontWeight.Bold, color = TextPrimary)
                                 Text("Pauses distracting apps automatically", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -570,10 +483,3 @@ fun SchedulesSheet(
         )
     }
 }
-
-internal fun shouldPersistExamModeChange(
-    draftEnabled: Boolean,
-    draftDateMs: Long,
-    savedEnabled: Boolean,
-    savedDateMs: Long
-): Boolean = draftEnabled != savedEnabled || (draftEnabled && draftDateMs != savedDateMs)

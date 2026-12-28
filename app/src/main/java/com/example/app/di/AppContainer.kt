@@ -6,6 +6,7 @@ import com.example.app.data.local.GuardianDatabase
 import com.example.app.data.remote.FirebasePresenceManager
 import com.example.app.data.remote.FirebaseRepository
 import com.example.app.data.remote.NetworkUsageCollector
+import com.example.app.data.remote.ReelsRulesLoader
 import com.example.app.data.remote.UsageStatsCollector
 import com.example.app.service.monitor.ChildUnlinkManager
 import com.example.app.service.monitor.OverlayLockManager
@@ -26,6 +27,8 @@ class AppContainer(context: Context) {
     val networkUsageCollector: NetworkUsageCollector by lazy {
         NetworkUsageCollector(appContext, usageStatsCollector)
     }
+
+    val reelsRulesLoader: ReelsRulesLoader by lazy { ReelsRulesLoader() }
 
     val presenceManager: FirebasePresenceManager by lazy { FirebasePresenceManager() }
 

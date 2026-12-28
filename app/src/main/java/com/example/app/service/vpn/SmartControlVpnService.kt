@@ -18,12 +18,15 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import androidx.annotation.RequiresApi
 import com.example.app.GuardianApplication
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.BlockedDomainsCatalog
 import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.service.accessibility.BrowserGuardDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -66,6 +70,10 @@ class SmartControlVpnService : VpnService() {
 
     @Volatile
     private var currentBlockedDomains: Set<String> = emptySet()
+
+    /** Browsers whose traffic is relayed while other apps have no internet; empty in the other modes. */
+    @Volatile
+    private var currentRelayedPackages: Set<String> = emptySet()
 
     @Volatile
     private var currentBlockAdultHeuristics: Boolean = true
@@ -210,8 +218,9 @@ class SmartControlVpnService : VpnService() {
         requestedPackages: Set<String>,
         requestedDomains: Set<String>,
         blockAdultHeuristics: Boolean,
-        generation: Long
-    ) = synchronized(tunWriteLock) {
+        generation: Long,
+        repairAttempt: Int = 0
+    ): Unit = synchronized(tunWriteLock) {
         // A stop invalidates work queued by an earlier bind or service restart.
         if (generation != vpnBindGeneration) return
         val app = application as? GuardianApplication
@@ -225,10 +234,21 @@ class SmartControlVpnService : VpnService() {
             return
         }
         val installedPackages = filterInstalledPackages(requestedPackages)
-        val effectiveDomains = if (installedPackages.isNotEmpty()) emptySet() else requestedDomains
+        // One VPN has to do both jobs. Blocked apps lose their internet and browsers keep a filtered one.
+        // Older Android versions cannot tell which app sent a packet, so there the app block comes first.
+        val relayedPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            installedPackages.isNotEmpty() && requestedDomains.isNotEmpty()
+        ) {
+            installedBrowsers() - installedPackages
+        } else {
+            emptySet()
+        }
+        val effectiveDomains = if (installedPackages.isNotEmpty() && relayedPackages.isEmpty()) emptySet() else requestedDomains
         val effectiveHeuristics = blockAdultHeuristics
 
-        if (installedPackages == currentBlockedPackages &&
+        if (repairAttempt == 0 &&
+            installedPackages == currentBlockedPackages &&
+            relayedPackages == currentRelayedPackages &&
             effectiveDomains == currentBlockedDomains &&
             effectiveHeuristics == currentBlockAdultHeuristics &&
             vpnInterface != null
@@ -242,9 +262,14 @@ class SmartControlVpnService : VpnService() {
             return
         }
 
+        // The old interface has to exist until the new one is up. Otherwise both get the name tun0, and
+        // when Android 11 cleans up the old network it also switches the new interface off.
+        val previous = runCatching { vpnInterface?.dup() }.getOrNull()
         tearDownInterfaceOnlyLocked()
 
-        if (installedPackages.isNotEmpty()) {
+        if (relayedPackages.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startBlockAndFilterModeLocked(installedPackages, relayedPackages, effectiveDomains, blockAdultHeuristics)
+        } else if (installedPackages.isNotEmpty()) {
             startPerAppSinkholeModeLocked(installedPackages, blockAdultHeuristics)
         } else if (effectiveDomains.isNotEmpty()) {
             startDnsShieldModeLocked(effectiveDomains, blockAdultHeuristics)
@@ -252,7 +277,27 @@ class SmartControlVpnService : VpnService() {
             stopVpnTunnelLocked()
             stopSelf()
         }
+        runCatching { previous?.close() }
+
+        val tun = vpnInterface
+        if (tun != null && repairAttempt < MAX_TUNNEL_REPAIRS) {
+            serviceScope.launch(vpnDispatcher) {
+                delay(TUNNEL_CHECK_DELAY_MS)
+                if (vpnInterface === tun && !isTunnelUp()) {
+                    establishOrRebuildTunnelLocked(
+                        requestedPackages, requestedDomains, blockAdultHeuristics, generation, repairAttempt + 1
+                    )
+                }
+            }
+        }
     }
+
+    /** False when Android switched the interface off although the VPN still counts as connected. */
+    private fun isTunnelUp(): Boolean = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().asSequence()
+            .filter { nic -> nic.inetAddresses.asSequence().any { it.hostAddress == VIRTUAL_CLIENT_IP } }
+            .any { it.isUp }
+    }.getOrDefault(true)
 
     private fun filterInstalledPackages(requestedPackages: Set<String>): Set<String> {
         if (requestedPackages.isEmpty()) return emptySet()
@@ -263,6 +308,71 @@ class SmartControlVpnService : VpnService() {
             runCatching { pm.getPackageInfo(pkg, 0) }.onSuccess { result.add(pkg) }
         }
         return result
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedBrowsers(): Set<String> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching { packageManager.queryIntentActivities(launcher, 0) }.getOrDefault(emptyList())
+            .mapNotNull { it.activityInfo?.packageName }
+            .filterTo(LinkedHashSet()) { it != packageName && BrowserGuardDetector.isBrowserOrSearchPackage(it) }
+    }
+
+    /**
+     * Holds the blocked apps and the browsers in one tunnel: packets of blocked apps are dropped, browsers get
+     * filtered DNS and a relayed connection. All other apps stay outside the tunnel and keep their full speed.
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun startBlockAndFilterModeLocked(
+        blockedPackages: Set<String>,
+        relayedPackages: Set<String>,
+        requestedDomains: Set<String>,
+        blockAdultHeuristics: Boolean
+    ) {
+        val builder = Builder()
+            .setSession("ShieldGuard Firewall & Web Shield")
+            .setMtu(TunRelay.MTU)
+            .addAddress("10.111.222.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer(VIRTUAL_DNS_IP)
+            .setMetered(false)
+        runCatching {
+            builder.addAddress(VIRTUAL_IPV6_CLIENT, 64)
+            builder.addRoute("::", 0)
+        }
+        fun allow(packages: Set<String>) = packages.filterTo(LinkedHashSet()) { pkg ->
+            runCatching { builder.addAllowedApplication(pkg) }.isSuccess
+        }
+        val blocked = allow(blockedPackages)
+        val relayed = allow(relayedPackages)
+        fun uidsOf(packages: Set<String>) = packages.mapNotNullTo(HashSet()) { pkg ->
+            runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
+        }
+        val blockedUids = uidsOf(blocked)
+        val relayedUids = uidsOf(relayed) - blockedUids
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val tun = if (blocked.isEmpty() || relayedUids.isEmpty() || connectivity == null) {
+            null
+        } else {
+            runCatching { builder.establish() }.getOrNull()
+        }
+        if (tun == null || connectivity == null) {
+            startPerAppSinkholeModeLocked(blockedPackages, blockAdultHeuristics)
+            return
+        }
+        val blockedAppDomains = blocked.flatMapTo(HashSet()) { BlockedDomainsCatalog.domainsForPackage(it) }
+        startFilterLoopLocked(tun, blocked, relayed, requestedDomains, blockAdultHeuristics, blockedAppDomains) { write ->
+            TunRelay(
+                writePacket = write,
+                // An unknown sender may be a blocked app, so only a confirmed browser gets through.
+                accessFor = { protocol, app, remote ->
+                    val uid = runCatching { connectivity.getConnectionOwnerUid(protocol, app, remote) }.getOrDefault(-1)
+                    if (uid in relayedUids) RelayAccess.ALLOW else RelayAccess.DROP
+                },
+                protectTcp = { protect(it) },
+                protectUdp = { protect(it) }
+            )
+        }
     }
 
     private fun startPerAppSinkholeModeLocked(
@@ -308,6 +418,7 @@ class SmartControlVpnService : VpnService() {
 
         vpnInterface = tun
         currentBlockedPackages = effectiveSet
+        currentRelayedPackages = emptySet()
         currentBlockedDomains = emptySet()
         currentBlockAdultHeuristics = blockAdultHeuristics
         _blockedPackagesFlow.value = effectiveSet
@@ -361,7 +472,19 @@ class SmartControlVpnService : VpnService() {
             stopSelf()
             return
         }
+        startFilterLoopLocked(tun, emptySet(), emptySet(), requestedDomains, blockAdultHeuristics)
+    }
 
+    /** Answers DNS from the tunnel. With a relay, everything that is not DNS is handed to it. */
+    private fun startFilterLoopLocked(
+        tun: ParcelFileDescriptor,
+        blockedPackages: Set<String>,
+        relayedPackages: Set<String>,
+        requestedDomains: Set<String>,
+        blockAdultHeuristics: Boolean,
+        unreportedDomains: Set<String> = emptySet(),
+        createRelay: ((write: (ByteArray) -> Unit) -> TunRelay)? = null
+    ) {
         val channel = Channel<ParsedDnsPacket>(
             capacity = DNS_QUEUE_CAPACITY,
             onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -369,10 +492,11 @@ class SmartControlVpnService : VpnService() {
         dnsChannel = channel
 
         vpnInterface = tun
-        currentBlockedPackages = emptySet()
+        currentBlockedPackages = blockedPackages
+        currentRelayedPackages = relayedPackages
         currentBlockedDomains = requestedDomains
         currentBlockAdultHeuristics = blockAdultHeuristics
-        _blockedPackagesFlow.value = emptySet()
+        _blockedPackagesFlow.value = blockedPackages
         _blockedDomainsFlow.value = requestedDomains
         _isVpnRunning.value = true
 
@@ -380,6 +504,7 @@ class SmartControlVpnService : VpnService() {
             val buffer = ByteArray(32_767)
             val input = FileInputStream(tun.fileDescriptor)
             val output = FileOutputStream(tun.fileDescriptor)
+            val relay = createRelay?.invoke { packet -> writeToTun(tun, output, packet) }
 
             val workers = List(DNS_WORKER_COUNT) {
                 launch {
@@ -400,6 +525,11 @@ class SmartControlVpnService : VpnService() {
                     val readBytes = input.read(buffer)
                     if (readBytes < 0) break
                     if (readBytes == 0) continue
+
+                    if (relay != null && !DnsPacketFilter.isForResolver(buffer, readBytes, RESOLVER_ADDRESSES)) {
+                        relay.handle(buffer, readBytes)
+                        continue
+                    }
 
                     val tcpRst = DnsPacketFilter.buildTcpResetForBlockedProbe(
                         packet = buffer,
@@ -423,7 +553,9 @@ class SmartControlVpnService : VpnService() {
                     ) {
                         val responseBytes = DnsPacketFilter.buildBlockedDnsResponse(parsed)
                         writeToTun(tun, output, responseBytes)
-                        reportBlockedDomainAttempt(parsed.queriedDomain)
+                        // A blocked app keeps asking for its own servers; that is not a website visit.
+                        val isBlockedAppTraffic = unreportedDomains.any { normalizedHost == it || normalizedHost.endsWith(".$it") }
+                        if (!isBlockedAppTraffic) reportBlockedDomainAttempt(parsed.queriedDomain)
                     } else {
                         channel.trySend(parsed)
                     }
@@ -431,6 +563,7 @@ class SmartControlVpnService : VpnService() {
             } catch (_: IOException) {
                 // Expected on interface teardown
             } finally {
+                relay?.close()
                 channel.close()
                 workers.forEach { it.cancel() }
                 runCatching { input.close() }
@@ -467,6 +600,12 @@ class SmartControlVpnService : VpnService() {
     }
 
     private fun resolveDnsFast(parsed: ParsedDnsPacket): ByteArray? {
+        if (currentRelayedPackages.isNotEmpty() &&
+            DnsPacketFilter.extractQuestionType(parsed.dnsPayload) == DnsPacketFilter.DNS_TYPE_AAAA
+        ) {
+            // The relay speaks IPv4 only.
+            return DnsPacketFilter.buildEmptyNoErrorDnsPayload(parsed.dnsPayload)
+        }
         if (currentBlockAdultHeuristics) {
             resolveSafeSearchOverride(parsed)?.let { return it }
         }
@@ -822,6 +961,7 @@ class SmartControlVpnService : VpnService() {
     private fun stopVpnTunnelLocked() {
         tearDownInterfaceOnlyLocked()
         currentBlockedPackages = emptySet()
+        currentRelayedPackages = emptySet()
         currentBlockedDomains = emptySet()
         _blockedPackagesFlow.value = emptySet()
         _blockedDomainsFlow.value = emptySet()
@@ -919,6 +1059,9 @@ class SmartControlVpnService : VpnService() {
             "2606:4700:4700::1111", "2606:4700:4700::1001",
             "2620:fe::fe", "2620:fe::9"
         )
+        private val RESOLVER_ADDRESSES: Set<InetAddress> =
+            (BYPASS_RESOLVER_IPV4 + BYPASS_RESOLVER_IPV6 + VIRTUAL_DNS_IP + VIRTUAL_DNS_IPV6)
+                .mapTo(HashSet()) { InetAddress.getByName(it) }
         private val GOOGLE_SEARCH_DOMAIN_REGEX =
             Regex("""^(?:(?:www|images|video|encrypted|m)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$""")
         private val BING_SEARCH_DOMAIN_REGEX =
@@ -950,6 +1093,9 @@ class SmartControlVpnService : VpnService() {
         private const val DOMAIN_ALERT_COOLDOWN_MS = 120_000L
         private const val TUN_POLL_TIMEOUT_MS = 2_000
         private const val DNS_QUEUE_CAPACITY = 256
+        private const val VIRTUAL_CLIENT_IP = "10.111.222.1"
+        private const val TUNNEL_CHECK_DELAY_MS = 800L
+        private const val MAX_TUNNEL_REPAIRS = 2
         private const val DNS_WORKER_COUNT = 24
         private const val DNS_SOCKET_TIMEOUT_MS = 900
         private const val DNS_CACHE_TTL_MS = 60_000L

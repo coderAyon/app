@@ -1,5 +1,6 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.components.CardSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -24,15 +25,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,6 +92,7 @@ import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SwitchOffTrack
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
@@ -267,16 +269,15 @@ fun NetworkMonitorTab(
                 }.joinToString(" • ").ifBlank { "Active" }
             }
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
+            CardSurface(
+                shape = RoundedCornerShape(22.dp),
                 color = SlateCard,
-                shadowElevation = 2.dp,
                 border = BorderStroke(
                     1.dp,
                     when {
                         shieldActive -> EmeraldSafe.copy(alpha = 0.4f)
                         needsVpnPermission || (policy.dnsFilterEnabled && !policy.protectionEnabled) -> AmberWarn.copy(alpha = 0.45f)
-                        else -> SlateBorder
+                        else -> Color.Transparent
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -290,7 +291,7 @@ fun NetworkMonitorTab(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(13.dp))
                                 .clickable {
                                     if (needsVpnPermission) onRequestVpnPermission()
                                     else isSafeBrowsingExpanded = !isSafeBrowsingExpanded
@@ -301,8 +302,8 @@ fun NetworkMonitorTab(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(15.dp))
                                     .background(
                                         when {
                                             shieldActive -> EmeraldBg
@@ -313,7 +314,7 @@ fun NetworkMonitorTab(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Language,
+                                    imageVector = Icons.Outlined.Language,
                                     contentDescription = null,
                                     tint = when {
                                         shieldActive -> EmeraldText
@@ -359,9 +360,9 @@ fun NetworkMonitorTab(
                             }
 
                             Switch(
+                                thumbContent = {},
                                 checked = policy.dnsFilterEnabled,
                                 modifier = Modifier
-                                    .scale(0.9f)
                                     .semantics { contentDescription = "DNS Shield" },
                                 onCheckedChange = { enabled ->
                                     if (!enabled) isSafeBrowsingExpanded = false
@@ -371,7 +372,7 @@ fun NetworkMonitorTab(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = EmeraldSafe,
                                     uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = SlateBorder,
+                                    uncheckedTrackColor = SwitchOffTrack,
                                     uncheckedBorderColor = Color.Transparent
                                 )
                             )
@@ -441,7 +442,7 @@ fun NetworkMonitorTab(
                                         focusedTextColor = TextPrimary,
                                         unfocusedTextColor = TextPrimary
                                     ),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -500,29 +501,29 @@ fun NetworkMonitorTab(
                 (canonicalPkg in cutSocialBlocked || app.packageName in cutSocialBlocked)
             val isConfiguredBlocked = isExplicitlyBlocked || forcedByCutAll
             val isEffectiveBlocked = shieldActive && isConfiguredBlocked
-            val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.5f) else SlateBorder
+            val borderColor = if (isEffectiveBlocked) CrimsonAlert.copy(alpha = 0.5f) else Color.Transparent
             val barColor = if (isEffectiveBlocked) CrimsonAlert else ElectricIndigo
             val usageSummary = remember(app.wifiBytes, app.mobileBytes) {
                 "Wi-Fi ${Formatters.formatBytes(app.wifiBytes)} • Mobile ${Formatters.formatBytes(app.mobileBytes)}"
             }
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
+            CardSurface(
+                shape = RoundedCornerShape(22.dp),
                 color = SlateCard,
                 border = BorderStroke(1.dp, borderColor),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .clickable { inspectedPackage = app.packageName }
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = child.installedAppIcons[canonicalPkg])
+                    ManagedAppIcon(app.packageName, size = 44.dp, syncedIcon = child.installedAppIcons[canonicalPkg])
 
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -571,7 +572,7 @@ fun NetworkMonitorTab(
                             trackColor = MidnightDeep,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
+                                .height(6.dp)
                                 .clip(RoundedCornerShape(50))
                         )
                     }
@@ -579,7 +580,7 @@ fun NetworkMonitorTab(
                     val locked = canonicalPkg in appLocks || app.packageName in appLocks
                     IconButton(onClick = { onToggleAppLock(canonicalPkg, !locked) }) {
                         Icon(
-                            imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            imageVector = if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                             contentDescription = if (locked) "Unlock ${app.appName}" else "Lock ${app.appName}",
                             tint = if (locked) CrimsonAlert else TextSecondary
                         )
@@ -627,11 +628,9 @@ private fun NetworkStatTile(
     iconTint: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
+    CardSurface(
+        shape = RoundedCornerShape(22.dp),
         color = SlateCard,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, SlateBorder),
         modifier = modifier
     ) {
         Row(
@@ -643,8 +642,8 @@ private fun NetworkStatTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(15.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -658,13 +657,13 @@ private fun NetworkStatTile(
             Column {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     maxLines = 1
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     maxLines = 1
@@ -731,7 +730,7 @@ private fun AppDataUsageSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(vertical = 4.dp)
             ) {
-                ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
+                ManagedAppIcon(app.packageName, size = 44.dp, syncedIcon = syncedIcon)
                 Text(
                     text = app.appName,
                     style = MaterialTheme.typography.titleLarge,
@@ -765,7 +764,7 @@ private fun AppDataUsageSheet(
             )
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MidnightSlate,
                 border = BorderStroke(1.dp, if (isInternetCut) CrimsonAlert.copy(alpha = 0.4f) else SlateBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -773,7 +772,7 @@ private fun AppDataUsageSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -803,6 +802,7 @@ private fun AppDataUsageSheet(
                         )
                     }
                     Switch(
+                        thumbContent = {},
                         checked = isInternetCut,
                         enabled = !forcedByCutAll,
                         onCheckedChange = onToggleInternetCut,
@@ -810,7 +810,7 @@ private fun AppDataUsageSheet(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = CrimsonAlert,
                             uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = SlateBorder,
+                            uncheckedTrackColor = SwitchOffTrack,
                             uncheckedBorderColor = Color.Transparent
                         )
                     )
@@ -829,7 +829,7 @@ private fun DataUsageBreakdownCard(
     iconTint: Color
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MidnightSlate,
         border = BorderStroke(1.dp, SlateBorder),
         modifier = Modifier.fillMaxWidth()
@@ -844,7 +844,7 @@ private fun DataUsageBreakdownCard(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(13.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {

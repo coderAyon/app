@@ -244,6 +244,15 @@ object AdultContentClassifier {
         allowContextualNsfw: Boolean = true,
         hostIsTrustedReference: Boolean = false
     ): String? {
+        if (text.length > 600) return blockedTerm(text, allowContextualNsfw, hostIsTrustedReference)
+        return recentTerms.getOrCheck(Triple(text, allowContextualNsfw, hostIsTrustedReference)) {
+            blockedTerm(text, allowContextualNsfw, hostIsTrustedReference)
+        }
+    }
+
+    private val recentTerms = RecentResults<Triple<String, Boolean, Boolean>, String>()
+
+    private fun blockedTerm(text: String, allowContextualNsfw: Boolean, hostIsTrustedReference: Boolean): String? {
         val normalized = normalizeQueryOrText(text)
         if (normalized.contains("anti-pornography") || normalized.contains("anti pornography")) {
             return null

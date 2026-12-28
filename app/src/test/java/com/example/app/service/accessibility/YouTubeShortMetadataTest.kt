@@ -23,14 +23,26 @@ class YouTubeShortMetadataTest {
     )
 
     @Test
+    fun captionJustAboveTheBottomTabsIsRead() {
+        val metadata = YouTubeShortMetadata(1080, 2143)
+        metadata.consider("", null, "Go to channel @CutFluxMedia", 38, 1923, 115, 2000)
+        metadata.consider("", null, "@CutFluxMedia", 134, 1919, 414, 2003)
+        metadata.consider("", null, "Will AI Replace Software Engineers?", 38, 2023, 926, 2071)
+        metadata.consider("", null, "Library", 0, 2060, 270, 2142)
+        metadata.consider("", null, "0 minutes 0 seconds of 0 minutes 29 seconds", 0, 2052, 1080, 2142)
+        assertEquals("Will AI Replace Software Engineers?", metadata.title)
+        assertEquals("@CutFluxMedia", metadata.channel)
+    }
+
+    @Test
     fun lateDescriptionCanResolveAnAmbiguousTitleWithoutChangingTheVideoKey() {
         val state = YouTubeStudySessionState()
         val metadata = YouTubeShortMetadata(1080, 2400)
-        metadata.consider("reel_title", "In under a minute", null, 40, 1800, 840, 1900)
+        metadata.consider("reel_title", "Part two", null, 40, 1800, 840, 1900)
         val first = classify(metadata)
         assertTrue(state.evaluate(first, 1000, true, true) is StudySessionOutcome.ScheduleConfirmationScan)
         assertTrue(state.evaluate(first, 1500, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
-        metadata.consider("reel_description", "Why are the seasons reversed in Australia?", null, 40, 1910, 840, 2070)
+        metadata.consider("reel_description", "How does photosynthesis work?", null, 40, 1910, 840, 2070)
         val updated = classify(metadata)
         assertEquals(first.videoKey, updated.videoKey)
         assertEquals(ContentVerdict.STUDY, updated.verdict)
@@ -132,5 +144,38 @@ class YouTubeShortMetadataTest {
         state.onShortAdvanced()
         assertTrue(state.evaluate(unknown, 3500, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
         assertTrue(state.evaluate(unknown, 5000, false, true) is StudySessionOutcome.PauseAndShowLock)
+    }
+
+    // Positions from a real phone (1080 x 2340), where these labels have no ids.
+    @Test
+    fun captionUnderTheChannelWinsOverALongerSoundName() {
+        val short = YouTubeShortMetadata(1080, 2340)
+        short.consider("", null, "Go to channel @maths_with_fareha", 38, 1838, 115, 1915)
+        short.consider("", null, "USA ANTHEM SONG FOR FIFA WORLD CUP 2026 (Soccer Is The New American Dream) · Samoa Wave", 163, 2009, 580, 2067)
+        short.consider("", null, "Mrf Cricket Bat For 15+ Yrs, BDT 1,734.25 , from Flipkart", 38, 1900, 700, 1930)
+        short.consider("", null, "Multiply Fast Math Trick #maths #shorts", 38, 1938, 926, 1985)
+        org.junit.Assert.assertEquals("Multiply Fast Math Trick #maths #shorts", short.title)
+        org.junit.Assert.assertEquals("@maths_with_fareha", short.channel)
+    }
+
+    @Test
+    fun captionIsFoundInAnyLanguageOfYouTube() {
+        for (label in listOf("@CutFluxMedia চ্যানেলে যান", "Go to channel @CutFluxMedia", "@CutFluxMedia चैनल पर जाएं")) {
+            val metadata = YouTubeShortMetadata(1080, 2424)
+            metadata.consider("", null, label, 42, 2038, 126, 2122)
+            metadata.consider("", null, "Will AI Replace Software Engineers?", 42, 2144, 912, 2192)
+            assertEquals("Will AI Replace Software Engineers?", metadata.title)
+            assertTrue(metadata.channel, metadata.channel.endsWith("@CutFluxMedia"))
+        }
+    }
+
+    @Test
+    fun banglaButtonsAreNotTitles() {
+        for (label in listOf(
+            "Countless Math-এ সাবস্ক্রাইব করুন", "এই ভিডিওটি অন্য 1,257 জনের মতো লাইক করুন", "এই ভিডিও ডিসলাইক করুন",
+            "শেয়ার করুন", "ডাউনলোড করুন", "@CutFluxMedia চ্যানেলে যান"
+        )) assertFalse(label, StudyContentClassifier.isMeaningfulVideoText(label))
+        assertTrue(StudyContentClassifier.isMeaningfulVideoText("এই ভিডিও দেখলে বীজগণিত সহজ লাগবে"))
+        assertTrue(StudyContentClassifier.isMeaningfulVideoText("নিউটনের সূত্র | চ্যানেলটি সাবস্ক্রাইব করুন"))
     }
 }

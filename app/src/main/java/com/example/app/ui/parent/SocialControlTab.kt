@@ -1,5 +1,7 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.theme.MidnightDeep
+import com.example.app.ui.components.CardSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,13 +32,13 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,6 +97,7 @@ import com.example.app.ui.theme.ElectricIndigo
 import com.example.app.ui.theme.IndigoTintBg
 import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SwitchOffTrack
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.SlateCardElevated
 import com.example.app.ui.theme.TextMuted
@@ -190,7 +193,7 @@ fun SocialControlTab(
             }
         }
     }
-    val globalReelsExceeded = remember(policy.reelsLimit, policy.examModeEnabled, policy.examDateMs, policy.protectionEnabled, policy.childSetupComplete, child.dailyReelsCount) {
+    val globalReelsExceeded = remember(policy.reelsLimit, policy.protectionEnabled, policy.childSetupComplete, child.dailyReelsCount) {
         policy.isGlobalReelsLimitExceeded(child.dailyReelsCount)
     }
     val games = remember(rows) { rows.filter(AppControlRow::isGame) }
@@ -254,7 +257,7 @@ fun SocialControlTab(
         }
         reelsNotice?.let { (message, action) ->
             item(key = "reels-notice", contentType = "notice") {
-                Surface(shape = RoundedCornerShape(18.dp), color = AmberBg) {
+                Surface(shape = RoundedCornerShape(22.dp), color = AmberBg) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -285,7 +288,7 @@ fun SocialControlTab(
                 AppShortcut(
                     title = AppGroup.GAMES.title,
                     detail = if (games.size == 1) "1 installed game" else "${games.size} installed games",
-                    icon = Icons.Rounded.SportsEsports,
+                    icon = Icons.Outlined.SportsEsports,
                     onClick = { openGroup = AppGroup.GAMES }
                 )
             }
@@ -296,8 +299,13 @@ fun SocialControlTab(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    label = { Text("Find a social or video app") },
+                    shape = RoundedCornerShape(18.dp),
+                    placeholder = { Text("Find a social or video app", color = TextSecondary) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = SlateCard,
+                        unfocusedContainerColor = MidnightDeep,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = {
                         if (search.isNotBlank()) IconButton(onClick = { search = "" }) {
@@ -331,7 +339,7 @@ fun SocialControlTab(
                 AppShortcut(
                     title = AppGroup.OTHER_LIMITS.title,
                     detail = if (otherLimits.size == 1) "1 app" else "${otherLimits.size} apps",
-                    icon = Icons.Rounded.Schedule,
+                    icon = Icons.Outlined.Schedule,
                     onClick = { openGroup = AppGroup.OTHER_LIMITS }
                 )
             }
@@ -427,18 +435,18 @@ private fun AppShortcut(
     trailingText: String? = null,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
+    val shape = RoundedCornerShape(22.dp)
+    CardSurface(
         modifier = Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick),
-        shape = shape, color = SlateCard, border = BorderStroke(1.dp, SlateBorder)
+        shape = shape, color = SlateCard
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(IndigoTintBg), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = ElectricIndigo)
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp)).background(IndigoTintBg), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = ElectricIndigo, modifier = Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
@@ -500,30 +508,30 @@ private fun AppControlCard(
         else -> null
     }
     val hasActiveRule = rightBadgeText != null
-    Surface(
-        shape = RoundedCornerShape(16.dp),
+    CardSurface(
+        shape = RoundedCornerShape(18.dp),
         color = SlateCard,
         border = BorderStroke(
             width = if (hasActiveRule) 1.25.dp else 1.dp,
             color = if (hasActiveRule) {
                 CrimsonAlert.copy(alpha = if (explicitlyLocked || studyLocked || reached) 0.58f else 0.38f)
             } else {
-                SlateBorder
+                Color.Transparent
             }
         )
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                     .clickable(onClickLabel = if (app.countsReels) "Edit Reels & Long video limits" else "Edit time limit", onClick = onEdit)
-                    .heightIn(min = 58.dp).padding(vertical = 8.dp),
+                    .heightIn(min = 68.dp).padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val subtitleText = remember(app.category, usage) {
                     "${app.category} · ${Formatters.formatDurationMs(usage)}"
                 }
-                ManagedAppIcon(app.packageName, size = 40.dp, syncedIcon = syncedIcon)
+                ManagedAppIcon(app.packageName, size = 44.dp, syncedIcon = syncedIcon)
                 Column(Modifier.weight(1f)) {
                     Text(app.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(subtitleText, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -551,7 +559,7 @@ private fun AppControlCard(
             }
             if (onLock != null) IconButton(onClick = { onLock(!explicitlyLocked) }) {
                 Icon(
-                    if (explicitlyLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    if (explicitlyLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                     if (explicitlyLocked) "Unlock ${app.name}" else "Lock ${app.name}",
                     tint = if (explicitlyLocked) CrimsonAlert else TextSecondary,
                     modifier = Modifier.size(21.dp)
@@ -641,7 +649,7 @@ private fun AppLimitSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = SlateCardElevated,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.size(48.dp)
@@ -681,7 +689,7 @@ private fun AppLimitSheet(
 
             if (app.countsReels) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -702,8 +710,8 @@ private fun AppLimitSheet(
                             }
                             Surface(
                                 shape = RoundedCornerShape(11.dp),
-                                color = if (selected) IndigoTintBg else Color.Transparent,
-                                border = if (selected) BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)) else null,
+                                color = if (selected) SlateCard else Color.Transparent,
+                                shadowElevation = if (selected) 1.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(11.dp))
@@ -717,7 +725,7 @@ private fun AppLimitSheet(
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 13.dp)
                                 )
                             }
                         }
@@ -726,7 +734,7 @@ private fun AppLimitSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SlateCardElevated,
                 border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -747,7 +755,7 @@ private fun AppLimitSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (isReelsMode) Icons.Rounded.PlayCircleOutline else Icons.Rounded.Timer,
+                                imageVector = if (isReelsMode) Icons.Rounded.PlayCircleOutline else Icons.Outlined.Timer,
                                 contentDescription = null,
                                 tint = ElectricIndigo,
                                 modifier = Modifier.size(20.dp)
@@ -811,7 +819,7 @@ private fun AppLimitSheet(
                         suffix = { Text(unit, color = TextSecondary, style = MaterialTheme.typography.bodySmall) },
                         isError = activeInput.isNotEmpty() && activeValue == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = SlateCard,
                             unfocusedContainerColor = SlateCard,
@@ -899,7 +907,7 @@ private fun AppLimitSheet(
                             if (isReelsMode) onSaveReels(null) else onSaveTime(null)
                             onCloseSheet()
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .weight(1f)
@@ -923,7 +931,7 @@ private fun AppLimitSheet(
                         onCloseSheet()
                     },
                     enabled = canApply,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricIndigo,
                         contentColor = Color.White,
@@ -944,12 +952,12 @@ private fun AppLimitSheet(
 
             if (onToggleAppLock != null) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (isAppLocked) CrimsonBg else SlateCard,
                     border = BorderStroke(1.dp, if (isAppLocked) CrimsonAlert.copy(alpha = 0.45f) else SlateBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { onToggleAppLock(!isAppLocked) }
                 ) {
                     Row(
@@ -961,13 +969,13 @@ private fun AppLimitSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(if (isAppLocked) CrimsonAlert.copy(alpha = 0.14f) else IndigoTintBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isAppLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                imageVector = if (isAppLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                 contentDescription = null,
                                 tint = if (isAppLocked) CrimsonAlert else ElectricIndigo,
                                 modifier = Modifier.size(20.dp)
@@ -987,13 +995,14 @@ private fun AppLimitSheet(
                             )
                         }
                         Switch(
+                            thumbContent = {},
                             checked = isAppLocked,
                             onCheckedChange = { onToggleAppLock(it) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = CrimsonAlert,
                                 uncheckedThumbColor = Color.White,
-                                uncheckedTrackColor = SlateBorder,
+                                uncheckedTrackColor = SwitchOffTrack,
                                 uncheckedBorderColor = Color.Transparent
                             )
                         )
@@ -1115,7 +1124,7 @@ private fun DailyReelsLimitSheet(
                     focusedTextColor = TextPrimary,
                     unfocusedTextColor = TextPrimary
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1185,7 +1194,7 @@ private fun DailyReelsLimitSheet(
                     val target = if (numberText.isBlank()) 0 else (numberText.toIntOrNull()?.coerceIn(0, 500) ?: draftLimit)
                     onApplyLimit(target)
                 },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

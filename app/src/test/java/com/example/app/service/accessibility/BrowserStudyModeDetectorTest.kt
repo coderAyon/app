@@ -264,15 +264,13 @@ class BrowserStudyModeDetectorTest {
     }
 
     @Test
-    fun `exam mode automatically enables browser study filter and neutral utilities remain allowed`() {
-        val examPolicy = ChildDevicePolicy(
+    fun `browser study filter blocks gaming and neutral utilities remain allowed`() {
+        val studyPolicy = ChildDevicePolicy(
             childDeviceId = "child_1",
             parentId = "parent_1",
-            browserStudyModeEnabled = false,
-            examModeEnabled = true,
-            examDateMs = System.currentTimeMillis() + 3 * 24 * 3_600_000L
+            browserStudyModeEnabled = true
         )
-        assertTrue(examPolicy.isBrowserStudyFilterActive())
+        assertTrue(studyPolicy.isBrowserStudyFilterActive())
 
         val gamingDecision = BrowserGuardDetector.evaluate(
             packageName = "com.android.chrome",
@@ -282,7 +280,7 @@ class BrowserStudyModeDetectorTest {
                 classNames = emptyList(),
                 inputOrUrlTexts = listOf("https://poki.com/")
             ),
-            policy = examPolicy,
+            policy = studyPolicy,
             dailyReelsCount = 0
         )
         assertTrue(gamingDecision.blocked)
@@ -297,7 +295,7 @@ class BrowserStudyModeDetectorTest {
             BrowserGuardDetector.evaluate(
                 packageName = "com.android.chrome",
                 uiContext = weatherSearch,
-                policy = examPolicy,
+                policy = studyPolicy,
                 dailyReelsCount = 0
             ).blocked
         )

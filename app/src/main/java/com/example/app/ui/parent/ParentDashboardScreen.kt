@@ -1,5 +1,13 @@
 package com.example.app.ui.parent
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.draw.drawBehind
+import com.example.app.ui.components.HeaderIconButton
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,8 +17,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,33 +66,33 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.outlined.LockReset
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -104,6 +110,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -139,8 +146,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -164,6 +169,7 @@ import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequest
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.BonusRequestType
+import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.ChildDeviceCatalogEntry
 import com.example.app.domain.model.ChildDeviceDashboardState
 import com.example.app.domain.model.HideAppMode
@@ -193,6 +199,7 @@ import com.example.app.ui.theme.MidnightDeep
 import com.example.app.ui.theme.MidnightSlate
 import kotlinx.coroutines.delay
 import com.example.app.ui.theme.SlateBorder
+import com.example.app.ui.theme.SwitchOffTrack
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
@@ -215,7 +222,6 @@ fun ParentDashboardScreen(
     onOpenSchedulesSheet: () -> Unit,
     onCloseSchedulesSheet: () -> Unit,
     onSaveSchedules: (List<ScheduleRule>, PrayerReminderSettings) -> Unit,
-    onSaveExamMode: (Boolean, Long) -> Unit = { _, _ -> },
     onOpenAllDevicesSheet: () -> Unit,
     onCloseAllDevicesSheet: () -> Unit,
     onRespondToBonusRequest: (BonusRequest, Boolean) -> Unit,
@@ -253,8 +259,10 @@ fun ParentDashboardScreen(
     onSendPasswordResetEmail: (email: String) -> Unit = {},
     onClearPinResetError: () -> Unit = {},
     onDismissBanner: () -> Unit,
+    onPairedDeviceShown: () -> Unit,
     onSwitchRole: () -> Unit,
     onOpenPersonalUse: (() -> Unit)? = null,
+    onLoadHistory: suspend (childDeviceId: String, days: Int) -> List<DailyLogPoint>? = { _, _ -> null },
     onSignOut: () -> Unit
 ) {
     val nav = rememberDashboardPagerController()
@@ -316,6 +324,31 @@ fun ParentDashboardScreen(
     }
 
     val pagesToPreload = rememberPagerPreloadCount()
+    val deviceLink = remember { DeviceLinkState() }
+    // The choice is applied once the connecting screen covers the old device.
+    val switchChild: (String) -> Unit = { id ->
+        val target = uiState.pairedDevices.firstOrNull { it.policy.childDeviceId == id }
+        if (target != null && id != uiState.selectedChildId) {
+            deviceLink.show(DeviceLinkKind.SWITCH, target, previous = uiState.selectedChild)
+        }
+    }
+    LaunchedEffect(uiState.justPairedChildId, uiState.pairedDevices) {
+        val pairedId = uiState.justPairedChildId ?: return@LaunchedEffect
+        val device = uiState.pairedDevices.firstOrNull { it.policy.childDeviceId == pairedId } ?: return@LaunchedEffect
+        deviceLink.show(DeviceLinkKind.PAIRED, device)
+        onPairedDeviceShown()
+    }
+    val setupComplete = uiState.selectedChild?.policy?.childSetupComplete
+    val lastSetup = remember { arrayOf<Pair<String, Boolean?>>("" to null) }
+    LaunchedEffect(uiState.selectedChildId, setupComplete) {
+        val (lastId, wasComplete) = lastSetup[0]
+        lastSetup[0] = uiState.selectedChildId to setupComplete
+        val child = uiState.selectedChild
+        // The child just finished granting permissions while this device is open.
+        if (child != null && lastId == uiState.selectedChildId && wasComplete == false && setupComplete == true &&
+            deviceLink.request == null
+        ) deviceLink.show(DeviceLinkKind.READY, child)
+    }
     val bottomNavVisibility = rememberBottomBarScrollVisibilityState(
         nav = nav,
         resetKey = uiState.selectedChild?.policy?.childDeviceId
@@ -323,7 +356,11 @@ fun ParentDashboardScreen(
 
     Scaffold(
         containerColor = MidnightSlate,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(modifier = Modifier.padding(12.dp)) { Text(data.visuals.message, color = MaterialTheme.colorScheme.inverseOnSurface) }
+            }
+        },
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
@@ -351,7 +388,7 @@ fun ParentDashboardScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable(onClick = onOpenProfileSheet)
                                 .padding(vertical = 2.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -360,7 +397,7 @@ fun ParentDashboardScreen(
                             CircularParentAvatar(
                                 nickname = displayName,
                                 avatarBase64 = uiState.parentAvatarBase64,
-                                size = 42.dp
+                                size = 46.dp
                             )
                             Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
@@ -383,11 +420,14 @@ fun ParentDashboardScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.padding(end = 2.dp)) {
-                                IconButton(onClick = onOpenAlertsSheet) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box {
+                                HeaderIconButton(onClick = onOpenAlertsSheet) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Notifications,
+                                        imageVector = Icons.Outlined.Notifications,
                                         contentDescription = "Alerts & Requests",
                                         tint = TextPrimary
                                     )
@@ -412,7 +452,7 @@ fun ParentDashboardScreen(
                             }
 
                             Box {
-                                IconButton(onClick = { showOverflowMenu = true }) {
+                                HeaderIconButton(onClick = { showOverflowMenu = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
                                         contentDescription = "Menu",
@@ -424,9 +464,9 @@ fun ParentDashboardScreen(
                                     onDismissRequest = { showOverflowMenu = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Edit Profile & Photo") },
+                                        text = { Text("Profile") },
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+                                            Icon(Icons.Outlined.AccountCircle, contentDescription = null)
                                         },
                                         onClick = {
                                             showOverflowMenu = false
@@ -445,7 +485,7 @@ fun ParentDashboardScreen(
                                         },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Rounded.Smartphone,
+                                                imageVector = Icons.Outlined.Smartphone,
                                                 contentDescription = null,
                                                 tint = ElectricIndigo
                                             )
@@ -460,7 +500,7 @@ fun ParentDashboardScreen(
                                             text = { Text("Unlink Selected Child") },
                                             leadingIcon = {
                                                 Icon(
-                                                    Icons.Rounded.DeleteOutline,
+                                                    Icons.Outlined.DeleteOutline,
                                                     contentDescription = null,
                                                     tint = CrimsonAlert
                                                 )
@@ -548,7 +588,8 @@ fun ParentDashboardScreen(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
             ) {
-                val activeChild = uiState.selectedChild
+                val pageState = nav.holdWhileSliding(uiState, uiState.selectedChildId)
+                val activeChild = pageState.selectedChild
                 if (activeChild == null) {
                     EmptyPairedDevicesState(
                         catalogDevices = uiState.deviceCatalog,
@@ -563,23 +604,15 @@ fun ParentDashboardScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 } else {
-                    val deviceSwitch = rememberDeviceSwitchMotion(
-                        deviceId = activeChild.policy.childDeviceId,
-                        position = uiState.pairedDevices.indexOfFirst {
-                            it.policy.childDeviceId == activeChild.policy.childDeviceId
-                        }
-                    )
                     HorizontalPager(
                         state = nav.pagerState,
                         beyondViewportPageCount = pagesToPreload,
                         key = { it },
                         modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val progress = deviceSwitch.progress.value
+                            val progress = deviceLink.reveal.value
                             if (progress != 1f) {
-                                translationX = (1f - progress) * size.width * 0.55f * deviceSwitch.direction
-                                scaleX = 0.88f + 0.12f * progress
+                                scaleX = 0.96f + 0.04f * progress
                                 scaleY = scaleX
-                                alpha = progress.coerceIn(0f, 1f)
                             }
                         }
                     ) { page ->
@@ -587,15 +620,16 @@ fun ParentDashboardScreen(
                             when (page) {
                                 0 -> OverviewTab(
                                     child = activeChild,
-                                    allDevices = uiState.pairedDevices,
-                                    sevenDayLogs = uiState.sevenDayLogs,
+                                    allDevices = pageState.pairedDevices,
+                                    sevenDayLogs = pageState.sevenDayLogs,
                                     onSelectChild = onSelectChild,
                                     onEditDevice = onOpenEditDevice,
                                     onOpenAllDevices = onOpenAllDevicesSheet,
                                     onToggleProtection = onToggleProtection,
                                     onRequestUnlinkDevice = { showUnlinkConfirmDialog = true },
-                                    isOverviewVisible = nav.isOverviewActive,
-                                    bottomContentPadding = innerPadding.calculateBottomPadding()
+                                    isOverviewVisible = { nav.isOverviewActive },
+                                    bottomContentPadding = innerPadding.calculateBottomPadding(),
+                                    loadHistory = { days -> onLoadHistory(activeChild.policy.childDeviceId, days) }
                                 )
                                 1 -> ControlsTab(
                                     child = activeChild,
@@ -650,6 +684,7 @@ fun ParentDashboardScreen(
                                         }
                                     },
                                     onOpenSchedules = onOpenSchedulesSheet,
+                                    onSavePrayerReminders = { onSaveSchedules(activeChild.policy.schedules, it) },
                                     bottomContentPadding = innerPadding.calculateBottomPadding()
                                 )
                                 2 -> SocialControlTab(
@@ -682,10 +717,6 @@ fun ParentDashboardScreen(
                             }
                         }
                     }
-                }
-
-                if (activeChild != null) {
-                    DeviceSwitchedPill(activeChild, Modifier.align(Alignment.Center))
                 }
 
                 val liveNotice = uiState.activeLiveNotification
@@ -730,7 +761,7 @@ fun ParentDashboardScreen(
                     modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = SlateCard,
                         border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
                         shadowElevation = 6.dp,
@@ -741,7 +772,7 @@ fun ParentDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Notifications, null, tint = ElectricIndigo, modifier = Modifier.size(20.dp))
                             Text(
                                 text = pausedLockNotice.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
@@ -760,6 +791,18 @@ fun ParentDashboardScreen(
                     }
                 }
             }
+        }
+    }
+
+    // The pairing sheet closes in this same frame: cover the dashboard until the connecting screen starts.
+    if (uiState.pairedDevices.any { it.policy.childDeviceId == uiState.justPairedChildId }) {
+        Box(Modifier.fillMaxSize().background(MidnightSlate))
+    }
+    DeviceLinkOverlay(deviceLink, uiState.selectedChildId) { request ->
+        when (request.kind) {
+            DeviceLinkKind.SWITCH -> onSelectChild(request.device.policy.childDeviceId)
+            DeviceLinkKind.PAIRED -> nav.pagerState.scrollToPage(0)
+            DeviceLinkKind.READY -> Unit
         }
     }
 
@@ -825,13 +868,9 @@ fun ParentDashboardScreen(
     if (uiState.showSchedulesSheet && schedulePolicy != null) {
         SchedulesSheet(
             schedules = schedulePolicy.schedules,
-            prayerReminders = schedulePolicy.prayerReminders,
-            onSaveSchedules = onSaveSchedules,
+            onSaveSchedules = { rules -> onSaveSchedules(rules, schedulePolicy.prayerReminders) },
             onDismiss = onCloseSchedulesSheet,
-            childDeviceId = schedulePolicy.childDeviceId,
-            examModeEnabled = schedulePolicy.examModeEnabled,
-            examDateMs = schedulePolicy.examDateMs,
-            onSaveExamMode = onSaveExamMode
+            childDeviceId = schedulePolicy.childDeviceId
         )
     }
 
@@ -850,7 +889,7 @@ fun ParentDashboardScreen(
         AllDevicesSheet(
             devices = uiState.pairedDevices,
             selectedChildId = uiState.selectedChildId,
-            onSelectChild = onSelectChild,
+            onSelectChild = switchChild,
             onEditDevice = onOpenEditDevice,
             onAddDevice = {
                 onCloseAllDevicesSheet()
@@ -936,7 +975,7 @@ fun ParentDashboardScreen(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MidnightSlate,
                         border = BorderStroke(
                             1.dp,
@@ -944,7 +983,7 @@ fun ParentDashboardScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { selectedHideMode = HideAppMode.STEALTH_CALCULATOR }
                     ) {
                         Row(
@@ -973,7 +1012,7 @@ fun ParentDashboardScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MidnightSlate,
                         border = BorderStroke(
                             1.dp,
@@ -981,7 +1020,7 @@ fun ParentDashboardScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { selectedHideMode = HideAppMode.HIDDEN_NO_ICON }
                     ) {
                         Row(
@@ -1180,7 +1219,7 @@ private fun ParentTamperGuardDialog(
                 ParentGuardPermissionCard(
                     title = "Device Admin Lock",
                     subtitle = "OS uninstall protection",
-                    icon = Icons.Rounded.AdminPanelSettings,
+                    icon = Icons.Outlined.AdminPanelSettings,
                     isGranted = effectiveAdminActive,
                     onClick = {
                         if (effectiveAdminActive) {
@@ -1216,7 +1255,7 @@ private fun ParentTamperGuardDialog(
                             openParentAppInfo(context)
                         },
                         border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -1243,11 +1282,11 @@ private fun ParentTamperGuardDialog(
                         },
                         border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigo),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1265,7 +1304,7 @@ private fun ParentTamperGuardDialog(
                         onClick = onDisconnectAllChildren,
                         border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -1367,6 +1406,23 @@ internal class DashboardPagerController(
 ) {
     val selectedTab: Int by selectedTabState
     val isOverviewActive: Boolean by isOverviewActiveState
+
+    /**
+     * Returns [value], but keeps the previous one while tabs slide. The child phone reports every few seconds,
+     * and rebuilding all four tabs in the middle of a slide makes it stutter. The latest value shows once it settles.
+     */
+    @Composable
+    fun <T> holdWhileSliding(value: T, key: Any? = Unit): T {
+        val shown = remember(key) { mutableStateOf(value) }
+        val latest by rememberUpdatedState(value)
+        LaunchedEffect(shown) {
+            snapshotFlow { pagerState.isScrollInProgress }.collect { sliding -> if (!sliding) shown.value = latest }
+        }
+        // Not observed: a slide starting or ending must not rebuild the screen by itself.
+        if (Snapshot.withoutReadObservation { pagerState.isScrollInProgress }) return shown.value
+        SideEffect { shown.value = value }
+        return value
+    }
 }
 
 /** Builds the other tabs one at a time after the first is on screen, instead of all in one frame. */
@@ -1383,88 +1439,14 @@ internal fun rememberPagerPreloadCount(): Int {
     return count
 }
 
-internal class DeviceSwitchMotion(val progress: Animatable<Float, AnimationVector1D>, val direction: Int)
-
-/** Slides the dashboard in from the side whenever another linked phone is selected. */
-@Composable
-private fun rememberDeviceSwitchMotion(deviceId: String, position: Int): DeviceSwitchMotion {
-    val previousPosition = remember { intArrayOf(-1) }
-    val motion = remember(deviceId) {
-        val firstDevice = previousPosition[0] == -1
-        val direction = if (position >= previousPosition[0]) 1 else -1
-        DeviceSwitchMotion(Animatable(if (firstDevice) 1f else 0f), direction)
-    }
-    val haptic = LocalHapticFeedback.current
-    LaunchedEffect(motion) {
-        previousPosition[0] = position.coerceAtLeast(0)
-        if (motion.progress.value < 1f) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            motion.progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 260f))
-        }
-    }
-    return motion
-}
-
-@Composable
-private fun DeviceSwitchedPill(child: ChildDeviceDashboardState, modifier: Modifier = Modifier) {
-    val deviceId = child.policy.childDeviceId
-    val lastDevice = remember { arrayOf(deviceId) }
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(deviceId) {
-        if (lastDevice[0] == deviceId) return@LaunchedEffect
-        lastDevice[0] = deviceId
-        visible = true
-        delay(1_400L)
-        visible = false
-    }
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = 420f), initialScale = 0.7f),
-        exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.92f),
-        modifier = modifier
-    ) {
-        val profile = child.policy.resolvePhoneProfile()
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = SlateCard,
-            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
-            shadowElevation = 10.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                com.example.app.ui.components.PhoneMiniatureThumbnail(
-                    profile = profile,
-                    photoBase64 = child.policy.devicePhotoBase64,
-                    isOnline = child.presence.online,
-                    showOnlineDot = true,
-                    width = 74.dp,
-                    height = 88.dp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Switched to", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                Text(
-                    text = profile.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 240.dp)
-                )
-            }
-        }
-    }
-}
-
 @Composable
 internal fun rememberDashboardPagerController(): DashboardPagerController {
     val pagerState = rememberPagerState(pageCount = { 4 })
     var pendingClickTab by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage) {
-        if (!pagerState.isScrollInProgress || pagerState.settledPage == pendingClickTab) {
-            pendingClickTab = null
+    // Watched here, not read while composing: reading it would rebuild the whole screen when a slide starts and ends.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }.collect { (scrolling, settledPage) ->
+            if (!scrolling || settledPage == pendingClickTab) pendingClickTab = null
         }
     }
     val selectedTab = remember {
@@ -1500,13 +1482,13 @@ internal suspend fun PagerState.animateToDashboardTab(page: Int) {
     animateScrollToPage(
         page = page,
         animationSpec = tween(
-            durationMillis = 260 + 50 * (distance - 1).coerceAtLeast(0),
-            easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+            durationMillis = 280 + 50 * (distance - 1).coerceAtLeast(0),
+            easing = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
         )
     )
 }
 
-private val ShieldGuardBottomNavHeight = 57.dp
+private val ShieldGuardBottomNavHeight = 68.dp
 
 @Stable
 internal class BottomBarScrollVisibilityState(
@@ -1609,7 +1591,7 @@ internal fun ShieldGuardBottomNav(
             .clipToBounds()
     ) {
         Surface(
-            shape = RectangleShape,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             color = containerColor,
             shadowElevation = shadowElevation,
             modifier = Modifier
@@ -1623,15 +1605,12 @@ internal fun ShieldGuardBottomNav(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = SlateBorder.copy(alpha = 0.85f)
-                )
                 Row(
                     modifier = Modifier
                         .widthIn(max = 720.dp)
                         .fillMaxWidth()
-                        .height(56.dp),
+                        .padding(horizontal = 4.dp)
+                        .fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     DockedNavTabItem(
@@ -1686,12 +1665,18 @@ private fun DockedNavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val contentTint by animateColorAsState(
+    // These animated values are only read while drawing, so a tab change does not rebuild the bar every frame.
+    val contentTint = animateColorAsState(
         targetValue = if (selected) ElectricIndigo else TextSecondary,
         animationSpec = tween(180, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "dockedNavTint"
     )
-    val iconScale by animateFloatAsState(
+    val pillColor = animateColorAsState(
+        targetValue = if (selected) IndigoTintBg else IndigoTintBg.copy(alpha = 0f),
+        animationSpec = tween(180),
+        label = "dockedNavPill"
+    )
+    val iconScale = animateFloatAsState(
         targetValue = if (selected) 1.06f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
         label = "dockedNavScale"
@@ -1709,23 +1694,33 @@ private fun DockedNavTabItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
-            Icon(
-                imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = null,
-                tint = contentTint,
+            Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    }
-            )
-            Text(
+                    .clip(CircleShape)
+                    .drawBehind { drawRect(pillColor.value) }
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = rememberVectorPainter(if (selected) selectedIcon else unselectedIcon),
+                    contentDescription = null,
+                    tint = { contentTint.value },
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale.value
+                            scaleY = iconScale.value
+                        }
+                )
+            }
+            BasicText(
                 text = label,
-                fontSize = 10.5.sp,
-                letterSpacing = (-0.15).sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentTint,
+                style = LocalTextStyle.current.merge(
+                    fontSize = 11.sp,
+                    letterSpacing = (-0.3).sp,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                ),
+                color = { contentTint.value },
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1745,12 +1740,12 @@ private fun ParentGuardPermissionCard(
     val iconTint = if (isGranted) EmeraldText else ElectricIndigo
     val iconBg = if (isGranted) EmeraldBg else IndigoTintBg
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = SlateCard,
         border = BorderStroke(1.dp, if (isGranted) EmeraldSafe.copy(alpha = 0.45f) else SlateBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1763,7 +1758,7 @@ private fun ParentGuardPermissionCard(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(13.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -1792,14 +1787,14 @@ private fun ParentGuardPermissionCard(
                 )
             }
             Switch(
+                thumbContent = {},
                 checked = isGranted,
                 onCheckedChange = { onClick() },
-                modifier = Modifier.scale(0.84f),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
                     checkedTrackColor = EmeraldSafe,
                     uncheckedThumbColor = Color.White,
-                    uncheckedTrackColor = SlateBorder,
+                    uncheckedTrackColor = SwitchOffTrack,
                     uncheckedBorderColor = Color.Transparent
                 )
             )
@@ -1852,13 +1847,13 @@ private fun ParentLiveHeadsUpBanner(
                     "+${req.requestedReels} Extra Reels"
                 }
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = SlateCard,
                     border = BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.28f)),
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable { onInspectRequest(req) }
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -1875,7 +1870,7 @@ private fun ParentLiveHeadsUpBanner(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Timer,
+                                    imageVector = Icons.Outlined.Timer,
                                     contentDescription = null,
                                     tint = EmeraldSafe,
                                     modifier = Modifier.size(18.dp)
@@ -1913,7 +1908,7 @@ private fun ParentLiveHeadsUpBanner(
                             OutlinedButton(
                                 onClick = { onRespondRequest(req, false) },
                                 enabled = !isProcessing,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(13.dp),
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -1922,7 +1917,7 @@ private fun ParentLiveHeadsUpBanner(
                             Button(
                                 onClick = { onRespondRequest(req, true) },
                                 enabled = !isProcessing,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(13.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = Color.White),
                                 contentPadding = PaddingValues(vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
@@ -1937,13 +1932,13 @@ private fun ParentLiveHeadsUpBanner(
             is ParentLiveNotification.AlertNotice -> {
                 val alert = notification.alert
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = SlateCard,
                     border = BorderStroke(1.2.dp, AmberWarn.copy(alpha = 0.8f)),
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable(onClick = onOpenAlerts)
                 ) {
                     Row(
@@ -2091,7 +2086,7 @@ private fun ExtendRequestDetailDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Timer,
+                                imageVector = Icons.Outlined.Timer,
                                 contentDescription = null,
                                 tint = EmeraldSafe,
                                 modifier = Modifier.size(20.dp)
@@ -2123,7 +2118,7 @@ private fun ExtendRequestDetailDialog(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MidnightSlate,
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -2133,7 +2128,7 @@ private fun ExtendRequestDetailDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ExtendInfoRow(
-                            icon = Icons.Rounded.Smartphone,
+                            icon = Icons.Outlined.Smartphone,
                             label = "Device",
                             value = if (modelInfo.isNotBlank()) "$deviceName ($modelInfo)" else deviceName
                         )
@@ -2143,7 +2138,7 @@ private fun ExtendRequestDetailDialog(
                             value = appLabel
                         )
                         ExtendInfoRow(
-                            icon = Icons.Rounded.Timer,
+                            icon = Icons.Outlined.Timer,
                             label = "Already Watched Today",
                             value = buildString {
                                 append("Screen: ${Formatters.formatDurationMs(totalScreenTimeMs)}")
@@ -2169,7 +2164,7 @@ private fun ExtendRequestDetailDialog(
 
                 if (request.reason.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MidnightDeep,
                         border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier.fillMaxWidth()
@@ -2191,7 +2186,7 @@ private fun ExtendRequestDetailDialog(
                         OutlinedButton(
                             onClick = { onRespond(false) },
                             enabled = !isProcessing,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Reject", color = CrimsonAlert, fontWeight = FontWeight.SemiBold)
@@ -2199,7 +2194,7 @@ private fun ExtendRequestDetailDialog(
                         Button(
                             onClick = { onRespond(true) },
                             enabled = !isProcessing,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -2313,7 +2308,7 @@ private fun EmptyPairedDevicesState(
                 Spacer(modifier = Modifier.height(20.dp))
                 PrimaryButton(
                     onClick = onPairNow,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -2325,7 +2320,7 @@ private fun EmptyPairedDevicesState(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onOpenTamperGuard,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(
                         1.dp,
                         (if (isTamperGuardReady) EmeraldSafe else AmberWarn).copy(alpha = 0.5f)
@@ -2333,7 +2328,7 @@ private fun EmptyPairedDevicesState(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
+                        imageVector = Icons.Outlined.VerifiedUser,
                         contentDescription = null,
                         tint = if (isTamperGuardReady) EmeraldSafe else AmberWarn,
                         modifier = Modifier.size(18.dp)

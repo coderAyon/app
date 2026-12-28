@@ -337,6 +337,7 @@ private fun ShieldGuardAppRoot(
                         }
                         ParentDashboardScreen(
                             uiState = uiState,
+                            onLoadHistory = parentVm::loadHistory,
                             onSelectChild = parentVm::selectChild,
                             onOpenPairSheet = parentVm::openPairSheet,
                             onClosePairSheet = parentVm::closePairSheet,
@@ -352,7 +353,6 @@ private fun ShieldGuardAppRoot(
                             onOpenSchedulesSheet = parentVm::openSchedulesSheet,
                             onCloseSchedulesSheet = parentVm::closeSchedulesSheet,
                             onSaveSchedules = parentVm::saveSchedules,
-                            onSaveExamMode = parentVm::setExamMode,
                             onOpenAllDevicesSheet = parentVm::openAllDevicesSheet,
                             onCloseAllDevicesSheet = parentVm::closeAllDevicesSheet,
                             onRespondToBonusRequest = parentVm::respondToBonusRequest,
@@ -390,6 +390,7 @@ private fun ShieldGuardAppRoot(
                             onSendPasswordResetEmail = parentVm::sendPasswordResetEmail,
                             onClearPinResetError = parentVm::clearPinResetError,
                             onDismissBanner = parentVm::dismissBanner,
+                            onPairedDeviceShown = parentVm::onPairedDeviceShown,
                             onSwitchRole = parentVm::switchRoleWithoutSignOut,
                             onOpenPersonalUse = {
                                 dismissPersonalIntro()

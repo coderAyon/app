@@ -38,7 +38,7 @@ fun QrCodeView(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(androidx.compose.ui.graphics.Color.White)
             .padding(14.dp),
         contentAlignment = Alignment.Center

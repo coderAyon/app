@@ -59,7 +59,7 @@ internal fun PrayerReminderSetup() {
     if (notificationsOn && alarmsOn && !channelBlocked && !muted) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = SlateCard,
         border = BorderStroke(1.dp, SlateBorder)
     ) {

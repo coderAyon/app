@@ -17,6 +17,10 @@ private val GuardianColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = EmeraldBg,
     onSecondaryContainer = EmeraldText,
+    // The AM/PM choice in time pickers.
+    tertiary = ElectricIndigo,
+    tertiaryContainer = IndigoTintBg,
+    onTertiaryContainer = ElectricIndigo,
     error = CrimsonAlert,
     onError = Color.White,
     errorContainer = CrimsonBg,
@@ -27,12 +31,26 @@ private val GuardianColorScheme = lightColorScheme(
     onSurface = TextPrimary,
     surfaceVariant = SlateCardElevated,
     onSurfaceVariant = TextSecondary,
-    outline = SlateBorder
+    // Menus, dialogs, chips and disabled switches take these; unset they are Material's purple.
+    surfaceTint = SlateCard,
+    surfaceBright = SlateCard,
+    surfaceDim = MidnightDeep,
+    surfaceContainerLowest = SlateCard,
+    surfaceContainerLow = SlateCard,
+    surfaceContainer = SlateCard,
+    surfaceContainerHigh = SlateCard,
+    surfaceContainerHighest = SlateCardElevated,
+    outline = SlateBorder,
+    outlineVariant = SlateBorder,
+    inverseSurface = TextPrimary,
+    inverseOnSurface = Color.White,
+    inversePrimary = IndigoTintBg
 )
 
 private val GuardianShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
+    extraSmall = RoundedCornerShape(14.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )

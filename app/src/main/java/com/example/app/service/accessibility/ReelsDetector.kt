@@ -57,6 +57,90 @@ class ReelsDetector(
     private var pendingPersonalScrollDeltaY = 0L
     private var pendingPersonalScrollElapsedMs = 0L
 
+    /** One finger movement in the player, from its first scroll event until the pages rest again. */
+    private class Gesture(
+        val packageName: String,
+        /** Caption that was on the screen before the finger moved. Empty when the app shows none. */
+        val caption: Set<String>,
+        val position: WatchedReels.Position
+    ) {
+        var netY = 0L
+        var moved = false
+        var lastEventMs = 0L
+        /** The same event by its own time stamp. Events can wait in a queue while a large screen is read. */
+        var lastMoveMs = 0L
+        /** The event at which this movement was counted, or -1. */
+        var countedMoveMs = -1L
+        /** When the pages last started to move after standing still. */
+        var movingSinceMs = 0L
+        /** How long they had stood still before that. */
+        var stoodStillMs = 0L
+        private var highestY = 0L
+        private var lowestY = 0L
+        private var biggestDrop = 0
+        /** The offset jumped to the other side: the next (or previous) page took the place of this one. */
+        var turnedForward = false
+        var turnedBack = false
+        /** Without captions: this page only leads back to where the user already was. */
+        var revisit = false
+        /** It went forward, but only seemed to lead back to a Reel that was already watched. */
+        var takenForRevisit = false
+        /** One page went by. Players that set their offset back do so in one big jump the other way. */
+        var pagedForward = false
+        var pagedBack = false
+        /** It went forward again over pages the user had gone back over. */
+        var retraced = false
+        val droppedAPage get() = biggestDrop >= PAGE_DROP_PX
+
+        fun moveBy(deltaY: Int) {
+            if (deltaY == 0) return
+            moved = true
+            if (!pagedForward && !pagedBack) {
+                if (highestY >= MIN_PERSONAL_SCROLL_PX && deltaY <= -PAGE_DROP_PX) pagedForward = true
+                if (lowestY <= -MIN_PERSONAL_SCROLL_PX && deltaY >= PAGE_DROP_PX) pagedBack = true
+            }
+            netY += deltaY
+            highestY = maxOf(highestY, netY)
+            lowestY = minOf(lowestY, netY)
+            biggestDrop = maxOf(biggestDrop, -deltaY)
+            if (turnedForward || turnedBack) return
+            if (highestY >= MIN_PERSONAL_SCROLL_PX && netY <= -MIN_PERSONAL_SCROLL_PX) turnedForward = true
+            if (lowestY <= -MIN_PERSONAL_SCROLL_PX && netY >= MIN_PERSONAL_SCROLL_PX) turnedBack = true
+            if (!pagedForward && !pagedBack) {
+                pagedForward = turnedForward
+                pagedBack = turnedBack
+            }
+        }
+    }
+
+    /** A counted scroll whose page has not come to rest yet, with what to restore if it springs back. */
+    private class UnsettledScroll(
+        val gesture: Gesture,
+        val countedAtMs: Long,
+        val previousCountedElapsedMs: Long,
+        val previousReelPackage: String,
+        val previousReelIndex: Int,
+        val previousScrollY: Int,
+        val previousContentOnly: Boolean
+    ) {
+        var reported = false
+    }
+
+    enum class Settle { WAIT, COUNT, DONE }
+
+    private var gesture: Gesture? = null
+    private var unsettledScroll: UnsettledScroll? = null
+    private var overtakenScroll = false
+    /** How many pages the user has gone back in a player that shows no captions. */
+    private var unnamedPagesBack = 0
+    /** The same for a player that does show captions. */
+    private var pagesBack = 0
+    /**
+     * The user went on past every page they had gone back over, though the scroll distance said
+     * otherwise: a slow phone reports it late or twice. A caption never seen before settles it.
+     */
+    private var pageOwed = false
+
     private val watchedReels = WatchedReels()
     private val recentScrollTimestamps = ArrayDeque<Long>()
 
@@ -346,6 +430,7 @@ class ReelsDetector(
     }
 
     private fun isExplicitNonReelsScreen(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
+        ReelsRules.current.isPlayer(socialApp, uiContext)?.let { return !it }
         val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
         val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
@@ -449,6 +534,7 @@ class ReelsDetector(
             if (!contextActive) return@synchronized false
 
             val alreadyWatched = watchedReels.onContent(canonical, tokens, nowElapsedMs)
+            if (takeOwedPageLocked(canonical, tokens, nowElapsedMs)) return@synchronized true
             if (lastContentPackage != canonical || lastContentTokens.isEmpty()) {
                 lastContentPackage = canonical
                 lastContentTokens = tokens
@@ -479,7 +565,8 @@ class ReelsDetector(
                 return@synchronized false
             }
 
-            if (alreadyWatched) {
+            // Behind the furthest page every Reel was watched, also one whose caption was never read.
+            if (alreadyWatched || pagesBack > 0) {
                 lastContentTokens = tokens
                 lastContentChangeElapsedMs = nowElapsedMs
                 return@synchronized false
@@ -507,6 +594,7 @@ class ReelsDetector(
             lastCountedReelPackage = canonical
             lastCountedReelIndex = -1
             lastCountWasContentOnly = true
+            watchedReels.rememberCounted()
             pendingScrollContentUntil = 0L
             recentScrollTimestamps.addLast(nowElapsedMs)
             pruneScrollWindowLocked(nowElapsedMs)
@@ -525,7 +613,8 @@ class ReelsDetector(
         nowElapsedMs: Long,
         scrollDeltaX: Int = 0,
         scrollDeltaY: Int = 0,
-        requireVerticalMovement: Boolean = false
+        requireVerticalMovement: Boolean = false,
+        eventTimeMs: Long = nowElapsedMs
     ): Boolean {
         if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
 
@@ -583,6 +672,39 @@ class ReelsDetector(
             )
 
             if (!isValidPager || !contextActive) return@synchronized false
+            val move = gesture?.takeIf {
+                it.packageName == canonical &&
+                    (unsettledScroll?.gesture === it || eventTimeMs - it.lastMoveMs <= GESTURE_GAP_MS)
+            } ?: Gesture(
+                packageName = canonical,
+                caption = if (lastContentPackage == canonical) lastContentTokens else emptySet(),
+                position = watchedReels.position()
+            ).also { gesture = it }
+            val turnedBefore = move.turnedForward || move.turnedBack
+            val pagedBefore = move.pagedForward || move.pagedBack
+            move.moveBy(scrollDeltaY)
+            if (tokens.isNotEmpty()) {
+                unnamedPagesBack = 0
+            } else if (!turnedBefore && move.turnedBack) {
+                unnamedPagesBack++
+            } else if (!turnedBefore && move.turnedForward && unnamedPagesBack > 0) {
+                unnamedPagesBack--
+                move.revisit = true
+            }
+            if (!pagedBefore && move.pagedBack) {
+                pagesBack++
+                pageOwed = false
+            } else if (!pagedBefore && move.pagedForward) {
+                move.retraced = pagesBack > 0
+                pageOwed = !move.retraced && move.takenForRevisit && move.countedMoveMs < 0L
+                if (pagesBack > 0) pagesBack--
+            }
+            if (eventTimeMs - move.lastMoveMs > STILL_GAP_MS) {
+                move.stoodStillMs = eventTimeMs - move.lastMoveMs
+                move.movingSinceMs = eventTimeMs
+            }
+            move.lastMoveMs = eventTimeMs
+            move.lastEventMs = nowElapsedMs
             if (pendingPersonalScrollPackage != canonical || (nowElapsedMs - pendingPersonalScrollElapsedMs) > 2_000L) {
                 pendingPersonalScrollPackage = canonical
                 pendingPersonalScrollDeltaY = 0L
@@ -602,7 +724,14 @@ class ReelsDetector(
                 lastObservedScrollY = scrollY.takeIf { it >= 0 }
             }
             val alreadyWatched = watchedReels.onScroll(canonical, tokens, toIndex, scrollDeltaY, nowElapsedMs)
+            if (move.revisit && unnamedPagesBack == 0) watchedReels.pageAdvanced()
+            if (takeOwedPageLocked(canonical, tokens, nowElapsedMs)) {
+                move.countedMoveMs = eventTimeMs
+                overtakenScroll = true
+                return@synchronized true
+            }
             if (alreadyWatched) {
+                if (scrollDeltaY > 0 && !move.pagedForward) move.takenForRevisit = true
                 pendingPersonalScrollDeltaY = 0L
                 if (tokens.isNotEmpty()) {
                     lastContentPackage = canonical
@@ -641,7 +770,24 @@ class ReelsDetector(
             if (lastCountedElapsedMs > 0L && (nowElapsedMs - lastCountedElapsedMs) < debounceMs) {
                 return@synchronized false
             }
+            // A slow drag outlasts the debounce time, but it still turns only one page.
+            if (move.countedMoveMs >= 0L && (move.movingSinceMs <= move.countedMoveMs ||
+                    (tokens.isNotEmpty() && tokens == move.caption && move.stoodStillMs < SETTLE_UNDECIDED_MS))
+            ) {
+                return@synchronized false
+            }
 
+            if (unsettledScroll?.reported == false) overtakenScroll = true
+            unsettledScroll = UnsettledScroll(
+                gesture = move,
+                countedAtMs = nowElapsedMs,
+                previousCountedElapsedMs = lastCountedElapsedMs,
+                previousReelPackage = lastCountedReelPackage,
+                previousReelIndex = lastCountedReelIndex,
+                previousScrollY = lastCountedScrollY,
+                previousContentOnly = lastCountWasContentOnly
+            )
+            move.countedMoveMs = eventTimeMs
             lastCountedElapsedMs = nowElapsedMs
             lastCountedReelPackage = canonical
             lastCountedReelIndex = toIndex
@@ -659,6 +805,110 @@ class ReelsDetector(
             pruneScrollWindowLocked(nowElapsedMs)
             true
         }
+    }
+
+    /** True once for a page that was taken for one already watched, now that its caption proves it new. */
+    private fun takeOwedPageLocked(canonical: String, tokens: Set<String>, nowElapsedMs: Long): Boolean {
+        if (!pageOwed || !watchedReels.sawNewCaption) return false
+        pageOwed = false
+        watchedReels.pageAdvanced()
+        lastContentPackage = canonical
+        lastContentTokens = tokens
+        lastContentChangeElapsedMs = nowElapsedMs
+        lastCountedElapsedMs = nowElapsedMs
+        lastCountedReelPackage = canonical
+        lastCountedReelIndex = -1
+        lastCountWasContentOnly = false
+        pendingScrollContentUntil = 0L
+        pendingPersonalScrollDeltaY = 0L
+        recentScrollTimestamps.addLast(nowElapsedMs)
+        pruneScrollWindowLocked(nowElapsedMs)
+        return true
+    }
+
+    fun hasUnsettledScroll(): Boolean = synchronized(stateLock) { unsettledScroll != null }
+
+    /** True once when a new Reel was counted before the previous one had been settled. */
+    fun takeOvertakenScroll(): Boolean = synchronized(stateLock) {
+        overtakenScroll.also { overtakenScroll = false }
+    }
+
+    /**
+     * Call repeatedly after [shouldCountReelScroll] returned true. The finger may only have dragged the
+     * page a little, so that it sprang back to the same Reel. [Settle.COUNT] is returned at most once.
+     * Pass null when the player can no longer be read.
+     */
+    fun settleScroll(uiContext: ScreenUiContext?, nowElapsedMs: Long): Settle {
+        val tokens = if (uiContext != null) extractContentSignatureTokens(uiContext) else emptySet()
+        return synchronized(stateLock) {
+            val pending = unsettledScroll ?: return@synchronized Settle.DONE
+            val move = pending.gesture
+            val caption = move.caption
+            val readable = uiContext != null && caption.isNotEmpty()
+            val sameReel = readable && tokens == caption
+            val replaced = readable && (tokens - caption).isNotEmpty() && (caption - tokens).isNotEmpty()
+            val returned = move.moved && kotlin.math.abs(move.netY) < MIN_PERSONAL_SCROLL_PX
+            val restingMs = nowElapsedMs - move.lastEventMs
+
+            val timedOut = nowElapsedMs - pending.countedAtMs >= SETTLE_TIMEOUT_MS
+            val resting = restingMs >= SETTLE_REST_MS
+            // YouTube shows no captions when it was started before this service. The movement must decide then.
+            val unnamed = uiContext != null && tokens.isEmpty() && move.moved
+            val captionMayCome = caption.isNotEmpty() && restingMs < SETTLE_UNDECIDED_MS
+            if (unnamed && !timedOut && (!resting || captionMayCome)) return@synchronized Settle.WAIT
+            val unnamedSpringBack = unnamed && returned && !move.turnedForward && !move.droppedAPage
+            // A hint such as "swipe up to see more" may come or go while the Reel stays the same.
+            val nearlySame = readable && tokens.isNotEmpty() && (caption - tokens).size * 3 <= caption.size
+            val sprangBack = resting && returned && (sameReel || (nearlySame && !move.turnedForward && !move.droppedAPage))
+            if (sprangBack || unnamedSpringBack || (unnamed && move.revisit)) {
+                unsettledScroll = null
+                gesture = null
+                if (!unnamed || !move.revisit) watchedReels.restore(move.position)
+                if (!pending.reported) takeBackLocked(pending)
+                return@synchronized Settle.DONE
+            }
+            if (replaced && !pending.reported && watchedReels.isWatched(tokens - caption)) {
+                // Scrolled down again to a Reel that was already watched.
+                takeBackLocked(pending)
+                pending.reported = true
+            }
+            // The caption can take too long to load, but the way the pages moved is known.
+            if (!pending.reported && (move.pagedBack || (move.retraced && !replaced))) {
+                takeBackLocked(pending)
+                pending.reported = true
+            }
+            // The caption may still be loading, or the finger is holding the page half way.
+            val undecided = uiContext != null && caption.isNotEmpty() &&
+                (tokens.isEmpty() || sameReel) && restingMs < SETTLE_UNDECIDED_MS
+            val finished = timedOut || !readable || (resting && !undecided)
+            if (!finished && (!replaced || nearlySame)) return@synchronized Settle.WAIT
+            if (finished) {
+                unsettledScroll = null
+                // A drag that outlasts the time limit is still the same drag.
+                if (resting || uiContext == null) gesture = null
+                // Players such as YouTube set the offset back to zero after every page.
+                if (returned) watchedReels.pageAdvanced()
+            }
+            if (pending.reported) {
+                if (finished) Settle.DONE else Settle.WAIT
+            } else {
+                pending.reported = true
+                Settle.COUNT
+            }
+        }
+    }
+
+    private fun takeBackLocked(scroll: UnsettledScroll) {
+        if (recentScrollTimestamps.lastOrNull() == scroll.countedAtMs) recentScrollTimestamps.removeLast()
+        if (lastCountedElapsedMs == scroll.countedAtMs) {
+            lastCountedElapsedMs = scroll.previousCountedElapsedMs
+            lastCountedReelPackage = scroll.previousReelPackage
+            lastCountedReelIndex = scroll.previousReelIndex
+            lastCountedScrollY = scroll.previousScrollY
+            lastCountWasContentOnly = scroll.previousContentOnly
+            pendingScrollContentUntil = 0L
+        }
+        pendingPersonalScrollDeltaY = 0L
     }
 
     fun checkAndTriggerDoomscrollBurst(nowElapsedMs: Long, threshold: Int = burstThreshold): Boolean {
@@ -709,6 +959,9 @@ class ReelsDetector(
             pendingPersonalScrollDeltaY = 0L
             pendingPersonalScrollElapsedMs = 0L
             resetReelIdentity()
+            gesture = null
+            unsettledScroll = null
+            overtakenScroll = false
             watchedReels.reset()
             recentScrollTimestamps.clear()
         }
@@ -721,6 +974,8 @@ class ReelsDetector(
         lastCountedScrollY = 0
         lastCountWasContentOnly = false
         pendingScrollContentUntil = 0L
+        pagesBack = 0
+        pageOwed = false
     }
 
     private fun hasVerticalContainerClass(classes: List<String>): Boolean = classes.any {
@@ -753,6 +1008,7 @@ class ReelsDetector(
     }
 
     fun isShortFormFeed(socialApp: SocialApp, uiContext: ScreenUiContext): Boolean {
+        ReelsRules.current.isPlayer(socialApp, uiContext)?.let { return it }
         val ids = uiContext.viewIds.map { it.lowercase(java.util.Locale.ROOT) }
         val texts = uiContext.textsAndDescriptions.map { it.lowercase(java.util.Locale.ROOT) }
         val classes = uiContext.classNames.map { it.lowercase(java.util.Locale.ROOT) }
@@ -984,6 +1240,13 @@ class ReelsDetector(
         const val DEFAULT_DEBOUNCE_MS = 1_500L
         private const val EVENT_PAIR_WINDOW_MS = 5_000L
         private const val MIN_PERSONAL_SCROLL_PX = 24L
+        const val SETTLE_POLL_MS = 200L
+        private const val GESTURE_GAP_MS = 600L
+        private const val STILL_GAP_MS = 250L
+        private const val PAGE_DROP_PX = 1_200
+        private const val SETTLE_REST_MS = 450L
+        private const val SETTLE_UNDECIDED_MS = 1_500L
+        private const val SETTLE_TIMEOUT_MS = 4_000L
         const val MIN_CONTENT_ADVANCE_DWELL_MS = 1_000L
         const val CONTEXT_STICKINESS_MS = 45_000L
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L
@@ -1014,15 +1277,15 @@ class ReelsDetector(
         )
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val PURE_TIME_OR_NUMBER_REGEX = Regex("^(?:\\d+:\\d+(?::\\d+)?(?:\\s*/\\s*\\d+:\\d+(?::\\d+)?)?|[\\d,._%\\s]+[kmb]?\\s*(?:likes?|dislikes?|comments?|views?|shares?|reposts?|saves?|bookmarks?|followers?|subscribers?|s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?|d|days?|w|wk|wks|weeks?)?)$")
-        private val TRANSIENT_ACTION_LABEL_REGEX = Regex("^(?:view(?: all)?\\s+[\\d,.]+[kmb]?\\s+comments?|like this video.*|dislike this video.*|skip ad.*|\\d+\\s+of\\s+\\d+|go to channel)$")
+        private val TRANSIENT_ACTION_LABEL_REGEX = Regex("^(?:view(?: all)?\\s+[\\d,.]+[kmb]?\\s+comments?|like this video.*|dislike this video.*|skip ad.*|\\d+\\s+of\\s+\\d+|go to channel|[\\d,.]+[kmb]? watching(?: now)?|(?:\\d+ (?:hours?|minutes?|seconds?)\\s*)+of (?:\\d+ (?:hours?|minutes?|seconds?)\\s*)+)$")
         private val IGNORED_CHROME_LABELS = setOf(
-            "like", "dislike", "unlike", "remove like", "remove dislike",
+            "ask", "like", "dislike", "unlike", "remove like", "remove dislike",
             "comment", "comments", "add a comment", "add comment", "share", "remix",
             "subscribe", "subscribed", "follow", "following", "home", "shorts",
-            "reels", "subscriptions", "you", "notifications", "menu", "friends",
+            "reels", "subscriptions", "library", "you", "notifications", "menu", "friends",
             "search", "search youtube", "explore", "create", "profile", "your profile",
             "inbox", "live", "shop", "for you", "more", "more options", "action menu",
-            "loading", "buffering", "pause", "play", "pause video", "play video",
+            "loading", "buffering", "please wait", "navigate up", "more actions", "pause", "play", "pause video", "play video",
             "tap to play", "mute", "unmute", "tap to mute", "tap to unmute",
             "tap to pause", "mute audio", "unmute audio", "audio is muted",
             "audio", "original audio", "original sound", "use audio",

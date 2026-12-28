@@ -16,7 +16,9 @@ data class StudyContentDecision(
     val categoryLabel: String = "",
     val reason: String = "",
     val videoKey: String = "",
-    val needsMetadataConfirmation: Boolean = false
+    val needsMetadataConfirmation: Boolean = false,
+    /** Whether the channel or a description was already on the screen along with the title. */
+    val metadataArrived: Boolean = false
 ) {
     val shouldPause: Boolean
         get() = verdict == ContentVerdict.DISTRACTION ||
@@ -110,6 +112,15 @@ object StudyContentClassifier {
         """^(?:[০-৯\d.,\s•·|:-]+|(?:ভিউ|লাইক|সাবস্ক্রাইবার|মন্তব্য|দিন|ঘণ্টা|ঘন্টা|মিনিট|সপ্তাহ|মাস|বছর|আগে|সেকেন্ড|দেখছেন|লাখ|কোটি|হাজার))+$"""
     )
 
+    /** The buttons of the Bangla YouTube app: "X-এ সাবস্ক্রাইব করুন", "@X চ্যানেলে যান", "শেয়ার করুন". */
+    private val BANGLA_BUTTON_REGEX = Regex(
+        """^(?:সাবস্ক্রাইব|লাইক|ডিসলাইক|শে\S{1,3}র|ডাউনলোড|সেভ|রিমিক্স|রিপোর্ট)\s+(?:করুন|করা হ\S{1,3}েছে)[।.]?$""" +
+            """|-এ সাবস্ক্রাইব করুন[।.]?$|^@?\S.{0,80}\sচ্যানেলে যান[।.]?$""" +
+            """|^এই (?:ভিডিও|শর্ট)\S{0,3} (?:অন্য [\d,.০-৯]+|(?:লাইক|ডিসলাইক|শে\S{1,3}র|সেভ|রিমিক্স)(?:\s|$))"""
+    )
+
+    fun isBanglaButtonLabel(raw: String): Boolean = BANGLA_BUTTON_REGEX.containsMatchIn(raw.trim())
+
     fun hasStrongWatchPageIds(idsLower: List<String>): Boolean {
         val hasPlayer = idsLower.any {
             (it.contains("watch_player") && !it.contains("reel_watch") && !it.contains("shorts_watch")) ||
@@ -192,6 +203,7 @@ object StudyContentClassifier {
         ) return false
         if (META_COUNT_REGEX.matches(trimmed)) return false
         if (BANGLA_META_COUNT_REGEX.matches(trimmed)) return false
+        if (isBanglaButtonLabel(trimmed)) return false
         if (trimmed.startsWith("@") && !trimmed.contains(' ')) return false
         return true
     }
@@ -225,7 +237,8 @@ object StudyContentClassifier {
         hasHighConfidenceTitle: Boolean = watchTitleHints.isNotEmpty(),
         checkSafety: Boolean = true,
         captionHint: String = "",
-        isSearchOrTyping: Boolean = false
+        isSearchOrTyping: Boolean = false,
+        pageLoaded: Boolean = false
     ): StudyContentDecision {
         if (isSearchOrTyping || isYouTubeSearchOrTypingActive(uiContext)) {
             return StudyContentDecision(verdict = ContentVerdict.NEUTRAL)
@@ -278,7 +291,7 @@ object StudyContentClassifier {
             channelHint = cleanChannel,
             videoKey = videoKey,
             strictDefaultNonStudy = true
-        )
+        ).copy(metadataArrived = pageLoaded || cleanChannel.isNotBlank() || caption.isNotBlank())
         if (!isShortsPlayer || topic.verdict == ContentVerdict.STUDY) return topic
         return topic.copy(
             verdict = ContentVerdict.SHORTS,
@@ -355,6 +368,7 @@ object StudyContentClassifier {
             lower in setOf("song", "songs", "music", "music video", "official video", "official mv", "mv", "lyrics", "dj remix", "remix", "gaan", "gan", "bangla gaan", "গান", "বাংলা গান", "নতুন গান", "মিউজিক ভিডিও") -> "Music / Entertainment"
             lower in setOf("funny", "comedy", "prank", "pranks", "roast", "meme", "memes", "try not to laugh", "হাসির ভিডিও", "কমেডি", "ফানি", "প্র্যাংক", "রোস্ট") -> "Comedy / Entertainment"
             lower in setOf("highlights", "match highlights", "football highlights", "cricket highlights", "ipl", "bpl", "world cup", "khela", "খেলা", "হাইলাইটস", "cricket", "football", "goals") -> "Sports / Entertainment"
+            lower == "exam or job notice" -> "Exam / Job News"
             else -> "Entertainment"
         }
     }

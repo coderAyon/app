@@ -1,5 +1,6 @@
 package com.example.app.service.vpn
 
+import java.net.InetAddress
 import java.nio.ByteBuffer
 
 data class ParsedDnsPacket(
@@ -24,6 +25,19 @@ object DnsPacketFilter {
     const val DNS_TYPE_AAAA = 28
     const val DNS_TYPE_SVCB = 64
     const val DNS_TYPE_HTTPS = 65
+
+    /** Whether a packet asks a DNS server, plain or encrypted, instead of an ordinary host. */
+    fun isForResolver(packet: ByteArray, length: Int, resolvers: Set<InetAddress>): Boolean {
+        if (length < 20) return false
+        val isIpv4 = (packet[0].toInt() ushr 4) and 0x0F == 4
+        val portAt = if (isIpv4) (packet[0].toInt() and 0x0F) * 4 + 2 else 42
+        val protocol = packet[if (isIpv4) 9 else 6].toInt() and 0xFF
+        if (length < portAt + 2 || (protocol != PROTOCOL_TCP && protocol != PROTOCOL_UDP)) return false
+        val port = ((packet[portAt].toInt() and 0xFF) shl 8) or (packet[portAt + 1].toInt() and 0xFF)
+        if (port == DNS_PORT || port == DOT_PORT) return true
+        val address = if (isIpv4) packet.copyOfRange(16, 20) else packet.copyOfRange(24, 40)
+        return port == HTTPS_PORT && InetAddress.getByAddress(address) in resolvers
+    }
 
     fun parseUdpDnsQuery(packet: ByteArray, length: Int): ParsedDnsPacket? {
         if (length < 1) return null

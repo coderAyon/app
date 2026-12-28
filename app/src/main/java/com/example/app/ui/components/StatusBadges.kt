@@ -1,5 +1,6 @@
 package com.example.app.ui.components
 
+import com.example.app.ui.theme.IndigoTintBg
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -46,12 +47,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -111,9 +112,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun GuardianCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = SlateBorder,
+    borderColor: Color = Color.Transparent,
     containerColor: Color = SlateCard,
-    shadowElevation: Dp = 2.dp,
     animateSize: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -127,13 +127,12 @@ fun GuardianCard(
         animationSpec = tween(durationMillis = 220),
         label = "cardContainer"
     )
-    Surface(
+    CardSurface(
         modifier = modifier
             .fillMaxWidth()
             .then(if (animateSize) Modifier.animateContentSize(animationSpec = tween(durationMillis = 220)) else Modifier),
         shape = MaterialTheme.shapes.large,
         color = animatedContainer,
-        shadowElevation = shadowElevation,
         border = BorderStroke(1.dp, animatedBorder)
     ) {
         Column(
@@ -277,9 +276,9 @@ fun PinEntryPanel(
 
     val lockBadgeContainerColor by animateColorAsState(
         targetValue = when {
-            !requireManualSubmit -> ElectricIndigo.copy(alpha = 0.2f)
+            !requireManualSubmit -> IndigoTintBg
             isUnlocked -> EmeraldSafe.copy(alpha = 0.22f)
-            else -> CrimsonAlert.copy(alpha = 0.2f)
+            else -> IndigoTintBg
         },
         animationSpec = tween(260),
         label = "lockBadgeContainerColor"
@@ -288,7 +287,7 @@ fun PinEntryPanel(
         targetValue = when {
             !requireManualSubmit -> Color.Transparent
             isUnlocked -> EmeraldSafe
-            else -> CrimsonAlert.copy(alpha = 0.65f)
+            else -> Color.Transparent
         },
         animationSpec = tween(260),
         label = "lockBadgeBorderColor"
@@ -297,7 +296,7 @@ fun PinEntryPanel(
         targetValue = when {
             !requireManualSubmit -> IndigoSoft
             isUnlocked -> EmeraldSafe
-            else -> CrimsonAlert
+            else -> ElectricIndigo
         },
         animationSpec = tween(260),
         label = "lockIconTint"
@@ -312,12 +311,10 @@ fun PinEntryPanel(
     )
     val hasError = !errorMessage.isNullOrBlank() && pin.isEmpty() && !isUnlocked
 
-    Surface(
+    CardSurface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = SlateCard,
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, if (isUnlocked) EmeraldSafe.copy(alpha = 0.7f) else SlateBorder)
+        shape = RoundedCornerShape(28.dp),
+        border = if (isUnlocked) BorderStroke(1.dp, EmeraldSafe.copy(alpha = 0.7f)) else null
     ) {
         Column(
             modifier = Modifier
@@ -354,8 +351,8 @@ fun PinEntryPanel(
 
             Text(
                 text = if (isUnlocked && requireManualSubmit) "Unlocked!" else title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
                 color = if (isUnlocked && requireManualSubmit) EmeraldSafe else TextPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -379,8 +376,8 @@ fun PinEntryPanel(
                 pinLength = pin.length,
                 isUnlocked = isUnlocked,
                 hasError = hasError,
-                dotSize = 15.dp,
-                spacing = 14.dp
+                dotSize = 16.dp,
+                spacing = 16.dp
             )
 
             if (!errorMessage.isNullOrBlank()) {
@@ -548,7 +545,7 @@ fun SlideActionBar(
     val latestOnCompleted by androidx.compose.runtime.rememberUpdatedState(onCompleted)
 
     val thumbDiameter = 44.dp
-    val trackPadding = 4.dp
+    val trackPadding = 6.dp
     val thumbPx = with(density) { thumbDiameter.toPx() }
     val edgePaddingPx = with(density) { trackPadding.toPx() }
 
@@ -612,30 +609,28 @@ fun SlideActionBar(
         label = "chevronBounce"
     )
 
-    val borderColor by animateColorAsState(
+    val trackColor by animateColorAsState(
         targetValue = when {
             isCompleted -> EmeraldSafe
-            isDragging -> EmeraldSafe.copy(alpha = 0.85f)
-            canSlide -> IndigoSoft.copy(alpha = 0.8f)
-            else -> SlateBorder
+            canSlide || isDragging -> ElectricIndigo
+            else -> MidnightDeep
         },
         animationSpec = tween(200),
-        label = "slideTrackBorder"
+        label = "slideTrackColor"
     )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(56.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat() },
-        shape = RoundedCornerShape(26.dp),
-        color = MidnightDeep,
-        border = BorderStroke(1.3.dp, borderColor)
+        shape = RoundedCornerShape(28.dp),
+        color = trackColor
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .pointerInput(canSlide, maxDragPx) {
                     if (!canSlide) return@pointerInput
                     detectHorizontalDragGestures(
@@ -692,7 +687,7 @@ fun SlideActionBar(
                             Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    ElectricIndigo.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
                             )
@@ -717,7 +712,7 @@ fun SlideActionBar(
                                 Brush.horizontalGradient(listOf(EmeraldSafe, EmeraldSafe))
                             } else {
                                 Brush.horizontalGradient(
-                                    listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
+                                    listOf(IndigoBright, EmeraldSafe)
                                 )
                             }
                         )
@@ -746,8 +741,8 @@ fun SlideActionBar(
                     style = MaterialTheme.typography.labelLarge,
                     color = when {
                         isCompleted -> Color.White
-                        canSlide -> TextPrimary
-                        else -> TextMuted
+                        canSlide -> Color.White
+                        else -> TextSecondary
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -762,13 +757,13 @@ fun SlideActionBar(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = IndigoSoft,
+                            tint = Color.White.copy(alpha = 0.7f),
                             modifier = Modifier.size(18.dp)
                         )
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = EmeraldSafe,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -792,17 +787,9 @@ fun SlideActionBar(
                     .clip(CircleShape)
                     .background(
                         when {
-                            isCompleted -> Brush.linearGradient(listOf(Color.White, Color.White))
-                            canSlide -> Brush.linearGradient(
-                                listOf(ElectricIndigo, IndigoBright, EmeraldSafe)
-                            )
-                            else -> Brush.linearGradient(listOf(SlateCardElevated, SlateCardElevated))
+                            isCompleted || canSlide -> Color.White
+                            else -> SlateCard
                         }
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (canSlide || isCompleted) Color.White.copy(alpha = 0.45f) else SlateBorder,
-                        shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -820,18 +807,18 @@ fun SlideActionBar(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = ElectricIndigo,
                             modifier = Modifier.size(20.dp)
                         )
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = ElectricIndigo,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     else -> Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = Icons.Outlined.Lock,
                         contentDescription = null,
                         tint = TextMuted,
                         modifier = Modifier.size(18.dp)
@@ -876,24 +863,23 @@ private fun PinDialPadGrid(
                             .weight(1f)
                             .fillMaxHeight()
                             .alpha(if (enabled && !isUnlocked) 1f else 0.45f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(enabled = enabled && !isUnlocked) { onKeyPress(key) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = SlateCardElevated,
-                        border = BorderStroke(1.dp, SlateBorder)
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (key.length > 1) Color.Transparent else SlateCardElevated
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (key == "DEL") {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
                                     contentDescription = "Backspace",
                                     tint = TextSecondary,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(23.dp)
                                 )
                             } else {
                                 Text(
                                     text = key,
-                                    fontSize = if (key == "CLR") 12.5.sp else 21.sp,
+                                    fontSize = if (key == "CLR") 13.5.sp else 23.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (key == "CLR") TextSecondary else TextPrimary
                                 )
@@ -921,7 +907,7 @@ private fun PinLockBadge(
         modifier = Modifier
             .size(size)
             .scale(popScale),
-        shape = CircleShape,
+        shape = RoundedCornerShape(size * 0.34f),
         color = containerColor,
         border = if (requireManualSubmit) BorderStroke(1.5.dp, borderColor) else null
     ) {
@@ -935,7 +921,7 @@ private fun PinLockBadge(
                 label = "lockOpenIcon"
             ) { unlocked ->
                 Icon(
-                    imageVector = if (unlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    imageVector = if (unlocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
                     contentDescription = if (unlocked) "Unlocked" else "Locked",
                     tint = iconTint,
                     modifier = Modifier.size(iconSize)
@@ -961,23 +947,29 @@ private fun PinDotsRow(
                     isUnlocked -> EmeraldSafe
                     hasError -> CrimsonAlert
                     filled -> ElectricIndigo
-                    else -> MidnightSlate
+                    else -> SlateBorder
                 },
                 label = "pinDot"
             )
-            val stroke = when {
-                isUnlocked -> EmeraldSafe
-                hasError -> CrimsonAlert
-                filled -> IndigoSoft
-                else -> TextMuted
-            }
             Box(
                 modifier = Modifier
                     .size(dotSize)
                     .clip(CircleShape)
                     .background(dotColor)
-                    .border(2.dp, stroke, CircleShape)
             )
         }
+    }
+}
+
+/** Round white button for the top bar. */
+@Composable
+internal fun HeaderIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(44.dp).softShadow(CircleShape),
+        shape = CircleShape,
+        color = SlateCard
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
     }
 }

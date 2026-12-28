@@ -201,6 +201,43 @@ class YouTubeStudySessionStateTest {
 
         // A video opened much later still gets its full settle time.
         val later = state.evaluate(unclear.copy(videoKey = "new"), 60_000L, false, true)
-        assertEquals(StudySessionOutcome.ScheduleConfirmationScan("new", 1_200L), later)
+        assertEquals(StudySessionOutcome.ScheduleConfirmationScan("new", YouTubeStudySessionState.MISSING_METADATA_SETTLE_MS), later)
+    }
+
+    @Test
+    fun aShortThatIsStillLoadingGetsTimeToShowItsTitle() {
+        val loading = nonStudyDecision.copy(
+            videoKey = StudyContentClassifier.UNTITLED_SHORT_KEY, verdict = ContentVerdict.SHORTS, needsMetadataConfirmation = true
+        )
+        val slow = YouTubeStudySessionState()
+        for (now in 1_000L..5_500L step 450L) {
+            assertTrue(slow.evaluate(loading, now, false, false) is StudySessionOutcome.ScheduleConfirmationScan)
+        }
+        // It plays without ever naming itself: paused after the usual wait.
+        assertTrue(slow.evaluate(loading, 5_700L, false, true) is StudySessionOutcome.ScheduleConfirmationScan)
+        assertTrue(slow.evaluate(loading, 6_900L, false, true) is StudySessionOutcome.PauseAndShowLock)
+
+        // Silent playback is not a way around the pause.
+        val silent = YouTubeStudySessionState()
+        val lockedAt = (1_000L..12_000L step 450L).first {
+            silent.evaluate(loading, it, false, false) is StudySessionOutcome.PauseAndShowLock
+        }
+        assertTrue("locked at $lockedAt", lockedAt in 6_000L..9_000L)
+    }
+
+    @Test
+    fun staleTitleOfTheLastRegularVideoDoesNotCloseThePopup() {
+        val state = YouTubeStudySessionState()
+        state.markPauseDispatched("shorts_wedding_dance", 1_000L, "Krebs cycle step by step")
+        assertFalse(state.hasMovedToAnotherVideo("Krebs cycle step by step", 9_000L))
+        assertFalse(state.hasMovedToAnotherVideo("", 9_000L))
+        assertTrue(state.hasMovedToAnotherVideo("Ohm's law", 9_000L))
+
+        state.markPauseDispatched("shorts_wedding_dance", 1_000L, "")
+        assertFalse(state.hasMovedToAnotherVideo("Krebs cycle step by step", 9_000L))
+        assertFalse(state.hasMovedToAnotherVideo("Krebs cycle step by step", 9_500L))
+
+        state.markPauseDispatched("wedding_dance", 1_000L, "Wedding dance")
+        assertTrue(state.hasMovedToAnotherVideo("Ohm's law", 1_200L))
     }
 }

@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicLong
 sealed class StudySessionOutcome {
     data object AllowStudyAndReleaseFocus : StudySessionOutcome()
     data object KeepExistingState : StudySessionOutcome()
-    data class ScheduleConfirmationScan(val videoKey: String, val delayMs: Long = 340L) : StudySessionOutcome()
+    data class ScheduleConfirmationScan(val videoKey: String, val delayMs: Long = YouTubeStudySessionState.CLEAR_VERDICT_SETTLE_MS) : StudySessionOutcome()
     data object SilentRePauseOnly : StudySessionOutcome()
     data object NoOp : StudySessionOutcome()
     data class PauseAndShowLock(
@@ -53,6 +53,7 @@ class YouTubeStudySessionState {
     // settle timer, so an overall limit stops a non-study video from playing on indefinitely.
     private var pendingStreakSinceMs = 0L
     private var lastPendingMs = 0L
+    private var untitledSilentSinceMs = 0L
 
     @Volatile
     var lastPausedVideoKey: String = ""
@@ -65,6 +66,10 @@ class YouTubeStudySessionState {
     @Volatile
     var holdStudyAudioFocus: Boolean = false
         private set
+
+    // The video YouTube named in its media session when the popup opened.
+    @Volatile
+    private var mediaTitleAtPause: String = ""
 
     private val allowedVideoKeys = ConcurrentHashMap<String, Long>()
     private val latestScan = AtomicLong()
@@ -101,10 +106,25 @@ class YouTubeStudySessionState {
         clearTransientState()
     }
 
-    fun markPauseDispatched(videoKey: String, nowElapsedMs: Long) {
+    fun markPauseDispatched(videoKey: String, nowElapsedMs: Long, mediaTitle: String = "") {
+        mediaTitleAtPause = mediaTitle
         lastPausedVideoKey = videoKey
         lastPauseActionElapsedMs = nowElapsedMs
         holdStudyAudioFocus = true
+    }
+
+    /**
+     * Whether YouTube went on to another video behind the popup. Shorts do not report their own
+     * title: the media session keeps naming the last regular video, so only a title that changed
+     * after the popup opened says something. While a Short takes over, that name can also be empty
+     * for a moment and then come back.
+     */
+    fun hasMovedToAnotherVideo(mediaTitle: String, nowElapsedMs: Long): Boolean {
+        if (mediaTitle.isBlank() || mediaTitle == mediaTitleAtPause) return false
+        val nameStillSettling = lastPausedVideoKey.startsWith(SHORTS_KEY_PREFIX) &&
+            (mediaTitleAtPause.isBlank() || nowElapsedMs - lastPauseActionElapsedMs < SHORT_NAME_SETTLE_MS)
+        if (nameStillSettling) mediaTitleAtPause = mediaTitle
+        return !nameStillSettling
     }
 
     fun shouldThrottlePause(videoKey: String, nowElapsedMs: Long, force: Boolean): Boolean {
@@ -228,14 +248,30 @@ class YouTubeStudySessionState {
                         decision.verdict == ContentVerdict.SHORTS ||
                         (decision.verdict == ContentVerdict.DISTRACTION && !fromPlayOrTap))
                 ) {
-                    val settleMs = if (decision.needsMetadataConfirmation) 1_200L else 340L
+                    val settleMs = when {
+                        !decision.needsMetadataConfirmation -> CLEAR_VERDICT_SETTLE_MS
+                        decision.metadataArrived -> UNCLEAR_VERDICT_SETTLE_MS
+                        // The channel or the description may still make it clear.
+                        else -> MISSING_METADATA_SETTLE_MS
+                    }
                     if (pendingNonStudyVideoKey.isBlank() || nowElapsedMs - lastPendingMs > PENDING_GAP_MS) {
                         pendingStreakSinceMs = nowElapsedMs
+                        untitledSilentSinceMs = nowElapsedMs
                     }
                     lastPendingMs = nowElapsedMs
                     if (pendingNonStudyVideoKey != key) {
                         pendingNonStudyVideoKey = key
                         pendingSinceMs = nowElapsedMs
+                        untitledSilentSinceMs = nowElapsedMs
+                    }
+                    // On a slow connection a Short has neither sound nor title yet. Nothing is being
+                    // watched, so the wait for its title starts once it plays.
+                    if (key == StudyContentClassifier.UNTITLED_SHORT_KEY && !audioCurrentlyPlaying &&
+                        nowElapsedMs - untitledSilentSinceMs < UNTITLED_SILENT_MAX_MS
+                    ) {
+                        pendingSinceMs = nowElapsedMs
+                        pendingStreakSinceMs = nowElapsedMs
+                        return StudySessionOutcome.ScheduleConfirmationScan(key, UNCLEAR_VERDICT_SETTLE_MS)
                     }
                     val remaining = minOf(
                         settleMs - (nowElapsedMs - pendingSinceMs),
@@ -251,6 +287,8 @@ class YouTubeStudySessionState {
     }
 
     companion object {
+        private const val SHORTS_KEY_PREFIX = "shorts_"
+        private const val SHORT_NAME_SETTLE_MS = 2_500L
         const val PIN_UNLOCK_VIDEO_MS = 15 * 60_000L
         const val CLICK_BLEED_GUARD_MS = 350L
         const val DISMISS_PLAY_GRACE_MS = 900L
@@ -259,6 +297,11 @@ class YouTubeStudySessionState {
         const val PLAY_TAP_RECHECK_MS = 450L
         const val PAUSE_THROTTLE_MS = 2_000L
         const val MAX_PENDING_MS = 2_600L
+        /** Shorts last only seconds, so every wait here is time the video is playing. */
+        const val CLEAR_VERDICT_SETTLE_MS = 200L
+        const val UNCLEAR_VERDICT_SETTLE_MS = 450L
+        const val MISSING_METADATA_SETTLE_MS = 1_200L
+        const val UNTITLED_SILENT_MAX_MS = 6_000L
         private const val PENDING_GAP_MS = 1_800L
     }
 }

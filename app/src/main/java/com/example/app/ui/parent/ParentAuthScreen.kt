@@ -1,5 +1,7 @@
 package com.example.app.ui.parent
 
+import com.example.app.ui.components.CardSurface
+import com.example.app.ui.theme.IndigoTintBg
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,16 +31,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockReset
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.outlined.Pin
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -258,7 +260,7 @@ fun ParentAuthScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            imageVector = Icons.Outlined.AdminPanelSettings,
                             contentDescription = null,
                             tint = IndigoSoft,
                             modifier = Modifier.size(24.dp)
@@ -404,7 +406,7 @@ fun ParentAuthScreen(
                             value = email,
                             onValueChange = { email = it },
                             label = { Text("Parent Email") },
-                            leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             singleLine = true,
                             colors = fieldColors,
@@ -417,11 +419,11 @@ fun ParentAuthScreen(
                             value = password,
                             onValueChange = { password = it },
                             label = { Text("Password (6+ characters)") },
-                            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                             trailingIcon = {
                                 IconButton(onClick = { showPassword = !showPassword }) {
                                     Icon(
-                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = null
                                     )
                                 }
@@ -470,7 +472,7 @@ fun ParentAuthScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(EmeraldBg.copy(alpha = 0.7f))
                                         .padding(12.dp)
                                 ) {
@@ -493,7 +495,7 @@ fun ParentAuthScreen(
                                     }
                                 },
                                 label = { Text("4-Digit Parent PIN") },
-                                leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Pin, contentDescription = null) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
@@ -508,7 +510,7 @@ fun ParentAuthScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(CrimsonBg.copy(alpha = 0.7f))
                                     .padding(12.dp)
                             ) {
@@ -531,7 +533,7 @@ fun ParentAuthScreen(
                                 }
                             },
                             enabled = !uiState.isAuthLoading && !isProcessingPhoto,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -650,10 +652,9 @@ fun ParentAuthScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
+                    CardSurface(
+                        shape = RoundedCornerShape(22.dp),
                         color = SlateCard,
-                        border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -688,9 +689,8 @@ fun ParentAuthScreen(
                             Surface(
                                 onClick = onSwitchAccount,
                                 enabled = gateInteractive && !isPinGateLocked,
-                                shape = RoundedCornerShape(10.dp),
-                                color = MidnightSlate,
-                                border = BorderStroke(1.dp, SlateBorder),
+                                shape = RoundedCornerShape(13.dp),
+                                color = IndigoTintBg,
                                 modifier = Modifier.alpha(if (gateInteractive && !isPinGateLocked) 1f else 0.5f)
                             ) {
                                 Text(
@@ -698,7 +698,7 @@ fun ParentAuthScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = IndigoSoft,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                                 )
                             }
                         }
@@ -756,7 +756,7 @@ fun ParentAuthScreen(
                                 PrimaryButton(
                                     onClick = { launchBiometricPrompt() },
                                     enabled = gateInteractive,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
@@ -810,7 +810,7 @@ fun ParentAuthScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LockReset,
+                                imageVector = Icons.Outlined.LockReset,
                                 contentDescription = null,
                                 tint = IndigoSoft,
                                 modifier = Modifier.size(16.dp)
@@ -962,9 +962,9 @@ internal fun ParentPinRecoveryDialog(
                             leadingIcon = {
                                 Icon(
                                     imageVector = when (option) {
-                                        PinRecoveryMode.CURRENT_PIN -> Icons.Rounded.Pin
+                                        PinRecoveryMode.CURRENT_PIN -> Icons.Outlined.Pin
                                         PinRecoveryMode.FINGERPRINT -> Icons.Rounded.Fingerprint
-                                        PinRecoveryMode.EMAIL_PASSWORD -> Icons.Rounded.Email
+                                        PinRecoveryMode.EMAIL_PASSWORD -> Icons.Outlined.Email
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
@@ -1006,7 +1006,7 @@ internal fun ParentPinRecoveryDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(13.dp))
                                     .background(CrimsonBg.copy(alpha = 0.65f))
                                     .padding(10.dp)
                             ) {
@@ -1048,7 +1048,7 @@ internal fun ParentPinRecoveryDialog(
                             },
                             enabled = !isLoading && !isSendingResetEmail,
                             border = BorderStroke(1.dp, IndigoSoft.copy(alpha = 0.5f)),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(13.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (isSendingResetEmail) {
@@ -1061,7 +1061,7 @@ internal fun ParentPinRecoveryDialog(
                                 Text("Sending Reset Email...", color = IndigoSoft)
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.Email,
+                                    imageVector = Icons.Outlined.Email,
                                     contentDescription = null,
                                     tint = IndigoSoft,
                                     modifier = Modifier.size(16.dp)
@@ -1078,7 +1078,7 @@ internal fun ParentPinRecoveryDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(13.dp))
                                     .background(EmeraldBg.copy(alpha = 0.7f))
                                     .padding(10.dp)
                             ) {
@@ -1102,7 +1102,7 @@ internal fun ParentPinRecoveryDialog(
                             trailingIcon = {
                                 IconButton(onClick = { showPassword = !showPassword }) {
                                     Icon(
-                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = null
                                     )
                                 }
@@ -1291,7 +1291,7 @@ private fun SavedParentAccountsChooser(
                 PrimaryButton(
                     onClick = { onContinueAccount(account) },
                     enabled = !isAuthLoading,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1315,7 +1315,7 @@ private fun SavedParentAccountsChooser(
                 OutlinedButton(
                     onClick = onUseAnotherAccount,
                     enabled = !isAuthLoading,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1360,7 +1360,7 @@ private fun SavedParentAccountsChooser(
                     val accountKey = account.uid.ifBlank { account.email }
                     val isLoadingThis = continuingAccountUid == accountKey
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MidnightSlate,
                         border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier.fillMaxWidth()
@@ -1375,7 +1375,7 @@ private fun SavedParentAccountsChooser(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(13.dp))
                                     .clickable(enabled = !isAuthLoading) { onContinueAccount(account) }
                                     .padding(vertical = 2.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1447,7 +1447,7 @@ private fun SavedParentAccountsChooser(
                 OutlinedButton(
                     onClick = onUseAnotherAccount,
                     enabled = !isAuthLoading,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1469,7 +1469,7 @@ private fun SavedAccountErrorBanner(message: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(CrimsonBg.copy(alpha = 0.7f))
             .padding(12.dp)
     ) {

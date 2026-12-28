@@ -1,5 +1,6 @@
 package com.example.app.ui.components
 
+import com.example.app.ui.theme.SlateCard
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -164,22 +165,9 @@ fun CircularGauge(
                     center.x + (ringRadius * cos(pointerRad)).toFloat(),
                     center.y + (ringRadius * sin(pointerRad)).toFloat()
                 )
-                val needleInner = Offset(
-                    center.x + ((ringRadius - strokePx * 1.45f).coerceAtLeast(4f) * cos(pointerRad)).toFloat(),
-                    center.y + ((ringRadius - strokePx * 1.45f).coerceAtLeast(4f) * sin(pointerRad)).toFloat()
-                )
-                drawLine(
-                    color = animatedEnd.copy(alpha = 0.85f),
-                    start = needleInner,
-                    end = needleOuter,
-                    strokeWidth = 2.6.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawCircle(
-                    color = if (effectiveProgress > 0.01f) animatedEnd else animatedStart.copy(alpha = 0.75f),
-                    radius = (strokePx * 0.38f).coerceAtLeast(3f),
-                    center = needleOuter
-                )
+                // Near zero a white ring would cut the short arc into a sliver.
+                if (sweep > 10f) drawCircle(SlateCard, strokePx * 0.78f, needleOuter)
+                drawCircle(animatedEnd, strokePx * 0.5f, needleOuter)
             }
 
             Column(
@@ -189,7 +177,7 @@ fun CircularGauge(
                 Text(
                     text = primaryValue,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = if (isCompact) 18.sp else 22.sp,
+                        fontSize = if (isCompact) 19.sp else 24.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFeatureSettings = "tnum"
                     ),

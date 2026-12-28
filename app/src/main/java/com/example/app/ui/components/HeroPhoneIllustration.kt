@@ -1,15 +1,12 @@
 package com.example.app.ui.components
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -68,6 +65,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val TURN_DEGREES = 360f
+private const val GLOW_MILLIS = 1600
 private const val TURN_MILLIS = 4_800
 private const val SCREEN_STARTUP_MILLIS = 2_000L
 private const val BETWEEN_TURNS_MILLIS = 3_000L
@@ -84,9 +82,10 @@ fun HeroPhoneIllustration(
     photoBase64: String,
     isOnline: Boolean,
     protectionOn: Boolean,
-    isVisible: Boolean,
+    isVisible: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
+    val currentIsVisible by rememberUpdatedState(isVisible)
     val customBitmap = rememberDecodedBase64Bitmap(photoBase64)
     val palette = profile.finishPalette
     val angle = remember(childDeviceId) { Animatable(0f) }
@@ -103,19 +102,16 @@ fun HeroPhoneIllustration(
         label = "heroHaloColor"
     )
 
-    val activeGlowPulse = if (protectionOn && isVisible) {
-        val glowTransition = rememberInfiniteTransition(label = "heroScreenGlow")
-        glowTransition.animateFloat(
-            initialValue = 0.58f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "screenGlowPulse"
-        )
-    } else {
-        null
+    // Visibility is watched inside effects, so changing tabs never rebuilds this illustration.
+    val glowPulse = remember { Animatable(0.7f) }
+    LaunchedEffect(glowPulse, protectionOn) {
+        val motionScale = coroutineContext[MotionDurationScale]
+        snapshotFlow { protectionOn && currentIsVisible() && motionScale?.scaleFactor != 0f }.collectLatest { pulsing ->
+            while (pulsing) {
+                glowPulse.animateTo(1f, tween(GLOW_MILLIS, easing = FastOutSlowInEasing))
+                glowPulse.animateTo(0.58f, tween(GLOW_MILLIS, easing = FastOutSlowInEasing))
+            }
+        }
     }
     val screenGlowBrush = remember {
         Brush.radialGradient(
@@ -136,13 +132,14 @@ fun HeroPhoneIllustration(
         Brush.linearGradient(listOf(Color(palette.backTopHex), Color(palette.backBottomHex)))
     }
 
-    LaunchedEffect(angle, protectionOn, isVisible) {
+    LaunchedEffect(angle, protectionOn) {
         val motionScale = coroutineContext[MotionDurationScale]
-        snapshotFlow { motionScale?.scaleFactor != 0f }.collectLatest { motionEnabled ->
+        snapshotFlow { (motionScale?.scaleFactor != 0f) to currentIsVisible() }.collectLatest { (motionEnabled, visible) ->
             when {
-                !isVisible || !motionEnabled -> {
-                    angle.snapTo(0f)
-                }
+                !motionEnabled -> angle.snapTo(0f)
+
+                // Another tab is open or being swiped in: hold still and finish the turn on return.
+                !visible -> angle.stop()
 
                 protectionOn -> {
                     if (angle.value > 0f) {
@@ -174,15 +171,15 @@ fun HeroPhoneIllustration(
     val wideFrame = profile.cameraStyle == PhoneCameraStyle.SAMSUNG_ULTRA
     val flatFrame = wideFrame || profile.frontStyle == PhoneFrontStyle.ISLAND ||
         profile.frontStyle == PhoneFrontStyle.NOTCH
-    val frameWidth = if (wideFrame) 58.dp else 54.dp
-    val frameHeight = 96.dp
-    val frameRadius = if (wideFrame) 8.dp else if (flatFrame) 12.dp else 14.dp
+    val frameWidth = if (wideFrame) 71.dp else 66.dp
+    val frameHeight = 118.dp
+    val frameRadius = if (wideFrame) 10.dp else if (flatFrame) 15.dp else 17.dp
     val rimColor = if (flatFrame) Color(0xFF596577) else Color(0xFF46566C)
     val shape = RoundedCornerShape(frameRadius)
-    val depth = 5.dp
+    val depth = 6.dp
 
     Box(
-        modifier = modifier.fillMaxWidth().height(112.dp),
+        modifier = modifier.fillMaxWidth().height(138.dp),
         contentAlignment = Alignment.Center
     ) {
         // Static halo rings never redraw on glow pulses; the radial glow fades smoothly on its own GPU layer.
@@ -192,7 +189,7 @@ fun HeroPhoneIllustration(
             val strokePx = 1.4.dp.toPx()
             for (index in haloWidthRatios.indices) {
                 val width = size.width * haloWidthRatios[index]
-                val height = (36 - index * 10).dp.toPx()
+                val height = (42 - index * 12).dp.toPx()
                 val ringAlpha = if (protectionOn) (0.38f + index * 0.12f) else 0.22f
                 drawOval(
                     color = haloRingColor.copy(alpha = ringAlpha),
@@ -206,11 +203,11 @@ fun HeroPhoneIllustration(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = screenLightAlpha * (activeGlowPulse?.value ?: 0.7f) }
+                    .graphicsLayer { alpha = screenLightAlpha * glowPulse.value }
                     .drawWithCache {
                         val glow = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF6B7CFF).copy(alpha = 0.24f),
+                                Color(0xFF6B7CFF).copy(alpha = 0.34f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width / 2f, size.height * 0.52f),
@@ -287,20 +284,20 @@ fun HeroPhoneIllustration(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = activeGlowPulse?.value ?: 0.7f }
+                                .graphicsLayer { alpha = glowPulse.value }
                                 .background(screenGlowBrush)
                         )
                         // Subtle glowing mini shield icon inside active lit screen
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(22.dp),
+                                .size(30.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
-                                    .graphicsLayer { alpha = 0.22f * (activeGlowPulse?.value ?: 0.7f) }
+                                    .graphicsLayer { alpha = 0.22f * glowPulse.value }
                                     .clip(CircleShape)
                                     .background(Color.White)
                             )
@@ -308,7 +305,7 @@ fun HeroPhoneIllustration(
                                 imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
                                 tint = Color.White.copy(alpha = 0.92f),
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

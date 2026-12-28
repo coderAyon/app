@@ -1,5 +1,6 @@
 package com.example.app.ui.components
 
+import com.example.app.ui.theme.SlateCardElevated
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -49,7 +50,6 @@ import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.EmeraldBg
 import com.example.app.ui.theme.IndigoSoft
 import com.example.app.ui.theme.IndigoTintBg
-import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.SlateCard
 import com.example.app.ui.theme.TextPrimary
@@ -118,14 +118,14 @@ fun SevenDayTrendCard(
     )
     val selectDay: (Int) -> Unit = { selectedDate = days[it].key }
 
-    GuardianCard(shadowElevation = 0.dp) {
+    GuardianCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
-                Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(metric.tint),
+                Modifier.size(40.dp).clip(MaterialTheme.shapes.small).background(metric.tint),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.ShowChart, null, tint = metric.accent, modifier = Modifier.size(19.dp))
@@ -135,18 +135,18 @@ fun SevenDayTrendCard(
                 Text(metric.axisLabel, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
             Row(
-                modifier = Modifier.selectableGroup().clip(MaterialTheme.shapes.small).background(MidnightSlate).padding(3.dp),
+                modifier = Modifier.selectableGroup().clip(MaterialTheme.shapes.small).background(SlateCardElevated).padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 TrendMetric.entries.forEach { option ->
                     val active = metric == option
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(if (active) metric.accent else Color.Transparent)
                             .selectable(selected = active, role = Role.Tab, onClick = { metric = option })
-                            .heightIn(min = 36.dp)
-                            .padding(horizontal = 8.dp),
+                            .heightIn(min = 38.dp)
+                            .padding(horizontal = 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -164,10 +164,9 @@ fun SevenDayTrendCard(
                 .fillMaxWidth()
                 .padding(top = 12.dp)
                 .clip(MaterialTheme.shapes.medium)
-                .background(Brush.verticalGradient(listOf(metric.tint, SlateCard)))
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -181,7 +180,7 @@ fun SevenDayTrendCard(
                         selectedValue?.let {
                             if (metric == TrendMetric.REELS) "$it Reels" else metric.format(it)
                         } ?: "No data",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                         color = TextPrimary
                     )
                 }
@@ -194,7 +193,7 @@ fun SevenDayTrendCard(
                         else -> "${metric.format(abs(difference))} less"
                     }
                     Column(
-                        modifier = Modifier.clip(MaterialTheme.shapes.small).background(SlateCard)
+                        modifier = Modifier.clip(MaterialTheme.shapes.small).background(metric.tint)
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.End
                     ) {
@@ -232,7 +231,7 @@ fun SevenDayTrendCard(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 1.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(if (active) metric.tint else Color.Transparent)
                             .selectable(selected = active, role = Role.Tab, onClick = { selectDay(index) })
                             .semantics { contentDescription = "${day.dateLabel}, $spokenValue" }
@@ -329,7 +328,7 @@ private fun TrendPlot(
                     close()
                 }
                 drawPath(area, fillBrush)
-                drawPath(line, accent, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(line, accent, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
             }
         }
         points.forEachIndexed { index, point ->
@@ -341,8 +340,8 @@ private fun TrendPlot(
                 if (abs(cursorX - point.x) < slotWidth * 0.15f) {
                     drawCircle(color.copy(alpha = 0.18f), 8.dp.toPx(), point)
                 }
-                drawCircle(SlateCard, 5.dp.toPx(), point)
-                drawCircle(color, 3.5.dp.toPx(), point)
+                drawCircle(SlateCard, 6.dp.toPx(), point)
+                drawCircle(color, 4.dp.toPx(), point)
             }
         }
     }

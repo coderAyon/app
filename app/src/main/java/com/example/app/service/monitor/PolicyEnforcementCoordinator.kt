@@ -194,14 +194,14 @@ class PolicyEnforcementCoordinator(
         }
 
         if (overlayLockManager.currentMode() == LockOverlayMode.STUDY_CONTENT_PAUSED &&
-            !policy.isYoutubeStudyFilterActive(now)
+            !policy.isYoutubeStudyFilterActive()
         ) {
             overlayLockManager.hideOverlay()
         }
 
         if (overlayLockManager.currentMode() == LockOverlayMode.BROWSER_BLOCKED &&
             overlayLockManager.currentTargetKey().startsWith("BROWSER:STUDY:") &&
-            !policy.isBrowserStudyFilterActive(now)
+            !policy.isBrowserStudyFilterActive()
         ) {
             overlayLockManager.hideOverlay()
         }
@@ -230,10 +230,9 @@ class PolicyEnforcementCoordinator(
         val blockedNowSorted = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now).sorted()
         val refreshSignature = buildString {
             append(policy.childDeviceId).append('|')
-            append(policy.isYoutubeStudyFilterActive(now)).append('|')
+            append(policy.isYoutubeStudyFilterActive()).append('|')
             append(policy.studyModeEnabled).append('|')
             append(scheduleState.isStudyModeActive).append('|')
-            append(policy.examModeEnabled).append('|')
             append(policy.reelsLimit).append('|')
             append(policy.perAppReelsLimits.entries.sortedBy { it.key }.joinToString(",")).append('|')
             append(policy.perAppTimeLimitsMinutes.entries.sortedBy { it.key }.joinToString(",")).append('|')

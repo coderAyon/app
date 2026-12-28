@@ -133,7 +133,7 @@ fun BuiltInQrScannerView(
             modifier = modifier
                 .fillMaxWidth()
                 .height(height),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MidnightSlate,
             border = BorderStroke(1.dp, SlateBorder)
         ) {
@@ -197,7 +197,7 @@ fun BuiltInQrScannerView(
                             permissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSafe, contentColor = MidnightSlate)
                 ) {
                     Text(
@@ -258,9 +258,9 @@ fun BuiltInQrScannerView(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(Color.Black)
-            .border(1.dp, EmeraldSafe.copy(alpha = 0.4f), RoundedCornerShape(18.dp)),
+            .border(1.dp, EmeraldSafe.copy(alpha = 0.4f), RoundedCornerShape(22.dp)),
         contentAlignment = Alignment.Center
     ) {
         AndroidView(
@@ -347,7 +347,7 @@ fun BuiltInQrScannerView(
         Box(
             modifier = Modifier
                 .size((height.value * 0.62f).dp)
-                .border(2.dp, EmeraldSafe, RoundedCornerShape(16.dp))
+                .border(2.dp, EmeraldSafe, RoundedCornerShape(18.dp))
         )
 
         cameraBindError?.let { errMsg ->
@@ -355,7 +355,7 @@ fun BuiltInQrScannerView(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(16.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color.Black.copy(alpha = 0.82f)
             ) {
                 Text(
