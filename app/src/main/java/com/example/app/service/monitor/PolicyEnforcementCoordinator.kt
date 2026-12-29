@@ -40,6 +40,7 @@ class PolicyEnforcementCoordinator(
     @Volatile
     private var lastLockActiveState: Boolean = false
     private var lastPolicyRefreshSignature: String = ""
+    private var lastLockedApps: Set<String>? = null
 
     @Volatile
     private var bootAlertSentThisSession: Boolean = false
@@ -76,6 +77,10 @@ class PolicyEnforcementCoordinator(
             overlayLockManager.hideOverlay()
             return
         }
+        lastLockedApps?.let { before ->
+            if (before != policy.blockedPackages) preferences.endContentOverrideForNewLocks(before, policy.blockedPackages)
+        }
+        lastLockedApps = policy.blockedPackages
         val effectiveHideMode = policy.effectiveHideAppMode()
         preferences.setChildHideAppMode(effectiveHideMode)
         AppIconManager.syncLauncherVisibility(

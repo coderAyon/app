@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,8 +87,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
@@ -108,6 +107,7 @@ import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 @Composable
 fun GuardianCard(
@@ -223,10 +223,7 @@ fun PinEntryDialog(
     onPinInputChanged: () -> Unit = {},
     onPinComplete: (String) -> Unit
 ) {
-    Dialog(
-        onDismissRequest = { onDismiss?.invoke() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    LockDialog(onDismissRequest = { onDismiss?.invoke() }) {
         Box(
             modifier = Modifier
                 .widthIn(max = 360.dp)
@@ -259,6 +256,8 @@ fun PinEntryPanel(
     secondaryActionText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     requireManualSubmit: Boolean = false,
+    /** Checks the PIN at the fourth digit, without the slide bar. */
+    submitOnFourthDigit: Boolean = false,
     isUnlocked: Boolean = false,
     expandVertically: Boolean = false,
     submitButtonText: String = "Slide to Unlock",
@@ -271,6 +270,17 @@ fun PinEntryPanel(
     LaunchedEffect(errorMessage) {
         if (requireManualSubmit && !errorMessage.isNullOrBlank() && !isUnlocked) {
             pin = ""
+        }
+    }
+
+    if (submitOnFourthDigit) {
+        val submit by rememberUpdatedState(onPinComplete)
+        LaunchedEffect(pin) {
+            if (pin.length == 4) {
+                // Just long enough to see the fourth dot fill.
+                delay(120L)
+                submit(pin)
+            }
         }
     }
 
@@ -449,7 +459,7 @@ fun PinEntryPanel(
                 )
             }
 
-            if (requireManualSubmit) {
+            if (requireManualSubmit && !submitOnFourthDigit) {
                 Spacer(modifier = Modifier.height(12.dp))
                 SlideToUnlockBar(
                     pin = pin,

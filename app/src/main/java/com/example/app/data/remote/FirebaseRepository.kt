@@ -978,8 +978,26 @@ class FirebaseRepository(
         }
 
         var registration: ListenerRegistration? = null
-        var parseJob: kotlinx.coroutines.Job? = null
+        var unlinkCheckJob: kotlinx.coroutines.Job? = null
         val regLock = Any()
+
+        // Right after pairing the server can still answer with the state from before it. So "no parent" counts
+        // only when the server says it again a moment later; a wrong unlink would undo the pairing.
+        fun confirmUnlink() {
+            if (unlinkCheckJob?.isActive == true) return
+            unlinkCheckJob = launch {
+                var confirmed = 0
+                while (isActive && confirmed < UNLINK_CONFIRMATIONS) {
+                    delay(UNLINK_CONFIRM_DELAY_MS)
+                    val fresh = runCatching {
+                        db.collection(COLLECTION_DEVICES).document(childDeviceId).get(Source.SERVER).await()
+                    }.getOrNull() ?: continue
+                    if (fresh.exists() && !fresh.getString("parentId").isNullOrBlank()) return@launch
+                    confirmed++
+                }
+                trySend(ChildPolicySyncEvent.UnlinkedByParent)
+            }
+        }
 
         suspend fun ensureAnonAuth() {
             val firebaseAuth = auth() ?: return
@@ -1020,6 +1038,11 @@ class FirebaseRepository(
                             parsedPolicy = parsedPolicy
                         ) ?: return@addSnapshotListener
 
+                        if (event is ChildPolicySyncEvent.UnlinkedByParent) {
+                            confirmUnlink()
+                            return@addSnapshotListener
+                        }
+                        unlinkCheckJob?.cancel()
                         if (event is ChildPolicySyncEvent.Updated &&
                             preferences.isChildPaired() &&
                             preferences.getOrCreateChildDeviceId() == childDeviceId
@@ -3015,6 +3038,8 @@ class FirebaseRepository(
         private const val INVITE_LINK_TTL_MS = 24 * 60 * 60_000L
         private const val PAIRING_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000L
         private const val FIRESTORE_WRITE_TIMEOUT_MS = 6_500L
+        private const val UNLINK_CONFIRMATIONS = 2
+        private const val UNLINK_CONFIRM_DELAY_MS = 1_200L
         private const val FIRESTORE_TRANSACTION_TIMEOUT_MS = 10_000L
     }
 }

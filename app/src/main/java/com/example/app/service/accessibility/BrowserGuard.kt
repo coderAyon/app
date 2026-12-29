@@ -166,7 +166,8 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
         }
         if (shouldSendAlert && service.container.preferences.isLocalProtectionDevice()) {
             val childId = service.container.preferences.getOrCreateChildDeviceId()
-            val surface = if (decision.isIncognitoDetected) "Incognito / Private Mode" else "Browser"
+            val browser = service.container.usageStatsCollector.resolveAppLabel(pkg)
+            val surface = if (decision.isIncognitoDetected) "$browser (private mode)" else browser
             service.container.firebaseRepository.pushSecurityAlert(
                 childDeviceId = childId,
                 alert = SecurityAlert(
@@ -176,7 +177,7 @@ internal class BrowserGuard(private val service: GuardianAccessibilityService) {
                         decision.isStudyFiltered -> "Browser Study Mode Blocked"
                         else -> "Restricted Website Blocked"
                     },
-                    detail = "Blocked $sanitizedTarget in $surface ($pkg)",
+                    detail = "Blocked $sanitizedTarget in $surface",
                     timestamp = now
                 )
             )

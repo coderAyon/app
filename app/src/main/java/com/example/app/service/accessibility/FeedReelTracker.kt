@@ -72,10 +72,12 @@ internal object FeedReelFinder {
         screenHeight: Int,
         app: SocialApp?
     ): FeedReel? {
-        // The bottom bar and the top tabs say "Reels" as well, but they are outside the list.
+        // The bottom bar and the top tabs say "Reels" as well. They are outside the list, or lie over its edge.
         val marks = nodes.filter { mark ->
             val y = (mark.top + mark.bottom) / 2
-            hasReelMark(mark, app) && mark !in lists && lists.any { y in it.top..it.bottom }
+            hasReelMark(mark, app) && mark !in lists && lists.any { y in it.top..it.bottom } &&
+                !isInTabBar(mark, nodes, screenWidth) &&
+                (mark.reelView || isRealReelMark(mark, nodes, screenWidth, screenHeight))
         }
         if (marks.isEmpty()) return null
         val middle = screenHeight / 2
@@ -83,6 +85,38 @@ internal object FeedReelFinder {
             marks.any { (it.top + it.bottom) / 2 in card.top..card.bottom } && !holdsTray(card, nodes, screenWidth, screenHeight)
         }.minWithOrNull(compareBy({ kotlin.math.abs((it.top + it.bottom) / 2 - middle) }, { it.bottom - it.top })) ?: return null
         return FeedReel(UNNAMED, detailsOf(card, nodes))
+    }
+
+    /**
+     * Facebook writes "Reel" on every video of the feed, also on adverts and news clips. Only an upright
+     * video is one; a square or wide video is an ordinary post, and so is an advert of any shape.
+     */
+    private fun isRealReelMark(mark: FeedNode, nodes: List<FeedNode>, screenWidth: Int, screenHeight: Int): Boolean {
+        val width = mark.right - mark.left
+        val height = mark.bottom - mark.top
+        // A wide, low line that says nothing but "Reels" is the title of a row of previews.
+        if (width < screenWidth * 0.7f) return nodes.none {
+            it !== mark && it.text == mark.text && it.right - it.left >= screenWidth * 0.7f &&
+                it.left <= mark.left && it.right >= mark.right && it.top <= mark.top && it.bottom >= mark.bottom
+        }
+        if (height < screenHeight * 0.28f) return mark.text.any { it in ",·•|\n" }
+        return height >= width * 1.2f && nodes.none {
+            (it.bottom in (mark.top - (screenHeight * 0.2f).toInt())..mark.top && adHeader.containsMatchIn(it.text)) ||
+                (it.top in mark.bottom - 8..mark.bottom + (screenHeight * 0.06f).toInt() && adFooter.containsMatchIn(it.text))
+        }
+    }
+
+    private val adHeader = Regex("^(?:ad|sponsored|hide ad|বিজ্ঞাপন|স্পনসর(?:ড|্ড)?)(?![\\p{L}\\p{M}])", RegexOption.IGNORE_CASE)
+    private val adFooter = Regex("^(?:shared link:|install now$|shop now$|learn more$|sign up$|send message$)", RegexOption.IGNORE_CASE)
+
+    /** Tabs stand in one row and are all the same size; the label of a post stands alone. */
+    private fun isInTabBar(mark: FeedNode, nodes: List<FeedNode>, screenWidth: Int): Boolean {
+        val width = mark.right - mark.left
+        if (width > screenWidth * 0.34f) return false
+        fun near(a: Int, b: Int) = kotlin.math.abs(a - b) <= 4
+        return nodes.filter {
+            near(it.top, mark.top) && near(it.bottom, mark.bottom) && near(it.right - it.left, width) && !near(it.left, mark.left)
+        }.distinctBy { it.left }.size >= 2
     }
 
     private fun detailsOf(card: FeedNode, nodes: List<FeedNode>): Set<String> = ReelsDetector.contentTokens(

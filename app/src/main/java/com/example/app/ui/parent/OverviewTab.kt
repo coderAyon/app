@@ -97,7 +97,8 @@ fun OverviewTab(
     onEditDevice: (String) -> Unit,
     onOpenAllDevices: () -> Unit,
     onToggleProtection: (Boolean) -> Unit,
-    onRequestUnlinkDevice: () -> Unit = {},
+    /** Null where there is no device to remove, as on the own phone in personal use. */
+    onRequestUnlinkDevice: (() -> Unit)? = null,
     isOverviewVisible: () -> Boolean = { true },
     bottomContentPadding: Dp = 0.dp,
     loadDayUsage: (suspend (dayStartMs: Long) -> UsageDayDetail?)? = null,
@@ -400,9 +401,11 @@ fun OverviewTab(
                 showDeviceDetailsSheet = false
                 onOpenAllDevices()
             },
-            onRemoveDevice = {
-                showDeviceDetailsSheet = false
-                onRequestUnlinkDevice()
+            onRemoveDevice = onRequestUnlinkDevice?.let { request ->
+                {
+                    showDeviceDetailsSheet = false
+                    request()
+                }
             },
             onDismiss = { showDeviceDetailsSheet = false }
         )
@@ -490,7 +493,7 @@ private fun DeviceDetailsSheet(
     onEditDeviceInfo: () -> Unit,
     onOpenAppUsage: () -> Unit,
     onSwitchDevices: () -> Unit,
-    onRemoveDevice: () -> Unit,
+    onRemoveDevice: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val policy = child.policy
@@ -633,12 +636,14 @@ private fun DeviceDetailsSheet(
                     onClick = onSwitchDevices
                 )
             }
-            DeviceDetailsActionRow(
-                icon = Icons.Outlined.DeleteOutline,
-                label = "Remove Device",
-                tint = CrimsonAlert,
-                onClick = onRemoveDevice
-            )
+            if (onRemoveDevice != null) {
+                DeviceDetailsActionRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "Remove Device",
+                    tint = CrimsonAlert,
+                    onClick = onRemoveDevice
+                )
+            }
         }
     }
 }

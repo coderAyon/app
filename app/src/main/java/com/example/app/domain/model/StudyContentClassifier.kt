@@ -58,7 +58,6 @@ object StudyContentClassifier {
         "reel_watch_fragment",
         "reel_watch_container",
         "reel_player_overlay",
-        "reel_time_bar",
         "reel_multi_format"
     )
 

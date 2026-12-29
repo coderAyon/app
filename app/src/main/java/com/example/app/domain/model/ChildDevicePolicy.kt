@@ -58,7 +58,12 @@ data class SecurityAlert(
     val title: String = "",
     val detail: String = "",
     val timestamp: Long = 0L
-)
+) {
+    /** Alerts made on this phone have no id, so an empty id says nothing. */
+    fun repeats(earlier: SecurityAlert): Boolean =
+        (id.isNotBlank() && id == earlier.id) ||
+            (type == earlier.type && title == earlier.title && kotlin.math.abs(timestamp - earlier.timestamp) < 15_000L)
+}
 
 enum class BonusRequestStatus {
     PENDING,
@@ -350,6 +355,7 @@ data class ChildDevicePolicy(
         return base + effectiveCutSocialInternetPackages()
     }
 
+    /** Sites the browser guard closes once the reels limit is used up. */
     fun reelsBlockedWebDomains(dailyReelsCount: Int, perAppReelsCount: Map<String, Int>): Set<String> {
         val candidates = if (isGlobalReelsLimitExceeded(dailyReelsCount)) {
             SocialAppCatalog.allPrimaryPackages() + perAppReelsLimits.keys
@@ -421,7 +427,8 @@ data class ChildDevicePolicy(
                 domains.addAll(BlockedDomainsCatalog.domainsForPackage(pkg))
             }
         }
-        domains.addAll(reelsBlockedWebDomains(dailyReelsCount, perAppReelsCount))
+        // A used-up reels limit is not added here: DNS works for the whole phone, so it would also stop
+        // long videos and the feed inside the apps. The app itself stops reels, the browser guard the sites.
         return domains
     }
 

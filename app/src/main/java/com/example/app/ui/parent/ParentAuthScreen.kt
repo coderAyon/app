@@ -87,6 +87,7 @@ import com.example.app.ui.components.AvatarImageCodec
 import com.example.app.ui.components.CircularParentAvatar
 import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.lockBackdrop
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
 import com.example.app.ui.theme.CrimsonBg
@@ -197,14 +198,20 @@ fun ParentAuthScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        ElectricIndigo.copy(alpha = 0.14f),
-                        MidnightSlate,
-                        MidnightDeep
+            .then(
+                if (isPinGate || uiState.authStage == ParentAuthStage.CREATE_PIN) {
+                    Modifier.lockBackdrop()
+                } else {
+                    Modifier.background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                ElectricIndigo.copy(alpha = 0.14f),
+                                MidnightSlate,
+                                MidnightDeep
+                            )
+                        )
                     )
-                )
+                }
             )
             .safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter
@@ -775,7 +782,7 @@ fun ParentAuthScreen(
                         PinEntryPanel(
                             title = "Enter Parent PIN",
                             subtitle = if (uiState.pinLockoutRemainingSeconds > 0) {
-                                "Security cooldown active"
+                                "Try again in ${com.example.app.domain.model.PinLockoutPolicy.formatDurationMmSs(uiState.pinLockoutRemainingSeconds)}"
                             } else {
                                 "4-digit security code"
                             },
@@ -785,13 +792,9 @@ fun ParentAuthScreen(
                             onPinInputChanged = onClearPinError,
                             onPinComplete = onVerifyPin,
                             requireManualSubmit = true,
+                            submitOnFourthDigit = true,
                             isUnlocked = uiState.isPinUnlockAnimating,
-                            expandVertically = useFixedPinGateLayout,
-                            submitButtonText = if (uiState.pinLockoutRemainingSeconds > 0) {
-                                "Locked (${com.example.app.domain.model.PinLockoutPolicy.formatDurationMmSs(uiState.pinLockoutRemainingSeconds)})"
-                            } else {
-                                "Slide to Unlock"
-                            }
+                            expandVertically = useFixedPinGateLayout
                         )
                     }
 
@@ -812,13 +815,13 @@ fun ParentAuthScreen(
                             Icon(
                                 imageVector = Icons.Outlined.LockReset,
                                 contentDescription = null,
-                                tint = IndigoSoft,
+                                tint = TextPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = "Forgot PIN? Reset Now",
-                                color = IndigoSoft,
+                                color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

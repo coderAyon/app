@@ -87,7 +87,9 @@ import com.example.app.service.monitor.ShieldNotificationHiderService
 import com.example.app.service.reminders.PrayerReminderAlarm
 import com.example.app.service.vpn.SmartControlVpnService
 import com.example.app.ui.child.StealthCalculatorScreen
+import com.example.app.ui.components.LockDialog
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.lockBackdrop
 import com.example.app.ui.components.ShieldGuardEmblem
 import com.example.app.ui.components.ShieldGuardHeroBadge
 import com.example.app.ui.components.ignoreBatteryOptimizationIntent
@@ -1006,7 +1008,17 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 if (alerts.isEmpty()) Text("No alerts yet.") else LazyColumn(Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(alerts) { alert ->
-                        Column { Text(alert.title, style = MaterialTheme.typography.titleSmall); Text(alert.detail) }
+                        Column {
+                            Text(alert.title, style = MaterialTheme.typography.titleSmall)
+                            Text(alert.detail)
+                            if (alert.timestamp > 0L) {
+                                Text(
+                                    if (System.currentTimeMillis() - alert.timestamp < 60_000L) "Just now" else android.text.format.DateUtils.getRelativeTimeSpanString(alert.timestamp).toString(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -1033,7 +1045,7 @@ internal fun PersonalDashboard(container: AppContainer, launchedFromStealthAlias
                 }
             }
         }
-        Dialog(onDismissRequest = { pinDialog = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        LockDialog(onDismissRequest = { pinDialog = null }) {
             PersonalPinPanel(
                 creating = pinAction == "new",
                 onCancel = { pinDialog = null },
@@ -1167,6 +1179,10 @@ private fun askFingerprint(context: Context, onVerified: () -> Unit) {
     )
 }
 
+// Kept outside the page: closing the app and opening it again must not give new tries.
+private var attempts by mutableIntStateOf(0)
+private var locked by mutableStateOf(false)
+
 @Composable
 private fun PersonalPinPanel(
     creating: Boolean,
@@ -1181,8 +1197,6 @@ private fun PersonalPinPanel(
     val effectiveCreating = creating || resetPinMode
     var firstPin by remember(effectiveCreating) { mutableStateOf<String?>(null) }
     var error by remember(effectiveCreating) { mutableStateOf<String?>(null) }
-    var attempts by rememberSaveable { mutableIntStateOf(0) }
-    var locked by rememberSaveable { mutableStateOf(false) }
     val canResetWithBiometric = remember(context) {
         BiometricAuthHelper.canUseDeviceBiometricOrCredential(context)
     }
@@ -1201,7 +1215,7 @@ private fun PersonalPinPanel(
     }
     LaunchedEffect(locked) { if (locked) { delay(30_000); attempts = 0; locked = false } }
     Box(
-        modifier = if (fullScreen) Modifier.fillMaxSize().background(MidnightSlate).safeDrawingPadding()
+        modifier = if (fullScreen) Modifier.fillMaxSize().lockBackdrop().safeDrawingPadding()
             else Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
@@ -1232,7 +1246,7 @@ private fun PersonalPinPanel(
                     Text(
                         text = "Screen Wellbeing & Safe Protection",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = TextPrimary
                     )
                 }
             }
@@ -1262,6 +1276,7 @@ private fun PersonalPinPanel(
                     secondaryActionText = if (!effectiveCreating && !locked && onCancel != null && fullScreen) "Switch Mode" else null,
                     onSecondaryAction = if (!effectiveCreating && !locked && fullScreen) onCancel else null,
                     requireManualSubmit = true,
+                    submitOnFourthDigit = !effectiveCreating && fullScreen,
                     submitButtonText = when {
                         confirming -> "Slide to Save PIN"
                         effectiveCreating -> "Slide to Continue"

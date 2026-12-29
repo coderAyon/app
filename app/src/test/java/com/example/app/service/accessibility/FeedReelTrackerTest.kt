@@ -64,6 +64,39 @@ class FeedReelTrackerTest {
         assertNull(find(card, FeedNode("Reels", 20, 610, 200, 660), FeedNode("A", 20, 700, 500, 1600), FeedNode("B", 520, 700, 1000, 1600)))
     }
 
+    /** Facebook on the A50: the list reaches under the bottom bar, whose second tab is called "Reels". */
+    @Test fun aTabBarOverTheListDoesNotTurnAPhotoIntoAReel() {
+        val list = FeedNode("", 0, 83, 1080, 2142, scrollable = true)
+        val photo = FeedNode("Photo", 0, 1100, 1080, 2142)
+        val names = listOf("Home", "Reels", "Friends", "Marketplace", "Notifications", "Profile")
+        val tabs = names.mapIndexed { i, name -> FeedNode("$name, tab ${i + 1} of 6", i * 180, 2091, (i + 1) * 180, 2142) }
+        assertNull(FeedReelFinder.find(listOf(list, photo) + tabs, width, height, SocialApp.FACEBOOK))
+        // A post that says it is a Reel is still found above the same bar.
+        val label = FeedNode("Rakib Hasan, Reels, Shared with: Public", 20, 1110, 1060, 1180)
+        assertNotNull(FeedReelFinder.find(listOf(list, photo, label) + tabs, width, height, SocialApp.FACEBOOK))
+    }
+
+    /** Boxes read from Facebook on the A50, where every video in the feed is called "Reel". */
+    @Test fun onlyAnUprightVideoThatIsNoAdvertCounts() {
+        val list = FeedNode("", 0, 83, 1080, 2225, scrollable = true)
+        fun at(vararg nodes: FeedNode) = FeedReelFinder.find(listOf(list) + nodes, width, height, SocialApp.FACEBOOK)
+        val header = FeedNode("12h•Shared with: Public", 144, 216, 264, 254)
+        val adHeader = FeedNode("Ad•Shared with: Public", 144, 216, 264, 254)
+        // An upright Reel between the posts.
+        assertNotNull(at(header, FeedNode("Reel", 0, 399, 1080, 1750)))
+        // The same shape as an advert, by its header or by its footer.
+        assertNull(at(adHeader, FeedNode("Reel", 0, 399, 1080, 1750)))
+        assertNull(at(FeedNode("Reel", 0, 399, 1080, 1750), FeedNode("Shared link: App store, Shop", 0, 1751, 1080, 1866)))
+        // A square advert, a wide news clip, and a video that is half scrolled away.
+        assertNull(at(FeedNode("Ad•Shared with: Public", 144, 578, 249, 616), FeedNode("Reel", 0, 720, 1080, 1800)))
+        assertNull(at(header, FeedNode("Reel", 0, 700, 1080, 1380)))
+        assertNull(at(FeedNode("Reel", 0, 83, 1080, 1134)))
+        // The title of the row of previews next to a post with a picture.
+        assertNull(at(FeedNode("Photo", 0, 399, 1080, 1861), FeedNode("Reels", 0, 1700, 1080, 1796), FeedNode("Reels", 96, 1725, 500, 1772)))
+        // The next post is an advert, this one is not.
+        assertNotNull(at(header, FeedNode("Reel", 0, 399, 1080, 1750), FeedNode("Ad•Shared with: Public", 144, 2010, 264, 2048)))
+    }
+
     @Test fun countsOnceAfterStayingOnScreen() {
         val tracker = FeedReelTracker()
         val first = find(*reel())

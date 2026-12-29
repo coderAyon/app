@@ -22,6 +22,17 @@ class AppPinUnlocksTest {
     }
 
     @Test
+    fun `locking an app ends its unlock but not the others`() {
+        var stored = AppPinUnlocks.add("", facebook, 1_000L + fiveMinutes, 1_000L)
+        stored = AppPinUnlocks.add(stored, youtube, 1_000L + fiveMinutes, 1_000L)
+        val after = AppPinUnlocks.removeNewlyLocked(stored, emptySet(), setOf(youtube))
+        assertFalse(open(after, youtube, 2_000L))
+        assertTrue(open(after, facebook, 2_000L))
+        // A lock that was there before the unlock does not end it.
+        assertEquals(stored, AppPinUnlocks.removeNewlyLocked(stored, setOf(youtube), setOf(youtube)))
+    }
+
+    @Test
     fun `two apps keep their own times`() {
         var stored = AppPinUnlocks.add("", facebook, 1_000L + fiveMinutes, 1_000L)
         stored = AppPinUnlocks.add(stored, youtube, 200_000L + fiveMinutes, 200_000L)

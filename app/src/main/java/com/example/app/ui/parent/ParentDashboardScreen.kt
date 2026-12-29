@@ -186,6 +186,7 @@ import com.example.app.ui.components.GuardianCard
 import com.example.app.ui.components.OnlineStatusBadge
 import com.example.app.ui.components.PhoneMiniatureThumbnail
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.LockDialog
 import com.example.app.ui.theme.AmberBg
 import com.example.app.ui.theme.AmberWarn
 import com.example.app.ui.theme.CrimsonAlert
@@ -1337,10 +1338,7 @@ private fun ParentTamperGuardDialog(
 
     val action = pendingAdminAction
     if (action != null) {
-        Dialog(
-            onDismissRequest = { pendingAdminAction = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
+        LockDialog(onDismissRequest = { pendingAdminAction = null }) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -36,7 +36,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.annotation.SuppressLint
 import com.example.app.R
+import com.example.app.service.accessibility.GuardianAccessibilityService
+import com.example.app.ui.components.LockBackdropStyle
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.BonusRequestStatus
 import com.example.app.domain.model.PinHasher
@@ -428,6 +431,58 @@ class OverlayLockManager(
         }
     }
 
+    private var topEdgeBlocker: View? = null
+    private var topEdgeBlockerManager: WindowManager? = null
+
+    /**
+     * While the phone is locked, an invisible strip lies over the status bar and takes the touches there, so the
+     * notification panel and the control center cannot be pulled down. Only an accessibility window can be above
+     * the status bar. It is no taller than the status bar, so an incoming call can still be answered.
+     */
+    fun updateTopEdgeBlocker() {
+        mainHandler.post {
+            topEdgeBlocker?.let { old -> runCatching { topEdgeBlockerManager?.removeViewImmediate(old) } }
+            topEdgeBlocker = null
+            topEdgeBlockerManager = null
+            val locked = synchronized(stateLock) {
+                activeMode?.isMandatoryLock() == true && rootOverlayView != null
+            }
+            val host = GuardianAccessibilityService.windowContext()
+            if (!locked || host == null) return@post
+            val manager = host.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            val strip = View(host).apply {
+                isClickable = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                statusBarHeight(),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                title = "ShieldGuard top edge"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            runCatching { manager.addView(strip, params) }.onSuccess {
+                topEdgeBlocker = strip
+                topEdgeBlockerManager = manager
+            }
+        }
+    }
+
+    @SuppressLint("InternalInsetResource", "DiscouragedApi")
+    private fun statusBarHeight(): Int {
+        val id = appContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id != 0) appContext.resources.getDimensionPixelSize(id) else dp(24)
+    }
+
     fun hideOverlay() {
         val capturedSeq = synchronized(stateLock) {
             overlaySeq++
@@ -623,6 +678,7 @@ class OverlayLockManager(
                             rootOverlayView == null
                         }
                         if (nothingShown) playbackSilencer.stop()
+                        updateTopEdgeBlocker()
                     }
                 })
                 windowManager.addView(view, params)
@@ -635,6 +691,7 @@ class OverlayLockManager(
                     activeOverlayTargetKey = targetKey
                     activeOverlayAttachedOrAdding = true
                 }
+                updateTopEdgeBlocker()
             }.onFailure {
                 synchronized(stateLock) {
                     if (overlaySeq == capturedSeq) {
@@ -1448,15 +1505,14 @@ private class LockBackdrop : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun draw(canvas: Canvas) {
-        canvas.drawColor(Color.parseColor("#C8D3FF"))
-        wave(canvas, "#A5B3F5", 0.64f)
-        wave(canvas, "#7F90E8", 0.82f)
+        canvas.drawColor(LockBackdropStyle.BASE)
+        LockBackdropStyle.WAVES.forEach { (color, top) -> wave(canvas, color, top) }
     }
 
-    private fun wave(canvas: Canvas, color: String, top: Float) {
+    private fun wave(canvas: Canvas, color: Int, top: Float) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
-        paint.color = Color.parseColor(color)
+        paint.color = color
         canvas.drawPath(Path().apply {
             moveTo(0f, h * top)
             cubicTo(w * 0.35f, h * (top - 0.13f), w * 0.72f, h * (top + 0.16f), w, h * (top - 0.02f))

@@ -3,10 +3,14 @@ package com.example.app.service.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
@@ -57,6 +61,132 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
 
     @Volatile
     private var lastPowerMenuActionElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastLockEscapeCheckElapsedMs: Long = 0L
+
+    /**
+     * The lock screen is an overlay: the notification shade opens above it, and Android hides it while
+     * pages such as App info are open. So during a lock the shade is closed and Settings is left at once.
+     */
+    internal fun handleLockEscape(event: AccessibilityEvent, eventPkg: String, nowElapsed: Long) {
+        if (eventPkg == service.packageName) return
+        val km = service.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km?.isKeyguardLocked == true) return
+        if (AntiTamperDetector.isEscapeFromLock(eventPkg)) {
+            leaveSettingsWhileLocked(LOCK_ESCAPE_TRIES)
+            pushTamperAlert(
+                title = "Tried to Open Settings While Locked",
+                detail = "Closed Settings because the phone is locked",
+                nowElapsed = nowElapsed
+            )
+            return
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            service.mainHandler.postDelayed({
+                if (service.container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()) {
+                    leaveSettingsIfOpenWhileLocked()
+                }
+            }, LOCK_ESCAPE_CHECK_MS)
+        }
+        if (eventPkg != "com.android.systemui") return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            nowElapsed - lastLockEscapeCheckElapsedMs < LOCK_ESCAPE_CHECK_MS
+        ) return
+        lastLockEscapeCheckElapsedMs = nowElapsed
+        if (isNotificationShadeOpen()) closeNotificationShade()
+    }
+
+    /** Also called by the regular check, for a page that opened without sending an event. */
+    internal fun leaveSettingsIfOpenWhileLocked() {
+        if (isLockScreenEscaped()) leaveSettingsWhileLocked(LOCK_ESCAPE_TRIES)
+    }
+
+    private fun isLockScreenEscaped(): Boolean =
+        AntiTamperDetector.isEscapeFromLock(openAppPackage()) ||
+            AntiTamperDetector.isLockScreenCoveredBy(
+                activePackage = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull(),
+                ownPackage = service.packageName
+            )
+
+    private fun leaveSettingsWhileLocked(triesLeft: Int) {
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        if (triesLeft <= 1) return
+        service.mainHandler.postDelayed({
+            val stillLocked = service.container.policyEnforcementCoordinator.overlayLockManager.isMandatoryLockActive()
+            if (stillLocked && isLockScreenEscaped()) {
+                leaveSettingsWhileLocked(triesLeft - 1)
+            }
+        }, LOCK_ESCAPE_CHECK_MS)
+    }
+
+    /** The app in front below our own lock screen. */
+    private fun openAppPackage(): String? = runCatching {
+        service.windows.orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .firstNotNullOfOrNull { window ->
+                window.root?.packageName?.toString()?.takeIf { it.isNotBlank() && it != service.packageName }
+            }
+    }.getOrNull()
+
+    private fun isNotificationShadeOpen(): Boolean = runCatching {
+        val half = service.resources.displayMetrics.heightPixels / 2
+        val bounds = Rect()
+        service.windows.orEmpty().any { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            window.getBoundsInScreen(bounds)
+            if (bounds.height() < half) return@any false
+            val root = window.root ?: return@any false
+            if (root.packageName?.toString()?.contains("systemui") != true) return@any false
+            // Each brand builds its control center differently, so any large panel counts. The older way
+            // of closing it would close the power menu too, so that one is left out.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return@any true
+            val isKnownPanel = NOTIFICATION_SHADE_VIEW_IDS.any { id ->
+                root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/$id").orEmpty()
+                    .any { it.isVisibleToUser }
+            }
+            if (isKnownPanel) return@any true
+            val panel = service.screenReader.extractPowerMenuOnlyContext(null, "com.android.systemui")
+            !AntiTamperDetector.isPowerMenuLayout(panel.viewIds, panel.classNames) &&
+                !AntiTamperDetector.isPowerMenuTamperAttempt(
+                    packageName = "com.android.systemui",
+                    screenTexts = panel.textsAndDescriptions,
+                    viewIds = panel.viewIds,
+                    classNames = panel.classNames,
+                    isSetupComplete = true,
+                    isTamperBypassActive = false,
+                    blockPowerMenuEnabled = true
+                )
+        }
+    }.getOrDefault(false)
+
+    private fun closeNotificationShade() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        } else {
+            @Suppress("DEPRECATION", "MissingPermission")
+            runCatching { service.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) }
+        }
+    }
+
+    /** Asks for the PIN as soon as our own row is tapped in Settings. True when it did. */
+    internal fun stopProtectedRowClick(pkg: String, clickedTexts: List<String>, uiContext: ScreenUiContext, nowElapsed: Long): Boolean {
+        val prefs = service.container.preferences
+        if (!AntiTamperDetector.isProtectedSettingsRowClick(
+                packageName = pkg,
+                clickedTexts = clickedTexts,
+                isSetupComplete = prefs.isTamperGuardSetupActive(),
+                isTamperBypassActive = prefs.isTamperBypassActive()
+            )
+        ) return false
+        val label = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
+        triggerAntiTamperPrompt(
+            pkg = pkg,
+            actionLabel = if (label == "accessibility protection") label else "app uninstall",
+            nowElapsed = nowElapsed
+        )
+        return true
+    }
 
     internal fun trackShieldGuardSettingsContext(
         pkg: String,
@@ -198,7 +328,7 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
                             actionLabel = "app uninstall",
                             nowElapsed = nowElapsed
                         )
-                    } else {
+                    } else if (!stopProtectedRowClick(eventPkg, clickedTexts, uiContext, nowElapsed)) {
                         checkAntiTamper(checkPkg, uiContext, nowElapsed)
                     }
                 }
@@ -253,7 +383,12 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
             nowElapsedMs = nowElapsed,
             restrictDeviceSettings = isChildRole,
-            includeStealthAlias = stealthActive
+            includeStealthAlias = stealthActive,
+            viewIds = uiContext.viewIds,
+            classNames = uiContext.classNames,
+            isPhoneInEnglish = service.resources.configuration.locale0() == "en" &&
+                uiContext.textsAndDescriptions.count { text -> text.any { it.isLetter() && it.code > 0x24F } } < 3,
+            namesOtherApp = { namesOtherApp(uiContext.textsAndDescriptions) }
         )
         if (isTamper) {
             val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
@@ -261,6 +396,31 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             return
         }
         checkAntiBypass(pkg, uiContext, nowElapsed)
+    }
+
+    private fun android.content.res.Configuration.locale0(): String =
+        androidx.core.os.ConfigurationCompat.getLocales(this)[0]?.language.orEmpty()
+
+    @Volatile
+    private var otherAppLabels: Set<String> = emptySet()
+
+    @Volatile
+    private var otherAppLabelsReadElapsedMs: Long = 0L
+
+    private fun namesOtherApp(texts: List<String>): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (otherAppLabels.isEmpty() || now - otherAppLabelsReadElapsedMs > APP_LABELS_MAX_AGE_MS) {
+            val pm = service.packageManager
+            otherAppLabels = runCatching {
+                pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                    .filter { it.activityInfo?.packageName != service.packageName }
+                    .mapNotNull { it.activityInfo?.applicationInfo?.loadLabel(pm)?.toString()?.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            }.getOrDefault(emptySet())
+            otherAppLabelsReadElapsedMs = now
+        }
+        return texts.any { it.trim() in otherAppLabels }
     }
 
     internal fun checkAntiBypass(
@@ -332,7 +492,11 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
-    internal fun scheduleDelayedTamperRescan(targetPkg: String) {
+    /**
+     * Reads the page again and keeps doing so while Settings stays in front: a slow phone fills the page
+     * long after it opened, and the events for that can all fall into the scan pause.
+     */
+    internal fun scheduleDelayedTamperRescan(targetPkg: String, delayMs: Long = 140L, emptyTries: Int = 0) {
         if (!AntiTamperDetector.isSettingsOrInstallerPackage(targetPkg) &&
             !AntiTamperDetector.isPlayStorePackage(targetPkg)
         ) {
@@ -341,7 +505,13 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         pendingTamperRescanRunnable?.let { service.mainHandler.removeCallbacks(it) }
         val task = Runnable {
             pendingTamperRescanRunnable = null
-            val activeRoot = service.rootInActiveWindow ?: return@Runnable
+            val activeRoot = service.rootInActiveWindow
+            if (activeRoot == null) {
+                if (emptyTries < SETTINGS_EMPTY_TRIES) {
+                    scheduleDelayedTamperRescan(targetPkg, SETTINGS_WATCH_MS, emptyTries + 1)
+                }
+                return@Runnable
+            }
             val rootPkg = activeRoot.packageName?.toString()?.takeIf { it.isNotBlank() } ?: targetPkg
             if (!AntiTamperDetector.isTamperSurfacePackage(rootPkg)) return@Runnable
             val nowElapsed = SystemClock.elapsedRealtime()
@@ -353,9 +523,12 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             )
             trackShieldGuardSettingsContext(rootPkg, uiContext, nowElapsed)
             checkAntiTamper(rootPkg, uiContext, nowElapsed)
+            if (AntiTamperDetector.isSettingsOrInstallerPackage(rootPkg)) {
+                scheduleDelayedTamperRescan(rootPkg, SETTINGS_WATCH_MS)
+            }
         }
         pendingTamperRescanRunnable = task
-        service.mainHandler.postDelayed(task, 140L)
+        service.mainHandler.postDelayed(task, delayMs)
     }
 
     internal fun triggerAntiTamperPrompt(
@@ -422,10 +595,12 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
 
         pushTamperAlert(
             title = "PIN Required: ${actionLabel.replaceFirstChar { it.uppercase() }}",
-            detail = "Blocked $actionLabel attempt until Parent PIN verification ($pkg)",
+            detail = "Blocked $actionLabel until the ${pinName()} is entered",
             nowElapsed = nowElapsed
         )
     }
+
+    private fun pinName(): String = if (service.container.preferences.isPersonalUse()) "Personal PIN" else "Parent PIN"
 
     private fun pushTamperAlert(title: String, detail: String, nowElapsed: Long) {
         val prefs = service.container.preferences
@@ -572,10 +747,26 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
                 alert = SecurityAlert(
                     type = SecurityAlertType.TAMPER_ATTEMPT,
                     title = "Blocked Power Off / Restart Menu",
-                    detail = "Intercepted on-screen Restart/Power menu and requested Parent PIN ($pkg)",
+                    detail = "Blocked the power menu until the ${pinName()} is entered",
                     timestamp = System.currentTimeMillis()
                 )
             )
         }
+    }
+
+    private companion object {
+        const val SETTINGS_WATCH_MS = 400L
+        const val APP_LABELS_MAX_AGE_MS = 10 * 60_000L
+        const val SETTINGS_EMPTY_TRIES = 15
+        const val LOCK_ESCAPE_TRIES = 6
+        const val LOCK_ESCAPE_CHECK_MS = 200L
+        val NOTIFICATION_SHADE_VIEW_IDS = listOf(
+            "notification_stack_scroller",
+            "quick_settings_panel",
+            "quick_qs_panel",
+            "qs_frame",
+            "control_center",
+            "settings_button"
+        )
     }
 }

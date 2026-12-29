@@ -4,9 +4,15 @@ object AntiTamperDetector {
 
     const val STICKY_CONTEXT_WINDOW_MS = 20_000L
 
+    /** What this phone itself named, on top of the known lists below. */
+    @Volatile
+    internal var deviceApps = DeviceSystemApps.Found(emptySet(), emptySet())
+
     private val MONITORED_SETTINGS_PACKAGES = setOf(
         "com.android.settings",
         "com.android.settings.intelligence",
+        // Samsung shows the Accessibility pages in an app of its own.
+        "com.samsung.accessibility",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
         "com.samsung.android.packageinstaller",
@@ -82,6 +88,9 @@ object AntiTamperDetector {
         "stop shieldguard",
         "turn off shieldguard",
         "accessibility shortcut",
+        // Samsung's page of our own service: no "Use service" text, only our name and description.
+        "app protection shortcut",
+        "uses screen content in supported apps",
         "forget vpn",
         "forget",
         "always-on vpn",
@@ -143,6 +152,7 @@ object AntiTamperDetector {
     fun isSettingsOrInstallerPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         return packageName in MONITORED_SETTINGS_PACKAGES ||
+            packageName in deviceApps.settings ||
             packageName.endsWith(".settings") ||
             packageName.contains("appdetail") ||
             packageName.contains("appmanager") ||
@@ -156,7 +166,8 @@ object AntiTamperDetector {
     fun isLauncherPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         val lower = packageName.lowercase(java.util.Locale.ROOT)
-        return lower.contains("launcher") ||
+        return packageName in deviceApps.launchers ||
+            lower.contains("launcher") ||
             lower == "com.miui.home" ||
             lower.contains("trebuchet") ||
             lower.contains("quickstep")
@@ -264,7 +275,8 @@ object AntiTamperDetector {
             joined.contains("device admin") ||
                 joined.contains("deactivate") ||
                 joined.contains("remove active admin") -> "device admin settings"
-            joined.contains("accessibility") || joined.contains("use service") ->
+            joined.contains("accessibility") || joined.contains("use service") ||
+                joined.contains("uses screen content in supported apps") ->
                 "accessibility protection"
             joined.contains("vpn") || joined.contains("disconnect") || joined.contains("private dns") ->
                 "VPN protection"
@@ -572,7 +584,11 @@ object AntiTamperDetector {
         lastShieldGuardContextElapsedMs: Long = 0L,
         nowElapsedMs: Long = 0L,
         restrictDeviceSettings: Boolean = true,
-        includeStealthAlias: Boolean = false
+        includeStealthAlias: Boolean = false,
+        viewIds: List<String> = emptyList(),
+        classNames: List<String> = emptyList(),
+        isPhoneInEnglish: Boolean = true,
+        namesOtherApp: () -> Boolean = { true }
     ): Boolean {
         if (!isSetupComplete || isTamperBypassActive) return false
         val normalized = screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
@@ -606,6 +622,13 @@ object AntiTamperDetector {
             if (isPrivateDnsTamperNormalized(normalized)) return true
         }
 
+        if (mentionsOurApp(normalized) && isOwnAppPageByLayout(packageName, viewIds, classNames)) return true
+        // The words below are English. In another language a page that names only our app is about our app;
+        // the permission question is left out, because it also names only the app that asks.
+        if (!isPhoneInEnglish && mentionsOurApp(normalized) &&
+            !packageName.orEmpty().contains("permissioncontroller") && !namesOtherApp()
+        ) return true
+
         if (isSettingsSearchSurface(packageName, normalized)) return false
         if (isAppListOverviewScreen(normalized)) return false
         if (isExplicitOtherAppUninstallModal(normalized, includeStealthAlias)) return false
@@ -623,6 +646,43 @@ object AntiTamperDetector {
             CONFIRMATION_DIALOG_MARKERS.any { marker -> text.contains(marker) }
         }
     }
+
+    /** Knows App info, its sub-pages and the uninstall dialog by their layout, so in every phone language. */
+    private fun isOwnAppPageByLayout(
+        packageName: String?,
+        viewIds: List<String>,
+        classNames: List<String>
+    ): Boolean = viewIds.any { it.contains("entity_header", ignoreCase = true) } ||
+        (packageName.orEmpty().contains("packageinstaller") &&
+            classNames.any { it.contains("uninstall", ignoreCase = true) })
+
+    /** A tap on our own row in a Settings list. It is stopped here, before App info can open. */
+    fun isProtectedSettingsRowClick(
+        packageName: String?,
+        clickedTexts: List<String>,
+        isSetupComplete: Boolean,
+        isTamperBypassActive: Boolean
+    ): Boolean = isSetupComplete && !isTamperBypassActive &&
+        isSettingsOrInstallerPackage(packageName) &&
+        mentionsProtectedApp(clickedTexts)
+
+    /** While the phone is locked nobody has a reason to be in these apps; they can also hide the lock screen. */
+    fun isEscapeFromLock(packageName: String?): Boolean =
+        isSettingsOrInstallerPackage(packageName) || isPlayStorePackage(packageName)
+
+    /**
+     * Our lock screen normally has the focus. When another app has it, that app hides the lock screen, as the
+     * "Open with" window does. Phone calls stay open.
+     */
+    fun isLockScreenCoveredBy(activePackage: String?, ownPackage: String): Boolean {
+        if (activePackage.isNullOrBlank() || activePackage == ownPackage || isLauncherPackage(activePackage)) return false
+        return LOCK_SCREEN_ALLOWED.none { activePackage.contains(it) }
+    }
+
+    private val LOCK_SCREEN_ALLOWED = listOf(
+        "systemui", "incallui", "dialer", "telecom", "com.android.phone", "cellbroadcast", "emergency",
+        "inputmethod", "honeyboard", "biometrics"
+    )
 
     /**
      * Detects when an authenticated Parent (during an active post-PIN bypass window)
@@ -752,6 +812,12 @@ object AntiTamperDetector {
         }
         return hasTitle && hasModeControls
     }
+
+    /** The power menu, not the notification panel. Known by its layout, so in every phone language. */
+    fun isPowerMenuLayout(viewIds: List<String>, classNames: List<String>): Boolean =
+        (viewIds + classNames).any {
+            it.contains("global_actions", ignoreCase = true) || it.contains("globalactions", ignoreCase = true)
+        }
 
     fun isPowerMenuTamperAttempt(
         packageName: String?,

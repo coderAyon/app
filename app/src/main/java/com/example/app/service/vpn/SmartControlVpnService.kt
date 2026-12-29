@@ -917,6 +917,7 @@ class SmartControlVpnService : VpnService() {
     }
 
     private fun reportBlockedDomainAttempt(domain: String) {
+        if (!BlockedDomainsCatalog.isWebsiteVisit(domain)) return
         val now = System.currentTimeMillis()
         val prev = lastDomainAlertAt[domain] ?: 0L
         if (now - prev < DOMAIN_ALERT_COOLDOWN_MS) return

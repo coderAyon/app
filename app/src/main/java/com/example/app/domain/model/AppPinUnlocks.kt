@@ -13,6 +13,13 @@ object AppPinUnlocks {
         return all.entries.joinToString(";") { "${it.key}=${it.value}" }
     }
 
+    /** Takes the unlock back from every app that was locked after it: a new lock counts right away. */
+    fun removeNewlyLocked(stored: String, lockedBefore: Set<String>, lockedNow: Set<String>): String {
+        val new = lockedNow.mapTo(mutableSetOf(), SocialAppCatalog::canonicalPackageFor) -
+            lockedBefore.mapTo(mutableSetOf(), SocialAppCatalog::canonicalPackageFor)
+        return parse(stored).filterKeys { it !in new }.entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
+
     /** [maxMs] rejects a time from before a restart, when the phone's running time was longer. */
     fun isUnlocked(stored: String, packageName: String, nowElapsedMs: Long, maxMs: Long): Boolean {
         if (stored.isBlank() || packageName.isBlank()) return false

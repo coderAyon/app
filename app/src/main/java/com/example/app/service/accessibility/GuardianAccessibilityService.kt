@@ -168,6 +168,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
         container.policyEnforcementCoordinator.overlayLockManager.playbackSilencer.evictBehindPopup =
             mediaControl::evictBehindPopup
+        serviceScope.launch(Dispatchers.IO) { AntiTamperDetector.deviceApps = DeviceSystemApps.find(applicationContext) }
+        container.policyEnforcementCoordinator.overlayLockManager.updateTopEdgeBlocker()
         youTubeIsOlderThanService = true
         restartYouTubeInBackground()
         startAppTimeLimitWatch()
@@ -285,7 +287,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                 delay(1_500L)
                 if (power?.isInteractive == false || keyguard?.isKeyguardLocked == true) continue
                 val lockMgr = container.policyEnforcementCoordinator.overlayLockManager
-                if (lockMgr.isMandatoryLockActive()) continue
+                if (lockMgr.isMandatoryLockActive()) {
+                    withContext(Dispatchers.Main) { tamperGuard.leaveSettingsIfOpenWhileLocked() }
+                    continue
+                }
                 val snapshot = loadActiveLocalPolicySnapshot() ?: continue
                 val fgPkg = withContext(Dispatchers.Main) {
                     currentForegroundPackage.ifBlank { refreshForegroundPackageFromWindows().orEmpty() }
@@ -561,6 +566,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
 
+        if (!protectionPaused && mandatoryLocked) tamperGuard.handleLockEscape(event, eventPkg, nowElapsed)
+
         if (AntiTamperDetector.isPowerMenuPackage(eventPkg)) {
             if (!protectionPaused) {
                 if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
@@ -826,7 +833,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         } else {
                             activePkg
                         }
-                        tamperGuard.checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                        if (!tamperGuard.stopProtectedRowClick(eventPkg, clickedTexts, uiContext, nowElapsed)) {
+                            tamperGuard.checkAntiTamper(checkPkg, uiContext, nowElapsed)
+                        }
                     } else if (
                         AntiTamperDetector.isLauncherTamperActionClick(
                             packageName = eventPkg,
@@ -1245,14 +1254,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                     reelsGuard.enforceReelsLimitExceeded(policy.childDeviceId, effectiveLimit, effectiveCount, pkg)
                     return@launch
                 }
+                val onShortVideos = inShortForm || SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS
                 val activeSalah = policy.activeSalahPause(now)
-                if (activeSalah != null &&
-                    (inShortForm || com.example.app.domain.model.SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS)
-                ) {
+                if (activeSalah != null && onShortVideos) {
                     reelsGuard.enforceSalahFocusPause(pkg, activeSalah, now)
                     return@launch
                 }
-                if (policy.isMindfulBreakActive(now)) {
+                // The break is from short videos only; the feed and long videos of the same app stay open.
+                if (onShortVideos && policy.isMindfulBreakActive(now)) {
                     reelsGuard.enforceMindfulBreak(policy.mindfulBreakUntilMs)
                     return@launch
                 }
@@ -1638,6 +1647,9 @@ class GuardianAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var activeInstance: GuardianAccessibilityService? = null
+
+        /** For windows that only an accessibility service can put above the status bar. */
+        internal fun windowContext(): android.content.Context? = activeInstance
 
         private val SALAH_PURE_SHORT_FORM_APPS = setOf(
             com.example.app.domain.model.SocialApp.TIKTOK,

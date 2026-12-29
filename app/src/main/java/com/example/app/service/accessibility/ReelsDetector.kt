@@ -1269,9 +1269,10 @@ class ReelsDetector(
             return result
         }
 
+        // Not "reel_time_bar": YouTube leaves that view behind on its Home feed after Shorts were watched.
         private val YOUTUBE_SHORTS_PLAYER_IDS = setOf(
             "reel_watch_player", "reel_recycler", "reel_player", "shorts_player",
-            "reel_time_bar", "reel_multi_format", "shorts_video", "reel_progress",
+            "reel_multi_format", "shorts_video", "reel_progress",
             "reel_watch_fragment", "reel_watch_container", "reel_player_overlay",
             "shorts_watch_player", "shorts_video_player"
         )

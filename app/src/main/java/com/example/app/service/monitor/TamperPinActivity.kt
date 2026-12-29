@@ -28,16 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.example.app.GuardianApplication
 import com.example.app.domain.model.PinHasher
 import com.example.app.ui.components.PinEntryPanel
+import com.example.app.ui.components.lockBackdrop
 import com.example.app.ui.components.protectionAppInfoIntent
 import com.example.app.ui.parent.BiometricAuthHelper
-import com.example.app.ui.theme.CrimsonAlert
-import com.example.app.ui.theme.MidnightDeep
-import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.ShieldGuardTheme
 import kotlinx.coroutines.delay
 
@@ -62,11 +59,10 @@ class TamperPinActivity : ComponentActivity() {
             ShieldGuardTheme {
                 var errorMessage by remember { mutableStateOf<String?>(null) }
                 var isUnlocked by remember { mutableStateOf(false) }
-                var wrongAttempts by remember { mutableIntStateOf(0) }
-                var lockedUntilElapsedMs by remember { mutableLongStateOf(0L) }
 
                 fun unlock() {
                     prefs.grantTamperBypass(TAMPER_UNLOCK_DURATION_MS)
+                    wrongAttempts = 0
                     isUnlocked = true
                     errorMessage = null
                     Toast.makeText(
@@ -104,11 +100,7 @@ class TamperPinActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                listOf(CrimsonAlert.copy(alpha = 0.16f), MidnightSlate, MidnightDeep)
-                            )
-                        )
+                        .lockBackdrop()
                         .safeDrawingPadding()
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     contentAlignment = Alignment.Center
@@ -189,6 +181,10 @@ class TamperPinActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_ACTION_LABEL = "extra_action_label"
         private const val TAMPER_UNLOCK_DURATION_MS = 3 * 60_000L
+
+        // Kept outside the page: leaving it and coming back must not give new tries.
+        private var wrongAttempts by mutableIntStateOf(0)
+        private var lockedUntilElapsedMs by mutableLongStateOf(0L)
 
         /**
          * The guard leaves the Settings screen before it asks for the PIN, so after a correct PIN

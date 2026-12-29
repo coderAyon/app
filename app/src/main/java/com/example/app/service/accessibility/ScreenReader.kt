@@ -326,6 +326,9 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
         }
 
         if (matchingWindowRoot != null) {
+            if (matchingWindowRoot.packageName?.toString() == FacebookLiteScreen.PACKAGE) {
+                runCatching { facebookLiteViewIds(matchingWindowRoot) }.getOrNull()?.let(viewIds::addAll)
+            }
             collectTree(
                 root = matchingWindowRoot,
                 viewIds = viewIds,
@@ -341,6 +344,53 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
             )
         }
         return ScreenUiContext(viewIds, texts, classes, inputs)
+    }
+
+    private fun facebookLiteViewIds(root: AccessibilityNodeInfo): List<String> {
+        val screen = Rect()
+        root.getBoundsInScreen(screen)
+        var level = listOf(root)
+        var visited = 0
+        var mainList: ScreenBox? = null
+        val ids = ArrayList<String>(2)
+        // The lists lie about ten levels deep, below a handful of containers and the tab bar.
+        repeat(16) {
+            val deeper = ArrayList<AccessibilityNodeInfo>()
+            for (node in level) {
+                if (node.className?.toString()?.endsWith("RecyclerView") != true) {
+                    deeper += childrenOf(node)
+                    continue
+                }
+                val list = boxOf(node)
+                val main = mainList
+                if (main != null) {
+                    if (FacebookLiteScreen.isListOnTop(main, list)) return ids + FacebookLiteScreen.COMMENTS_ID
+                } else if (list.width >= screen.width() * 0.95f && list.height >= screen.height() / 2) {
+                    mainList = list
+                    val rows = childrenOf(node)
+                    val boxes = ArrayList<ScreenBox>()
+                    var inner = rows
+                    repeat(3) {
+                        inner = inner.flatMap(::childrenOf).take(80)
+                        inner.mapTo(boxes, ::boxOf)
+                    }
+                    FacebookLiteScreen.viewIdFor(list, rows.map(::boxOf), boxes)?.let(ids::add)
+                }
+            }
+            visited += level.size
+            if (visited > 200 || deeper.isEmpty()) return ids
+            level = deeper
+        }
+        return ids
+    }
+
+    private fun childrenOf(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+        (0 until node.childCount).mapNotNull { node.getChild(it) }.filter { it.isVisibleToUser }
+
+    private fun boxOf(node: AccessibilityNodeInfo): ScreenBox {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        return ScreenBox(bounds.left, bounds.top, bounds.right, bounds.bottom, node.isClickable)
     }
 
     internal fun findTargetAppWindowRoot(

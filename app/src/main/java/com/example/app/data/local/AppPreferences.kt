@@ -49,7 +49,7 @@ class AppPreferences(context: Context) {
     private val _roleFlow = MutableStateFlow(readRole())
     val roleFlow: StateFlow<AppRole> = _roleFlow.asStateFlow()
 
-    private val _personalUsageCounterEnabled = MutableStateFlow(personalPrefs.getBoolean("floating_usage_counter", false))
+    private val _personalUsageCounterEnabled = MutableStateFlow(personalPrefs.getBoolean("floating_usage_counter", true))
     val personalUsageCounterEnabled: StateFlow<Boolean> = _personalUsageCounterEnabled.asStateFlow()
 
     fun setPersonalUsageCounterEnabled(enabled: Boolean) {
@@ -616,6 +616,12 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun endContentOverrideForNewLocks(lockedBefore: Set<String>, lockedNow: Set<String>) = synchronized(PREFS_LOCK) {
+        val stored = contentOverrideApps()
+        val kept = AppPinUnlocks.removeNewlyLocked(stored, lockedBefore, lockedNow)
+        if (kept != stored) prefs.edit().putString(KEY_CONTENT_OVERRIDE_APPS, kept).apply()
+    }
+
     fun clearContentOverrideBypass() {
         prefs.edit()
             .remove(KEY_CONTENT_OVERRIDE_APPS)
@@ -1119,13 +1125,7 @@ class AppPreferences(context: Context) {
         synchronized(PREFS_LOCK) {
             if (parentId.isBlank()) return
             val existing = getParentActivityAlerts(parentId).toMutableList()
-            val duplicateRecent = existing.any {
-                it.id == alert.id ||
-                    (it.type == alert.type &&
-                        it.title == alert.title &&
-                        kotlin.math.abs(it.timestamp - alert.timestamp) < 15_000L)
-            }
-            if (duplicateRecent) return
+            if (existing.any(alert::repeats)) return
             existing.add(0, alert)
             val trimmed = existing.sortedByDescending { it.timestamp }.take(30)
             val arr = JSONArray()

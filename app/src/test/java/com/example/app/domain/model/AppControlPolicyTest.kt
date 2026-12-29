@@ -78,10 +78,24 @@ class AppControlPolicyTest {
         val instagramOnly = policy.effectiveBlockedDomains(2, perAppReelsCount = mapOf(instagram to 2))
         assertTrue("instagram.com" in instagramOnly)
         assertFalse("messenger.com" in instagramOnly)
-        val globalBudgetReached = policy.copy(studyModeEnabled = false, reelsLimit = 2)
-            .effectiveBlockedDomains(2, perAppReelsCount = mapOf(instagram to 2))
-        assertTrue("youtube.com" in globalBudgetReached)
-        assertFalse("messenger.com" in globalBudgetReached)
+        // A used-up reels limit closes the sites in the browser, but never the internet of the apps:
+        // long videos and the feed keep working.
+        val limitReached = policy.copy(studyModeEnabled = false, internetBlockedPackages = emptySet(), reelsLimit = 2)
+        val counts = mapOf(instagram to 2)
+        assertTrue(limitReached.effectiveBlockedDomains(2, perAppReelsCount = counts).isEmpty())
+        val closedSites = limitReached.reelsBlockedWebDomains(2, counts)
+        assertTrue("youtube.com" in closedSites)
+        assertFalse("messenger.com" in closedSites)
+    }
+
+    @Test
+    fun onlyRealSiteVisitsAreReported() {
+        listOf("facebook.com", "www.facebook.com", "m.youtube.com", "example.com", "cdn.example.com").forEach {
+            assertTrue(it, BlockedDomainsCatalog.isWebsiteVisit(it))
+        }
+        listOf("chat-e2ee-mini.facebook.com", "rr3---sn-jpgjax-q5jr.googlevideo.com", "graph.facebook.com.").forEach {
+            assertFalse(it, BlockedDomainsCatalog.isWebsiteVisit(it))
+        }
     }
 
     @Test

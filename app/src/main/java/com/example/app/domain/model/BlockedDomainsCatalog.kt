@@ -197,6 +197,13 @@ object BlockedDomainsCatalog {
         return AdultContentClassifier.isAdultDomainHost(clean)
     }
 
+    /** False for the servers a social app talks to by itself, such as a video or chat server; nobody visits those. */
+    fun isWebsiteVisit(host: String): Boolean {
+        val clean = host.trim().lowercase(Locale.ROOT).trimEnd('.')
+        val isSocial = ALL_SOCIAL_WEB_DOMAINS.any { clean == it || clean.endsWith(".$it") }
+        return !isSocial || normalizeDomain(clean) in ALL_SOCIAL_WEB_DOMAINS
+    }
+
     fun domainsForPackage(pkg: String): Set<String> {
         return when (SocialAppCatalog.findByPackage(pkg)) {
             SocialApp.FACEBOOK -> FACEBOOK_DOMAINS

@@ -483,8 +483,10 @@ private fun AppControlCard(
         app.countsReels -> {
             val parts = buildList {
                 when {
+                    reelsLimit != null && !customReelsReached && globalReelsExceeded ->
+                        add("$count / $reelsLimit Reels · Daily total used up")
                     reelsLimit != null -> add("$count / $reelsLimit Reels")
-                    globalReelsExceeded -> add("$count Reels today · Global cap hit")
+                    globalReelsExceeded -> add("$count Reels today · Daily total used up")
                     else -> add("$count Reels today")
                 }
                 if (timeLimit != null) {
@@ -499,7 +501,7 @@ private fun AppControlCard(
     val rightBadgeText = when {
         explicitlyLocked -> "Locked"
         studyLocked -> "Study Lock"
-        timeReached && app.countsReels -> "Long Hit"
+        timeReached && app.countsReels -> "Time up"
         timeReached -> "0m left"
         customReelsReached -> "0 left · Hit"
         app.countsReels && globalReelsExceeded -> "Cap hit"
@@ -791,7 +793,7 @@ private fun AppLimitSheet(
 
                     if (isReelsMode && globalLimit != null) {
                         Text(
-                            text = "Defaults to your $globalLimit Reels global cap when custom limit is off.",
+                            text = "All apps together: $globalLimit Reels a day. That total still counts with a limit here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
