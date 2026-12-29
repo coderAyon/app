@@ -530,7 +530,14 @@ data class PairingCodeSession(
     val qrPayload: String,
     val createdAt: Long,
     val expiresAt: Long,
-    val relinkDeviceName: String = ""
+    val relinkDeviceName: String = "",
+    val linkKey: String = ""
+)
+
+/** What the person who opened an invite sees before joining. */
+data class InvitePreview(
+    val parentName: String,
+    val problem: String? = null
 )
 
 data class ChildDeviceCatalogEntry(

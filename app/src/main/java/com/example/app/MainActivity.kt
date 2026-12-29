@@ -1,8 +1,12 @@
 package com.example.app
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.textclassifier.TextClassifier
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -44,6 +48,7 @@ import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
 import com.example.app.ui.child.ChildSetupWizardScreen
 import com.example.app.ui.child.ChildViewModel
+import com.example.app.ui.child.InviteJoinDialog
 import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.onboarding.RoleSelectionScreen
 import com.example.app.ui.onboarding.SplashScreen
@@ -60,6 +65,9 @@ class MainActivity : ComponentActivity() {
     private var pendingInviteUrlState by mutableStateOf("")
     private var pendingInviteSeqState by mutableStateOf(0L)
     private var pendingSwitchToChildInviteUrlState by mutableStateOf("")
+    private var pendingJoinUrlState by mutableStateOf("")
+    private var joinUrlFromClipboard = false
+    private var clipboardInviteChecked = false
     private var inviteBannerNoticeState by mutableStateOf<String?>(null)
     private var launchedFromStealthState by mutableStateOf(false)
 
@@ -100,6 +108,25 @@ class MainActivity : ComponentActivity() {
                             onConsumeInviteUrl = { pendingInviteUrlState = "" }
                         )
                     }
+                }
+
+                if (splashComplete && pendingJoinUrlState.isNotBlank()) {
+                    InviteJoinDialog(
+                        inviteUrl = pendingJoinUrlState,
+                        firebaseRepository = container.firebaseRepository,
+                        quietIfInvalid = joinUrlFromClipboard,
+                        onJoin = {
+                            val url = pendingJoinUrlState
+                            pendingJoinUrlState = ""
+                            container.preferences.setRole(AppRole.CHILD)
+                            pendingInviteUrlState = url
+                            pendingInviteSeqState++
+                        },
+                        onDismiss = {
+                            declinedInvite = pendingJoinUrlState
+                            pendingJoinUrlState = ""
+                        }
+                    )
                 }
 
                 if (pendingSwitchToChildInviteUrlState.isNotBlank()) {
@@ -175,13 +202,37 @@ class MainActivity : ComponentActivity() {
                 pendingSwitchToChildInviteUrlState = url
             }
             else -> {
-                if (role == AppRole.UNASSIGNED || role == AppRole.PARENT) {
-                    container.preferences.setRole(AppRole.CHILD)
-                }
-                pendingInviteUrlState = url
-                pendingInviteSeqState++
+                joinUrlFromClipboard = false
+                pendingJoinUrlState = url
             }
         }
+    }
+
+    // An app installed from a web page cannot know which link led there, so the invite page leaves
+    // the link on the clipboard. Android only lets the focused window read it.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || clipboardInviteChecked) return
+        clipboardInviteChecked = true
+        val preferences = (application as GuardianApplication).container.preferences
+        if (preferences.getRole() != AppRole.UNASSIGNED || pendingJoinUrlState.isNotBlank()) return
+        val invite = runCatching { readInviteFromClipboard() }.getOrNull() ?: return
+        if (invite == declinedInvite) return
+        joinUrlFromClipboard = true
+        pendingJoinUrlState = invite
+    }
+
+    private fun readInviteFromClipboard(): String? {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
+        val about = clipboard.primaryClipDescription ?: return null
+        if (!about.hasMimeType("text/*")) return null
+        // Reading shows a system notice, so leave text alone that surely holds no link.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            about.classificationStatus == ClipDescription.CLASSIFICATION_COMPLETE &&
+            about.getConfidenceScore(TextClassifier.TYPE_URL) <= 0f
+        ) return null
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
+        return PairingPayloadParser.extractVerifiedInviteUrl(text?.toString())
     }
 
     private fun extractInviteUrlFromIntent(intent: Intent?): String? {
@@ -189,6 +240,11 @@ class MainActivity : ComponentActivity() {
         val dataStr = intent.dataString?.trim().orEmpty()
         if (dataStr.isBlank()) return null
         return if (PairingPayloadParser.extractPairingCode(dataStr) != null) dataStr else null
+    }
+
+    private companion object {
+        /** Outlives a screen rotation, so "Not now" is asked once. */
+        var declinedInvite = ""
     }
 }
 

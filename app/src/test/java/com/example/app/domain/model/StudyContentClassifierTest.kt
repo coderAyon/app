@@ -25,7 +25,7 @@ class StudyContentClassifierTest {
             "Python Bangla Tutorial for Beginners" to "Anisul Islam",
             "BUET Admission Math Solution Chapter 3" to "Udvash",
             "Operating System Deadlock Lecture" to "Neso Academy",
-            "Surah Rahman Quran Tafsir" to "Islamic Lecture"
+            "HSC Islamic Studies 1st Paper Chapter 2 MCQ Solution" to "Islam Shikkha"
         )
         for ((title, channel) in samples) {
             val decision = StudyContentClassifier.classifyYouTubeScreen(

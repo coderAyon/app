@@ -216,7 +216,7 @@ fun PairChildSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                val inviteUrl = PairingPayloadParser.buildInviteUrl(session.code, session.parentId)
+                val inviteUrl = PairingPayloadParser.buildInviteUrl(session.code, session.parentId, session.linkKey)
                 var copiedUrlJustNow by remember { mutableStateOf(false) }
                 val copyScope = rememberCoroutineScope()
 
@@ -228,7 +228,7 @@ fun PairChildSheet(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "INVITE LINK (URL)",
+                            text = "Invite link",
                             style = MaterialTheme.typography.labelSmall,
                             color = IndigoSoft
                         )
@@ -239,6 +239,12 @@ fun PairChildSheet(
                             color = TextSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Send it to a phone anywhere. Works for 24 hours, on one phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
@@ -264,7 +270,7 @@ fun PairChildSheet(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.size(5.dp))
-                                Text(if (copiedUrlJustNow) "Copied URL!" else "Copy URL")
+                                Text(if (copiedUrlJustNow) "Copied!" else "Copy link")
                             }
 
                             OutlinedButton(
@@ -274,10 +280,10 @@ fun PairChildSheet(
                                         putExtra(Intent.EXTRA_SUBJECT, "ShieldGuard Child Invite")
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Connect your phone with ShieldGuard Parent Console:\n$inviteUrl\n\nOr enter code: ${session.code}"
+                                            "Open this link on the phone you want to connect with ShieldGuard:\n$inviteUrl"
                                         )
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Invite URL"))
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share invite link"))
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
@@ -288,7 +294,7 @@ fun PairChildSheet(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.size(5.dp))
-                                Text("Share URL")
+                                Text("Share link")
                             }
                         }
                     }

@@ -225,7 +225,8 @@ internal object StudyTopicRecognizer {
             genericPhrase != null -> Signal(genericPhrase, 1)
             tokens.any { it in generic } -> Signal(tokens.first { it in generic }, 1)
             taggedSubject != null -> Signal(taggedSubject, 1)
-            all.any(::isComparison) -> Signal("subject comparison", 1)
+            // "#BFSvsDFS" on its own names two subjects; beside other words it is only a hint.
+            all.any(::isComparison) -> Signal("subject comparison", if (tokens.size <= 1) 2 else 1)
             tokens.size == 1 && tokens.first() in shortCodes -> Signal(text, 1)
             tokens.count { it in studyTerms || it in shortCodes } >= 2 &&
                 tokens.any { it in shortCodes || it in learningCues } ->

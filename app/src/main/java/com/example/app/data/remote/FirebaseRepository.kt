@@ -30,6 +30,7 @@ import com.example.app.domain.model.ChildRemoteSyncEvaluator
 import com.example.app.domain.model.ChildTelemetryGate
 import com.example.app.domain.model.DailyLogPoint
 import com.example.app.domain.model.HideAppMode
+import com.example.app.domain.model.InvitePreview
 import com.example.app.domain.model.PairingCodeSession
 import com.example.app.domain.model.PairingPayloadParser
 import com.example.app.domain.model.PinHasher
@@ -475,6 +476,7 @@ class FirebaseRepository(
         val db = firestore() ?: error("Cloud Firestore is not initialized")
         val now = System.currentTimeMillis()
         val expiresAt = now + PAIRING_CODE_TTL_MS
+        val linkKey = newInviteLinkKey()
         var finalCode = ""
 
         val (effectiveNickname, effectiveAvatar) = if (
@@ -511,7 +513,8 @@ class FirebaseRepository(
                                     "createdAt" to now,
                                     "expiresAt" to expiresAt,
                                     "used" to false,
-                                    "claimedByDeviceId" to ""
+                                    "claimedByDeviceId" to "",
+                                    "linkKey" to linkKey
                                 )
                             )
                             if (relinkTarget != null) {
@@ -546,6 +549,10 @@ class FirebaseRepository(
                                 }
                             }
                             tx.set(docRef, payload)
+                            tx.set(
+                                db.collection(COLLECTION_PAIRING_CODES).document(linkKey),
+                                payload + ("expiresAt" to now + INVITE_LINK_TTL_MS)
+                            )
                             true
                         }
                     }.await()
@@ -571,8 +578,39 @@ class FirebaseRepository(
             qrPayload = PairingPayloadParser.buildQrPayload(finalCode, parentId),
             createdAt = now,
             expiresAt = expiresAt,
-            relinkDeviceName = relinkTarget?.deviceName.orEmpty()
+            relinkDeviceName = relinkTarget?.deviceName.orEmpty(),
+            linkKey = linkKey
         )
+    }
+
+    private fun newInviteLinkKey(): String {
+        val bytes = ByteArray(18).also(secureRandom::nextBytes)
+        return android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+        )
+    }
+
+    /** Looks an invite up without using it. Fails only when the phone cannot reach the server. */
+    suspend fun previewInvite(rawInvite: String): Result<InvitePreview> = runCatching {
+        val key = PairingPayloadParser.extractLinkKey(rawInvite)
+            ?: PairingPayloadParser.extractPairingCode(rawInvite)
+            ?: return@runCatching InvitePreview("", "This invite link is incomplete. Ask for a new one.")
+        val firebaseAuth = auth() ?: error("Firebase Auth is not initialized")
+        val db = firestore() ?: error("Cloud Firestore is not initialized")
+        val doc = withTimeout(12_000L) {
+            if (firebaseAuth.currentUser == null) firebaseAuth.signInAnonymously().await()
+            db.collection(COLLECTION_PAIRING_CODES).document(key).get(Source.SERVER).await()
+        }
+        val expiresAt = doc.getLong("expiresAt") ?: 0L
+        val problem = when {
+            !doc.exists() -> "This invite was not found. Ask for a new one."
+            doc.getBoolean("used") == true -> "This invite has already been used. Ask for a new one."
+            expiresAt > 0L && System.currentTimeMillis() > expiresAt + PAIRING_CLOCK_SKEW_TOLERANCE_MS ->
+                "This invite has expired. Ask for a new one."
+            else -> null
+        }
+        InvitePreview(doc.getString("parentNickname").orEmpty().trim(), problem)
     }
 
     suspend fun pairChildDevice(
@@ -589,7 +627,10 @@ class FirebaseRepository(
             firebaseAuth.signInAnonymously().await()
         }
 
-        val codeRef = db.collection(COLLECTION_PAIRING_CODES).document(code)
+        // A shared link carries its own long key; typed codes and QR codes do not.
+        val linkKey = PairingPayloadParser.extractLinkKey(rawCodeOrQr)
+        val label = if (linkKey != null) "This invite link" else "Pairing code $code"
+        val codeRef = db.collection(COLLECTION_PAIRING_CODES).document(linkKey ?: code)
         val deviceRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
         val hw = preferences.readDeviceHardwareSnapshot()
         val now = System.currentTimeMillis()
@@ -600,16 +641,23 @@ class FirebaseRepository(
                 db.runTransaction { tx ->
                     val snapshot = tx.get(codeRef)
                     if (!snapshot.exists()) {
-                        throw IllegalStateException("Pairing code $code was not found. Generate a new code in Parent Mode.")
+                        throw IllegalStateException("$label was not found. Generate a new one in Parent Mode.")
                     }
                     val used = snapshot.getBoolean("used") ?: false
                     val expiresAt = snapshot.getLong("expiresAt") ?: 0L
                     if (used) {
-                        throw IllegalStateException("Pairing code $code has already been used.")
+                        throw IllegalStateException("$label has already been used.")
                     }
                     if (expiresAt > 0L && now > expiresAt + PAIRING_CLOCK_SKEW_TOLERANCE_MS) {
-                        throw IllegalStateException("Pairing code $code has expired. Generate a fresh code on the Parent phone.")
+                        throw IllegalStateException("$label has expired. Generate a new one on the Parent phone.")
                     }
+
+                    // The link and its 6-digit code are one invite: using either one ends both.
+                    val sharedKey = snapshot.getString("linkKey").orEmpty()
+                    val twinId = if (linkKey != null) snapshot.getString("code").orEmpty() else sharedKey
+                    val twinRef = twinId.takeIf { it.isNotBlank() && sharedKey.isNotBlank() }
+                        ?.let { db.collection(COLLECTION_PAIRING_CODES).document(it) }
+                        ?.takeIf { tx.get(it).getString("linkKey") == sharedKey }
 
                     val parentId = snapshot.getString("parentId")?.takeIf { it.isNotBlank() }
                         ?: PairingPayloadParser.extractParentId(rawCodeOrQr)
@@ -713,14 +761,13 @@ class FirebaseRepository(
                     )
 
                     tx.set(deviceRef, buildInitialDeviceDocument(policy, now))
-                    tx.update(
-                        codeRef,
-                        mapOf(
-                            "used" to true,
-                            "claimedByDeviceId" to childDeviceId,
-                            "claimedAt" to now
-                        )
+                    val claimed = mapOf(
+                        "used" to true,
+                        "claimedByDeviceId" to childDeviceId,
+                        "claimedAt" to now
                     )
+                    tx.update(codeRef, claimed)
+                    twinRef?.let { tx.update(it, claimed) }
                     policy
                 }.await()
             }
@@ -2965,6 +3012,7 @@ class FirebaseRepository(
         private const val EVENT_TAMPER_ALERT = "TAMPER_ALERT"
         private const val EVENT_SECURITY_ALERT = "SECURITY_ALERT"
         private const val PAIRING_CODE_TTL_MS = 2 * 60 * 60_000L
+        private const val INVITE_LINK_TTL_MS = 24 * 60 * 60_000L
         private const val PAIRING_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000L
         private const val FIRESTORE_WRITE_TIMEOUT_MS = 6_500L
         private const val FIRESTORE_TRANSACTION_TIMEOUT_MS = 10_000L

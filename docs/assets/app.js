@@ -191,9 +191,13 @@
     const params = new URLSearchParams(window.location.search);
     const rawCode = (params.get("code") || "").replace(/\D/g, "").slice(0, 6);
     const pid = (params.get("pid") || "").trim();
+    // Long key of a link that works for 24 hours; the 6-digit code alone lasts 2 hours.
+    const rawKey = params.get("k") || "";
     return {
       code: rawCode.length === 6 ? rawCode : "",
-      pid
+      pid,
+      key: /^[A-Za-z0-9_-]{20,64}$/.test(rawKey) ? rawKey : "",
+      appMissing: params.get("get") === "1"
     };
   }
 
@@ -226,21 +230,35 @@
     const note = document.getElementById("invite-status-note");
     if (!note) return;
     note.textContent = currentLang === "bn"
-      ? "✓ ইনভাইট লিংক অটো কপি হয়েছে। APK ইনস্টল পর এই পেজের 'Open in ShieldGuard App' চাপুন অথবা ShieldGuard খুলে For remote control -> Child Mode সিলেক্ট করুন।"
-      : "✓ Invite link saved to clipboard. After APK install, tap 'Open in ShieldGuard App' above — or open ShieldGuard -> For remote control -> Child Mode.";
+      ? "✓ ইনভাইট লিংক অটো কপি হয়েছে। APK ইনস্টল পর এই পেজের 'Open in ShieldGuard App' চাপুন অথবা ShieldGuard খুলে Join চাপুন।"
+      : "✓ Invite link saved to clipboard. After APK install, tap 'Open in ShieldGuard App' above — or open ShieldGuard and tap Join.";
+    note.classList.add("visible");
+  }
+
+  function showAppMissingNote() {
+    const note = document.getElementById("invite-status-note");
+    if (!note) return;
+    note.textContent = currentLang === "bn"
+      ? "এই ফোনে ShieldGuard এখনো নেই। আগে APK ডাউনলোড করে ইনস্টল করুন।"
+      : "ShieldGuard is not on this phone yet. Download and install the APK first.";
     note.classList.add("visible");
   }
 
   function setupInviteBanner() {
-    const { code, pid } = parseInviteParams();
+    const { code, pid, key, appMissing } = parseInviteParams();
     const section = document.getElementById("invite-section");
     const card = document.getElementById("invite-card");
     if (!code || !card || !section) return;
 
-    const deepLink = pid
-      ? `guardian://pair?code=${encodeURIComponent(code)}&pid=${encodeURIComponent(pid)}`
-      : `guardian://pair?code=${encodeURIComponent(code)}`;
-    const fullInviteUrl = window.location.href;
+    const query = `code=${code}`
+      + (pid ? `&pid=${encodeURIComponent(pid)}` : "")
+      + (key ? `&k=${key}` : "");
+    // On Android this opens the app, or comes back here with get=1 when the app is not installed.
+    const comeBack = `${window.location.origin}${window.location.pathname}?${query}&get=1`;
+    const deepLink = /Android/i.test(navigator.userAgent)
+      ? `intent://pair?${query}#Intent;scheme=guardian;package=com.example.app;S.browser_fallback_url=${encodeURIComponent(comeBack)};end`
+      : `guardian://pair?${query}`;
+    const fullInviteUrl = `https://coderayon.github.io/app/pair?${query}`;
     activeInviteUrl = fullInviteUrl;
 
     card.classList.add("visible");
@@ -248,6 +266,7 @@
     document.getElementById("invite-code-display").textContent = formattedCode;
     const openBtn = document.getElementById("open-in-app-btn");
     openBtn.setAttribute("href", deepLink);
+    if (appMissing) showAppMissingNote();
 
     document.getElementById("copy-code-btn").addEventListener("click", async () => {
       await copyText(code, "copy-code-btn", currentLang === "bn" ? "কোড কপি হয়েছে!" : "Code Copied!");

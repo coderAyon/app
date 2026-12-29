@@ -12,7 +12,8 @@ service cloud.firestore {
     }
 
     match /pairing_codes/{code} {
-      allow read: if request.auth != null;
+      // One invite at a time, by its key. Listing them all would give every open invite away.
+      allow get: if request.auth != null;
       allow create: if request.auth != null && request.resource.data.parentId == request.auth.uid;
       allow update: if request.auth != null;
       allow delete: if request.auth != null && resource.data.parentId == request.auth.uid;
