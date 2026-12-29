@@ -56,6 +56,7 @@ class GuardianForegroundService : Service() {
     private val currentDateKeyFlow = MutableStateFlow(AppPreferences.todayDateKey())
     private var policyObserverJob: Job? = null
     private var bonusObserverJob: Job? = null
+    private var parentStatusObserverJob: Job? = null
     private var localEnforcementJob: Job? = null
     private var telemetryLoopJob: Job? = null
     private var networkCallbackRegistered = false
@@ -366,6 +367,67 @@ class GuardianForegroundService : Service() {
                 }
             }
 
+            if (parentStatusObserverJob?.isActive != true) {
+                val parentId = container.preferences.getChildParentId()
+                if (parentId.isNotBlank()) {
+                    parentStatusObserverJob = serviceScope.launch {
+                        var lastHeartbeat: Pair<Long, Long>? = null
+                        container.presenceManager.observeParentStatus(parentId).collectLatest { parentStatus ->
+                            if (!container.preferences.isChildPaired()) return@collectLatest
+                            val pairedAtMs = container.policyDao.getPolicy()?.toDomain()?.pairedAt
+                                ?.takeIf { it > 0L }
+                                ?: container.preferences.getChildUsageSessionStartMs()
+                            val validWindow = parentStatus.removalStartedAt <= 0L ||
+                                pairedAtMs <= 0L ||
+                                parentStatus.removalStartedAt >= pairedAtMs - 5_000L
+                            if (validWindow && parentStatus.removalStartedAt > 0L && parentStatus.removalHeartbeatAt > 0L) {
+                                val prev = lastHeartbeat
+                                if (prev == null || prev.first != parentStatus.removalHeartbeatAt) {
+                                    lastHeartbeat = parentStatus.removalHeartbeatAt to android.os.SystemClock.elapsedRealtime()
+                                }
+                            } else {
+                                lastHeartbeat = null
+                            }
+                            if (parentStatus.hasConfirmedRemoval(pairedAtMs)) {
+                                container.childUnlinkManager.unlinkLocally(
+                                    deleteRemoteDocument = true,
+                                    reason = "parent_uninstall"
+                                )
+                                stop(applicationContext)
+                                return@collectLatest
+                            }
+                            if (!validWindow || parentStatus.removalStartedAt <= 0L) return@collectLatest
+                            while (container.preferences.isChildPaired()) {
+                                val nowServerMs = container.presenceManager.currentServerTimeMs()
+                                val elapsedMs = android.os.SystemClock.elapsedRealtime()
+                                val offlineWaitMs = parentStatus.msUntilOfflineUninstallConfirmed(nowServerMs, pairedAtMs)
+                                val heartbeatWaitMs = lastHeartbeat?.second?.let { beatElapsed ->
+                                    (com.example.app.domain.model.ChildPresence.REMOVAL_HEARTBEAT_TIMEOUT_MS - (elapsedMs - beatElapsed))
+                                        .coerceAtLeast(0L)
+                                }
+                                if (parentStatus.wasUninstalled(nowServerMs, pairedAtMs) || heartbeatWaitMs == 0L) {
+                                    container.childUnlinkManager.unlinkLocally(
+                                        deleteRemoteDocument = true,
+                                        reason = "parent_uninstall"
+                                    )
+                                    stop(applicationContext)
+                                    return@collectLatest
+                                }
+                                val waitMs = listOfNotNull(offlineWaitMs, heartbeatWaitMs)
+                                    .minOrNull()
+                                    ?: com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MAX_MS
+                                delay(
+                                    waitMs.coerceIn(
+                                        com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MIN_MS,
+                                        com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MAX_MS
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (policyObserverJob?.isActive == true) return
             policyObserverJob = serviceScope.launch {
                 container.firebaseRepository.observeChildPolicyEvents(childId).collect { event ->
@@ -440,6 +502,8 @@ class GuardianForegroundService : Service() {
             policyObserverJob = null
             bonusObserverJob?.cancel()
             bonusObserverJob = null
+            parentStatusObserverJob?.cancel()
+            parentStatusObserverJob = null
         }
         localEnforcementJob?.cancel()
         telemetryLoopJob?.cancel()

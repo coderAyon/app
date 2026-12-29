@@ -539,9 +539,13 @@ class ParentViewModel(
             var lastCloudPulledPid = ""
             activeParentIdFlow.collect { pid ->
                 if (pid.isBlank()) {
+                    presenceManager.stopParentPresence()
                     lastCloudPulledPid = ""
                     cloudProfileLoadedForPidFlow.value = ""
                     return@collect
+                }
+                if (preferences.getRole() == AppRole.PARENT) {
+                    presenceManager.startParentPresence(pid)
                 }
                 if (pid != lastCloudPulledPid) {
                     lastCloudPulledPid = pid

@@ -475,21 +475,25 @@ data class ChildPresence(
     /** Short-lived heartbeat timestamp written only during the active post-PIN uninstall window. 0 = inactive. */
     val removalHeartbeatAt: Long = 0L
 ) {
-    /** True when the child explicitly confirmed uninstall/clear-data for the current removal attempt. */
-    fun hasConfirmedRemoval(): Boolean =
+    /** True when explicit uninstall/clear-data confirmation is fresh for the current link/removal attempt. */
+    fun hasConfirmedRemoval(minValidAtMs: Long = 0L): Boolean =
         removalConfirmedAt > 0L &&
-            (removalStartedAt == 0L || removalConfirmedAt >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS)
+            (removalStartedAt == 0L || removalConfirmedAt >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS) &&
+            (minValidAtMs <= 0L || removalConfirmedAt >= minValidAtMs - REMOVAL_CLOCK_TOLERANCE_MS)
 
-    /** The phone explicitly confirmed removal, or went away right after its uninstall was allowed and stayed away. */
-    fun wasUninstalled(nowMs: Long): Boolean =
-        hasConfirmedRemoval() ||
-            (!online && removalStartedAt > 0L && lastSeen >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS &&
+    /** The peer explicitly confirmed removal, or went away right after its uninstall was allowed and stayed away. */
+    fun wasUninstalled(nowMs: Long, minValidAtMs: Long = 0L): Boolean =
+        hasConfirmedRemoval(minValidAtMs) ||
+            (!online && removalStartedAt > 0L &&
+                (minValidAtMs <= 0L || removalStartedAt >= minValidAtMs - REMOVAL_CLOCK_TOLERANCE_MS) &&
+                lastSeen >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS &&
                 lastSeen - removalStartedAt <= REMOVAL_WINDOW_MS && nowMs - lastSeen >= REMOVAL_CONFIRM_MS)
 
     /** Exact wait remaining before offline uninstall confirmation triggers, or null when not applicable. */
-    fun msUntilOfflineUninstallConfirmed(nowMs: Long): Long? {
-        if (hasConfirmedRemoval()) return 0L
+    fun msUntilOfflineUninstallConfirmed(nowMs: Long, minValidAtMs: Long = 0L): Long? {
+        if (hasConfirmedRemoval(minValidAtMs)) return 0L
         if (online || removalStartedAt <= 0L) return null
+        if (minValidAtMs > 0L && removalStartedAt < minValidAtMs - REMOVAL_CLOCK_TOLERANCE_MS) return null
         if (lastSeen < removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS || lastSeen - removalStartedAt > REMOVAL_WINDOW_MS) {
             return null
         }

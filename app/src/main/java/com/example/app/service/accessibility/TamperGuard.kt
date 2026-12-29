@@ -842,6 +842,8 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         if (parentId.isBlank()) return
         if (nowElapsed - lastParentAutoUnlinkElapsedMs < 8_000L) return
         lastParentAutoUnlinkElapsedMs = nowElapsed
+        // Notify every paired child over the open RTDB WebSocket immediately before Firestore writes finish.
+        service.container.presenceManager.markParentRemovalConfirmed(parentId)
         service.serviceScope.launch(Dispatchers.IO) {
             service.container.firebaseRepository.unlinkAllDevicesForParent(
                 parentId = parentId,

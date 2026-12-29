@@ -33,6 +33,15 @@ class ManageSpaceActivity : ComponentActivity() {
                         withTimeoutOrNull(5_000L) {
                             container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = true, reason = "child_uninstall")
                         }
+                    } else if (prefs.getRole() == com.example.app.domain.model.AppRole.PARENT && prefs.getParentId().isNotBlank()) {
+                        val parentId = prefs.getParentId()
+                        container.presenceManager.markParentRemovalConfirmed(parentId)
+                        withTimeoutOrNull(4_000L) {
+                            container.firebaseRepository.unlinkAllDevicesForParent(
+                                parentId = parentId,
+                                presenceManager = container.presenceManager
+                            )
+                        }
                     }
                     (getSystemService(ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()
                     finish()

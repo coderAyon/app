@@ -48,6 +48,16 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var removalHeartbeatRunnable: Runnable? = null
 
+    @Volatile
+    private var activeParentStatusKey: String? = null
+
+    @Volatile
+    private var parentConnectedListener: ValueEventListener? = null
+
+    private var parentRemovalHeartbeatRunnable: Runnable? = null
+
+    private fun parentStatusKey(parentId: String): String = "parent_$parentId"
+
     fun currentServerTimeMs(): Long = System.currentTimeMillis() + serverTimeOffsetMs
 
     private fun ensureServerOffsetListener(db: DatabaseReference) {
@@ -127,6 +137,171 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
         removalHeartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
         removalHeartbeatRunnable = null
     }
+
+    /** Keeps `/status/parent_<id>` warm so uninstall signals go out immediately over the open RTDB socket. */
+    fun startParentPresence(parentId: String) {
+        if (parentId.isBlank()) return
+        val db = rootRef() ?: return
+        val key = parentStatusKey(parentId)
+        synchronized(lock) {
+            if (activeParentStatusKey == key && parentConnectedListener != null) {
+                val statusRef = db.child("status").child(key)
+                if (removalRunning()) {
+                    startParentRemovalHeartbeat(key, statusRef)
+                }
+                return
+            }
+            stopParentPresenceLocked(db)
+            activeParentStatusKey = key
+            val connectedRef = db.child(".info").child("connected")
+            val statusRef = db.child("status").child(key)
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val connected = snapshot.getValue(Boolean::class.java) ?: false
+                    if (!connected || activeParentStatusKey != key) return
+                    statusRef.onDisconnect().updateChildren(
+                        mapOf(
+                            "online" to false,
+                            "lastSeen" to ServerValue.TIMESTAMP
+                        )
+                    )
+                    if (removalRunning()) {
+                        startParentRemovalHeartbeat(key, statusRef)
+                        clearParentRemovalMarkLater(statusRef)
+                    } else {
+                        stopParentRemovalHeartbeat()
+                        statusRef.updateChildren(
+                            mapOf(
+                                "removalStartedAt" to null,
+                                "removalHeartbeatAt" to null,
+                                "removalConfirmedAt" to null
+                            )
+                        )
+                    }
+                    statusRef.updateChildren(
+                        mapOf(
+                            "online" to true,
+                            "lastSeen" to ServerValue.TIMESTAMP
+                        )
+                    )
+                }
+
+                override fun onCancelled(error: DatabaseError) = Unit
+            }
+            parentConnectedListener = listener
+            connectedRef.addValueEventListener(listener)
+        }
+    }
+
+    fun stopParentPresence() {
+        val db = rootRef()
+        synchronized(lock) {
+            stopParentPresenceLocked(db)
+        }
+    }
+
+    private fun stopParentPresenceLocked(db: DatabaseReference?) {
+        stopParentRemovalHeartbeat()
+        val prevKey = activeParentStatusKey
+        val listener = parentConnectedListener
+        if (db != null) {
+            if (listener != null) {
+                db.child(".info").child("connected").removeEventListener(listener)
+            }
+            if (!prevKey.isNullOrBlank()) {
+                runCatching { db.child("status").child(prevKey).onDisconnect().cancel() }
+            }
+        }
+        parentConnectedListener = null
+        activeParentStatusKey = null
+    }
+
+    /** Marks the start of a PIN-authorized Parent uninstall and starts the temporary 2s heartbeat. */
+    fun markParentRemovalStarted(parentId: String) {
+        if (parentId.isBlank()) return
+        val db = rootRef() ?: return
+        val key = parentStatusKey(parentId)
+        val statusRef = db.child("status").child(key)
+        preferences.setRemovalAllowedAtMs(System.currentTimeMillis())
+        statusRef.updateChildren(
+            mapOf(
+                "online" to true,
+                "lastSeen" to ServerValue.TIMESTAMP,
+                "removalStartedAt" to ServerValue.TIMESTAMP,
+                "removalHeartbeatAt" to ServerValue.TIMESTAMP,
+                "removalConfirmedAt" to null
+            )
+        )
+        synchronized(lock) {
+            if (activeParentStatusKey != key || parentConnectedListener == null) {
+                startParentPresence(parentId)
+            } else {
+                startParentRemovalHeartbeat(key, statusRef)
+            }
+        }
+        clearParentRemovalMarkLater(statusRef)
+    }
+
+    /** Sent over the open RTDB socket the instant Parent confirms Uninstall / Clear Data. */
+    fun markParentRemovalConfirmed(parentId: String) {
+        if (parentId.isBlank()) return
+        stopParentRemovalHeartbeat()
+        val statusRef = rootRef()?.child("status")?.child(parentStatusKey(parentId)) ?: return
+        preferences.setRemovalAllowedAtMs(System.currentTimeMillis())
+        statusRef.updateChildren(
+            mapOf(
+                "removalConfirmedAt" to ServerValue.TIMESTAMP,
+                "online" to false,
+                "lastSeen" to ServerValue.TIMESTAMP
+            )
+        )
+    }
+
+    private fun startParentRemovalHeartbeat(key: String, statusRef: DatabaseReference) {
+        stopParentRemovalHeartbeat()
+        val task = object : Runnable {
+            override fun run() {
+                if (activeParentStatusKey != key || !removalRunning()) {
+                    stopParentRemovalHeartbeat()
+                    return
+                }
+                statusRef.updateChildren(
+                    mapOf(
+                        "removalHeartbeatAt" to ServerValue.TIMESTAMP,
+                        "lastSeen" to ServerValue.TIMESTAMP
+                    )
+                )
+                mainHandler.postDelayed(this, ChildPresence.REMOVAL_HEARTBEAT_INTERVAL_MS)
+            }
+        }
+        parentRemovalHeartbeatRunnable = task
+        mainHandler.postDelayed(task, ChildPresence.REMOVAL_HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun stopParentRemovalHeartbeat() {
+        parentRemovalHeartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        parentRemovalHeartbeatRunnable = null
+    }
+
+    private fun clearParentRemovalMarkLater(statusRef: DatabaseReference) {
+        mainHandler.postDelayed({
+            if (!removalRunning()) {
+                stopParentRemovalHeartbeat()
+                preferences.setRemovalAllowedAtMs(0L)
+                statusRef.updateChildren(
+                    mapOf(
+                        "removalStartedAt" to null,
+                        "removalHeartbeatAt" to null,
+                        "removalConfirmedAt" to null
+                    )
+                )
+            }
+        }, REMOVAL_MARK_MS + 1_000L)
+    }
+
+    fun observeParentStatus(parentId: String): Flow<ChildPresence> =
+        if (parentId.isBlank()) callbackFlow { trySend(ChildPresence()); awaitClose {} }
+        else observeChildPresence(parentStatusKey(parentId))
 
     private fun clearRemovalMarkLater(statusRef: DatabaseReference) {
         mainHandler.postDelayed({

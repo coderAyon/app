@@ -220,6 +220,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+        } else if (prefs.getRole() == AppRole.PARENT && prefs.getParentId().isNotBlank()) {
+            container.presenceManager.startParentPresence(prefs.getParentId())
         }
     }
 

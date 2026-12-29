@@ -194,8 +194,11 @@ class TamperPinActivity : ComponentActivity() {
             if (!actionLabel.startsWith("app uninstall")) return
             (context.applicationContext as? com.example.app.GuardianApplication)?.container?.let { container ->
                 val prefs = container.preferences
-                if (prefs.getRole() == com.example.app.domain.model.AppRole.CHILD && prefs.isChildPaired()) {
-                    container.presenceManager.markRemovalStarted(prefs.getOrCreateChildDeviceId())
+                when {
+                    prefs.getRole() == com.example.app.domain.model.AppRole.CHILD && prefs.isChildPaired() ->
+                        container.presenceManager.markRemovalStarted(prefs.getOrCreateChildDeviceId())
+                    prefs.getRole() == com.example.app.domain.model.AppRole.PARENT && prefs.getParentId().isNotBlank() ->
+                        container.presenceManager.markParentRemovalStarted(prefs.getParentId())
                 }
             }
             runCatching {
