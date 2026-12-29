@@ -78,7 +78,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal enum class DeviceLinkKind(val steps: List<String>, val done: String, val linkMillis: Long) {
     PAIRED(listOf("Linking the two phones", "Loading apps and rules"), "Connected", 1_050L),
     READY(listOf("Permissions received", "Turning on protection"), "Protection is ready", 850L),
-    SWITCH(listOf("Opening device"), "Connected", 620L)
+    SWITCH(listOf("Opening device"), "Connected", 620L),
+    UNLINK_SWITCH(listOf("Device unlinked", "Switching device"), "Connected", 560L)
 }
 
 internal class DeviceLinkRequest(
@@ -115,14 +116,17 @@ internal fun DeviceLinkOverlay(state: DeviceLinkState, selectedChildId: String, 
     val latestOnCovered by rememberUpdatedState(onCovered)
     val haptic = LocalHapticFeedback.current
 
-    // Pairing replaces an open sheet, so it covers at once. A switch fades in over the current device.
-    val cover = remember(request) { Animatable(if (request.kind == DeviceLinkKind.PAIRED) 1f else 0f) }
+    // Pairing and post-unlink transitions replace the previous screen immediately so the next device never flashes first.
+    val cover = remember(request) {
+        Animatable(if (request.kind == DeviceLinkKind.PAIRED || request.kind == DeviceLinkKind.UNLINK_SWITCH) 1f else 0f)
+    }
     val arrive = remember(request) { Animatable(0f) }
     val flow = remember(request) { Animatable(0f) }
     val linked = remember(request) { Animatable(0f) }
     var step by remember(request) { mutableStateOf(0) }
     val steps = request.kind.steps
-    val doneText = if (request.kind == DeviceLinkKind.SWITCH && !request.device.presence.online) "Showing last update" else request.kind.done
+    val isDeviceSwitch = request.kind == DeviceLinkKind.SWITCH || request.kind == DeviceLinkKind.UNLINK_SWITCH
+    val doneText = if (isDeviceSwitch && !request.device.presence.online) "Showing last update" else request.kind.done
 
     LaunchedEffect(request) {
         cover.animateTo(1f, tween(170))
@@ -141,7 +145,7 @@ internal fun DeviceLinkOverlay(state: DeviceLinkState, selectedChildId: String, 
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         linked.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 420f))
         flowing.cancel()
-        delay(if (request.kind == DeviceLinkKind.SWITCH) 160L else 480L)
+        delay(if (isDeviceSwitch) 200L else 480L)
         launch { state.reveal.animateTo(1f, tween(340, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) }
         cover.animateTo(0f, tween(260))
         state.finish(request)

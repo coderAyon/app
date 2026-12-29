@@ -471,15 +471,65 @@ class ParentViewModel(
             }
         }
 
-        // A child phone whose app was uninstalled leaves the list, and nothing of it is kept.
+        // A child phone whose app was uninstalled leaves the list quickly without waiting for a slow 2-min poll.
         viewModelScope.launch {
+            val heartbeatTracker = HashMap<String, Pair<Long, Long>>()
+            val inFlightRemovals = java.util.Collections.synchronizedSet(HashSet<String>())
             childPresenceMapFlow.collectLatest { presenceById ->
-                val leaving = presenceById.filterValues { !it.online && it.removalStartedAt > 0L }
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                heartbeatTracker.keys.retainAll(presenceById.keys)
+                val leaving = presenceById.filterValues {
+                    it.hasConfirmedRemoval() || (!it.online && it.removalStartedAt > 0L) ||
+                        (it.removalStartedAt > 0L && it.removalHeartbeatAt > 0L)
+                }
+                for ((id, presence) in presenceById) {
+                    if (presence.removalStartedAt > 0L && presence.removalHeartbeatAt > 0L) {
+                        val prev = heartbeatTracker[id]
+                        if (prev == null || prev.first != presence.removalHeartbeatAt) {
+                            heartbeatTracker[id] = presence.removalHeartbeatAt to nowElapsed
+                        }
+                    } else {
+                        heartbeatTracker.remove(id)
+                    }
+                }
                 if (leaving.isEmpty()) return@collectLatest
                 while (true) {
-                    val now = System.currentTimeMillis()
-                    leaving.filterValues { it.wasUninstalled(now) }.keys.forEach { removeUninstalledChild(it) }
-                    delay(10_000L)
+                    val nowServerMs = presenceManager.currentServerTimeMs()
+                    val elapsedMs = android.os.SystemClock.elapsedRealtime()
+                    var nextDelayMs = com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MAX_MS
+                    for ((id, presence) in leaving) {
+                        val offlineWaitMs = presence.msUntilOfflineUninstallConfirmed(nowServerMs)
+                        val heartbeatElapsed = heartbeatTracker[id]?.second
+                        val heartbeatWaitMs = if (presence.removalStartedAt > 0L && heartbeatElapsed != null) {
+                            (com.example.app.domain.model.ChildPresence.REMOVAL_HEARTBEAT_TIMEOUT_MS - (elapsedMs - heartbeatElapsed))
+                                .coerceAtLeast(0L)
+                        } else {
+                            null
+                        }
+                        val shouldRemove = presence.hasConfirmedRemoval() ||
+                            presence.wasUninstalled(nowServerMs) ||
+                            (heartbeatWaitMs != null && heartbeatWaitMs == 0L)
+                        if (shouldRemove) {
+                            if (inFlightRemovals.add(id)) {
+                                viewModelScope.launch {
+                                    try {
+                                        removeUninstalledChild(id)
+                                    } finally {
+                                        inFlightRemovals.remove(id)
+                                    }
+                                }
+                            }
+                        } else {
+                            if (offlineWaitMs != null && offlineWaitMs < nextDelayMs) nextDelayMs = offlineWaitMs
+                            if (heartbeatWaitMs != null && heartbeatWaitMs < nextDelayMs) nextDelayMs = heartbeatWaitMs
+                        }
+                    }
+                    delay(
+                        nextDelayMs.coerceIn(
+                            com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MIN_MS,
+                            com.example.app.domain.model.ChildPresence.REMOVAL_POLL_MAX_MS
+                        )
+                    )
                 }
             }
         }

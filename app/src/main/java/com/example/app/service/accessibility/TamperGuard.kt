@@ -816,18 +816,18 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         lastChildRemovalUnlinkElapsedMs = nowElapsed
         val childId = prefs.getOrCreateChildDeviceId()
         val parentId = prefs.getChildParentId()
-        // Android ends this app within a second, so the server hears it before anything else is tidied up.
-        service.container.presenceManager.markRemovalStarted(childId)
+        // Signal the Parent immediately over the already-open RTDB WebSocket before touching VPN or local state.
+        service.container.presenceManager.markRemovalConfirmed(childId)
         service.serviceScope.launch(Dispatchers.IO) {
-            service.container.firebaseRepository.unlinkChildDevice(
-                childDeviceId = childId,
-                reason = com.example.app.data.remote.FirebaseRepository.REASON_CHILD_UNINSTALL,
-                knownParentId = parentId
-            )
-        }
-        service.serviceScope.launch(Dispatchers.IO) {
+            val remoteResult = kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                service.container.firebaseRepository.unlinkChildDevice(
+                    childDeviceId = childId,
+                    reason = com.example.app.data.remote.FirebaseRepository.REASON_CHILD_UNINSTALL,
+                    knownParentId = parentId
+                )
+            }
             service.container.childUnlinkManager.unlinkLocally(
-                deleteRemoteDocument = true,
+                deleteRemoteDocument = remoteResult?.isSuccess != true,
                 reason = "child_uninstall"
             )
         }

@@ -469,17 +469,45 @@ data class ChildPresence(
     val activeAppName: String = "Idle",
     val vpnReady: Boolean? = null,
     /** When the uninstall of the app was allowed with the PIN on that phone. 0 = never. */
-    val removalStartedAt: Long = 0L
+    val removalStartedAt: Long = 0L,
+    /** Set the instant the child taps the final uninstall / clear-data confirmation button. 0 = none. */
+    val removalConfirmedAt: Long = 0L,
+    /** Short-lived heartbeat timestamp written only during the active post-PIN uninstall window. 0 = inactive. */
+    val removalHeartbeatAt: Long = 0L
 ) {
-    /** The phone went away right after its uninstall was allowed and has stayed away. */
+    /** True when the child explicitly confirmed uninstall/clear-data for the current removal attempt. */
+    fun hasConfirmedRemoval(): Boolean =
+        removalConfirmedAt > 0L &&
+            (removalStartedAt == 0L || removalConfirmedAt >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS)
+
+    /** The phone explicitly confirmed removal, or went away right after its uninstall was allowed and stayed away. */
     fun wasUninstalled(nowMs: Long): Boolean =
-        !online && removalStartedAt > 0L && lastSeen >= removalStartedAt - 5_000L &&
-            lastSeen - removalStartedAt <= REMOVAL_WINDOW_MS && nowMs - lastSeen >= REMOVAL_CONFIRM_MS
+        hasConfirmedRemoval() ||
+            (!online && removalStartedAt > 0L && lastSeen >= removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS &&
+                lastSeen - removalStartedAt <= REMOVAL_WINDOW_MS && nowMs - lastSeen >= REMOVAL_CONFIRM_MS)
+
+    /** Exact wait remaining before offline uninstall confirmation triggers, or null when not applicable. */
+    fun msUntilOfflineUninstallConfirmed(nowMs: Long): Long? {
+        if (hasConfirmedRemoval()) return 0L
+        if (online || removalStartedAt <= 0L) return null
+        if (lastSeen < removalStartedAt - REMOVAL_CLOCK_TOLERANCE_MS || lastSeen - removalStartedAt > REMOVAL_WINDOW_MS) {
+            return null
+        }
+        return (REMOVAL_CONFIRM_MS - (nowMs - lastSeen)).coerceAtLeast(0L)
+    }
 
     companion object {
-        /** The PIN allows an uninstall for three minutes; the server notices a lost phone a little later. */
+        /** The PIN allows an uninstall for three minutes; keep a wider window for delayed server events. */
         const val REMOVAL_WINDOW_MS = 5 * 60_000L
-        const val REMOVAL_CONFIRM_MS = 60_000L
+        /** Confirm offline uninstall 12s after lastSeen (down from 60s; process restarts after Device Admin off take ~2-4s). */
+        const val REMOVAL_CONFIRM_MS = 12_000L
+        /** During the 3-minute post-PIN uninstall window only, the child pings every 2s so dead apps are caught fast. */
+        const val REMOVAL_HEARTBEAT_INTERVAL_MS = 2_000L
+        /** 7+ missed 2s pings after an uninstall-PIN unlock means the app was killed/uninstalled even before TCP onDisconnect fires. */
+        const val REMOVAL_HEARTBEAT_TIMEOUT_MS = 15_000L
+        const val REMOVAL_POLL_MIN_MS = 250L
+        const val REMOVAL_POLL_MAX_MS = 5_000L
+        private const val REMOVAL_CLOCK_TOLERANCE_MS = 5_000L
     }
 
     fun sanitizeForPolicy(policy: ChildDevicePolicy): ChildPresence {

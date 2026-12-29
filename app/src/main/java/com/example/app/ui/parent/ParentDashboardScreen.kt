@@ -339,6 +339,20 @@ fun ParentDashboardScreen(
         deviceLink.show(DeviceLinkKind.PAIRED, device)
         onPairedDeviceShown()
     }
+    val currentSelectedChild = uiState.selectedChild
+    val lastShownChild = remember(uiState.parentId) { mutableStateOf<ChildDeviceDashboardState?>(null) }
+    val previousShownChild = lastShownChild.value
+    val autoSwitchAfterUnlink = previousShownChild != null &&
+        currentSelectedChild != null &&
+        previousShownChild.policy.childDeviceId != currentSelectedChild.policy.childDeviceId &&
+        uiState.pairedDevices.none { it.policy.childDeviceId == previousShownChild.policy.childDeviceId } &&
+        uiState.justPairedChildId == null
+    LaunchedEffect(uiState.selectedChildId, uiState.pairedDevices, uiState.justPairedChildId, uiState.parentId) {
+        if (autoSwitchAfterUnlink && deviceLink.request == null) {
+            deviceLink.show(DeviceLinkKind.UNLINK_SWITCH, currentSelectedChild, previous = previousShownChild)
+        }
+        lastShownChild.value = currentSelectedChild
+    }
     val setupComplete = uiState.selectedChild?.policy?.childSetupComplete
     val lastSetup = remember { arrayOf<Pair<String, Boolean?>>("" to null) }
     LaunchedEffect(uiState.selectedChildId, setupComplete) {
@@ -795,13 +809,16 @@ fun ParentDashboardScreen(
         }
     }
 
-    // The pairing sheet closes in this same frame: cover the dashboard until the connecting screen starts.
-    if (uiState.pairedDevices.any { it.policy.childDeviceId == uiState.justPairedChildId }) {
+    // Cover the dashboard until the connecting screen starts after pairing or when the active device is unlinked.
+    if (uiState.pairedDevices.any { it.policy.childDeviceId == uiState.justPairedChildId } ||
+        (autoSwitchAfterUnlink && deviceLink.request == null)
+    ) {
         Box(Modifier.fillMaxSize().background(MidnightSlate))
     }
     DeviceLinkOverlay(deviceLink, uiState.selectedChildId) { request ->
         when (request.kind) {
             DeviceLinkKind.SWITCH -> onSelectChild(request.device.policy.childDeviceId)
+            DeviceLinkKind.UNLINK_SWITCH -> nav.pagerState.scrollToPage(0)
             DeviceLinkKind.PAIRED -> nav.pagerState.scrollToPage(0)
             DeviceLinkKind.READY -> Unit
         }

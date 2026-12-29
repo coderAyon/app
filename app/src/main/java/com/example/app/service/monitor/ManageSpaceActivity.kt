@@ -29,6 +29,7 @@ class ManageSpaceActivity : ComponentActivity() {
             .setPositiveButton("Clear data") { _, _ ->
                 lifecycleScope.launch {
                     if (prefs.isChildPaired()) {
+                        container.presenceManager.markRemovalConfirmed(prefs.getOrCreateChildDeviceId())
                         withTimeoutOrNull(5_000L) {
                             container.childUnlinkManager.unlinkLocally(deleteRemoteDocument = true, reason = "child_uninstall")
                         }

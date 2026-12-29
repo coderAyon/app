@@ -39,24 +39,108 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
     @Volatile
     private var pausedOfflineChildId: String? = null
 
+    @Volatile
+    private var serverTimeOffsetMs: Long = 0L
+
+    @Volatile
+    private var serverOffsetListener: ValueEventListener? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var removalHeartbeatRunnable: Runnable? = null
+
+    fun currentServerTimeMs(): Long = System.currentTimeMillis() + serverTimeOffsetMs
+
+    private fun ensureServerOffsetListener(db: DatabaseReference) {
+        synchronized(lock) {
+            if (serverOffsetListener != null) return
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    serverTimeOffsetMs = (snapshot.getValue(Number::class.java))?.toLong() ?: 0L
+                }
+
+                override fun onCancelled(error: DatabaseError) = Unit
+            }
+            serverOffsetListener = listener
+            db.child(".info").child("serverTimeOffset").addValueEventListener(listener)
+        }
+    }
+
     /**
      * Android removes an app without telling it. So the moment the uninstall is allowed is noted here;
-     * when the phone goes offline right after it, the parent takes the device off its list.
+     * a temporary 2s heartbeat runs during the 3-minute window so uninstall is noticed in ~15s instead of ~2 min.
      */
     fun markRemovalStarted(childDeviceId: String) {
         if (childDeviceId.isBlank()) return
         val statusRef = rootRef()?.child("status")?.child(childDeviceId) ?: return
         preferences.setRemovalAllowedAtMs(System.currentTimeMillis())
-        statusRef.updateChildren(mapOf("removalStartedAt" to ServerValue.TIMESTAMP))
+        statusRef.updateChildren(
+            mapOf(
+                "removalStartedAt" to ServerValue.TIMESTAMP,
+                "removalHeartbeatAt" to ServerValue.TIMESTAMP,
+                "removalConfirmedAt" to null
+            )
+        )
+        startRemovalHeartbeat(childDeviceId, statusRef)
         clearRemovalMarkLater(statusRef)
     }
 
+    /**
+     * Sent over the already-open RTDB WebSocket the instant the child confirms Uninstall / Clear Data,
+     * allowing the Parent to remove the device in ~1-2 seconds before Android kills the process.
+     */
+    fun markRemovalConfirmed(childDeviceId: String) {
+        if (childDeviceId.isBlank()) return
+        stopRemovalHeartbeat()
+        val statusRef = rootRef()?.child("status")?.child(childDeviceId) ?: return
+        preferences.setRemovalAllowedAtMs(System.currentTimeMillis())
+        statusRef.updateChildren(
+            mapOf(
+                "removalConfirmedAt" to ServerValue.TIMESTAMP,
+                "online" to false,
+                "lastSeen" to ServerValue.TIMESTAMP
+            )
+        )
+    }
+
+    private fun startRemovalHeartbeat(childDeviceId: String, statusRef: DatabaseReference) {
+        stopRemovalHeartbeat()
+        val task = object : Runnable {
+            override fun run() {
+                if (activeChildId != childDeviceId || pausedOfflineChildId == childDeviceId || !removalRunning()) {
+                    stopRemovalHeartbeat()
+                    return
+                }
+                statusRef.updateChildren(
+                    mapOf(
+                        "removalHeartbeatAt" to ServerValue.TIMESTAMP,
+                        "lastSeen" to ServerValue.TIMESTAMP
+                    )
+                )
+                mainHandler.postDelayed(this, ChildPresence.REMOVAL_HEARTBEAT_INTERVAL_MS)
+            }
+        }
+        removalHeartbeatRunnable = task
+        mainHandler.postDelayed(task, ChildPresence.REMOVAL_HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun stopRemovalHeartbeat() {
+        removalHeartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        removalHeartbeatRunnable = null
+    }
+
     private fun clearRemovalMarkLater(statusRef: DatabaseReference) {
-        Handler(Looper.getMainLooper()).postDelayed({
+        mainHandler.postDelayed({
             // Still installed: it was not uninstalled after all.
             if (!removalRunning()) {
+                stopRemovalHeartbeat()
                 preferences.setRemovalAllowedAtMs(0L)
-                statusRef.child("removalStartedAt").removeValue()
+                statusRef.updateChildren(
+                    mapOf(
+                        "removalStartedAt" to null,
+                        "removalHeartbeatAt" to null,
+                        "removalConfirmedAt" to null
+                    )
+                )
             }
         }, REMOVAL_MARK_MS + 1_000L)
     }
@@ -125,9 +209,17 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
                     statusRef.onDisconnect().updateChildren(offlinePayload)
 
                     if (removalRunning()) {
+                        startRemovalHeartbeat(childDeviceId, statusRef)
                         clearRemovalMarkLater(statusRef)
                     } else {
-                        statusRef.child("removalStartedAt").removeValue()
+                        stopRemovalHeartbeat()
+                        statusRef.updateChildren(
+                            mapOf(
+                                "removalStartedAt" to null,
+                                "removalHeartbeatAt" to null,
+                                "removalConfirmedAt" to null
+                            )
+                        )
                     }
                     val onlinePayload = mapOf(
                         "online" to true,
@@ -272,6 +364,7 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
     }
 
     private fun stopChildPresenceLocked(db: DatabaseReference?) {
+        stopRemovalHeartbeat()
         val prevId = activeChildId
         val listener = connectedListener
         if (db != null) {
@@ -293,6 +386,7 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
             awaitClose {}
             return@callbackFlow
         }
+        ensureServerOffsetListener(db)
 
         val statusRef = db.child("status").child(childDeviceId)
         val listener = object : ValueEventListener {
@@ -311,7 +405,9 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
                         isCharging = charging,
                         activeAppPackage = activePkg,
                         activeAppName = activeName,
-                        removalStartedAt = (snapshot.child("removalStartedAt").value as? Number)?.toLong() ?: 0L
+                        removalStartedAt = (snapshot.child("removalStartedAt").value as? Number)?.toLong() ?: 0L,
+                        removalConfirmedAt = (snapshot.child("removalConfirmedAt").value as? Number)?.toLong() ?: 0L,
+                        removalHeartbeatAt = (snapshot.child("removalHeartbeatAt").value as? Number)?.toLong() ?: 0L
                     )
                 }.getOrDefault(ChildPresence())
                 trySend(presence)
