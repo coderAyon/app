@@ -52,6 +52,7 @@ class ChildUnlinkManager(
 
             val wasPersonal = preferences.isPersonalUse()
             preferences.clearChildBinding()
+            if (reason == FirebaseRepository.REASON_CHILD_UNINSTALL) preferences.clearLastLinkedDeviceId()
             if (!wasPersonal) {
                 overlayLockManager.hideOverlay()
                 SmartControlVpnService.stop(appContext)

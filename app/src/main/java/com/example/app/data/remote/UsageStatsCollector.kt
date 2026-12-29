@@ -3,6 +3,7 @@ package com.example.app.data.remote
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
@@ -17,6 +18,7 @@ import android.os.Process
 import com.example.app.domain.model.SocialApp
 import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.domain.model.InstalledAppInventory
+import com.example.app.domain.model.MiniWindowTime
 import com.example.app.domain.model.UsageDayAggregator
 import com.example.app.domain.model.UsageDayDetail
 import com.example.app.domain.model.UsageSignal
@@ -31,13 +33,16 @@ data class ScreenTimeSnapshot(
     val tiktokTimeMs: Long,
     val currentForegroundPackage: String,
     val currentForegroundName: String,
-    val packageUsageMs: Map<String, Long> = emptyMap()
+    val packageUsageMs: Map<String, Long> = emptyMap(),
+    /** Apps on the screen now: the front one, others beside it, and videos in a mini window. */
+    val onScreenPackages: Set<String> = emptySet()
 )
 
 class UsageStatsCollector(private val context: Context) {
 
     private val appLabelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val appGameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val miniWindowScreens = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     @Suppress("DEPRECATION")
     fun hasUsageAccessPermission(): Boolean {
@@ -104,7 +109,14 @@ class UsageStatsCollector(private val context: Context) {
             }
         }
 
+        val miniWindows = MiniWindowTime(::canShrinkToMiniWindow)
+        fun countMiniWindow(pkg: String, span: LongRange) {
+            val from = maxOf(span.first, startOfDayMs)
+            if (span.last > from) perPackageMs[pkg] = (perPackageMs[pkg] ?: 0L) + (span.last - from)
+        }
+
         fun closeAllSessions(endTs: Long) {
+            miniWindows.finish(endTs).forEach { (pkg, span) -> countMiniWindow(pkg, span) }
             val openPackages = activeStarts.keys.toList()
             for (pkg in openPackages) {
                 closePackageSession(pkg, endTs)
@@ -130,6 +142,7 @@ class UsageStatsCollector(private val context: Context) {
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 @Suppress("DEPRECATION")
                 UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    miniWindows.onResumed(pkg, ts)?.let { countMiniWindow(pkg, it) }
                     val activeSet = activeActivitiesByPkg.getOrPut(pkg) { HashSet() }
                     activeSet.add(activityKey)
                     if (!activeStarts.containsKey(pkg)) {
@@ -148,6 +161,9 @@ class UsageStatsCollector(private val context: Context) {
                 UsageEvents.Event.ACTIVITY_STOPPED,
                 @Suppress("DEPRECATION")
                 UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    val stopped = event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+                    if (stopped) miniWindows.onStopped(pkg, activityKey, ts)?.let { countMiniWindow(pkg, it) }
+                    val wasOpen = activeStarts.containsKey(pkg)
                     val activeSet = activeActivitiesByPkg[pkg]
                     if (activeSet != null) {
                         if (activityKey.isNotEmpty()) {
@@ -159,10 +175,13 @@ class UsageStatsCollector(private val context: Context) {
                     }
                     if (activeSet.isNullOrEmpty()) {
                         closePackageSession(pkg, ts)
+                        if (wasOpen && !stopped) miniWindows.onPaused(pkg, activityKey, ts)
                     }
                 }
             }
         }
+        val openMiniWindows = miniWindows.finish(nowMs)
+        openMiniWindows.forEach { (pkg, span) -> countMiniWindow(pkg, span) }
 
         // Add open sessions still in foreground up to nowMs (clamped to today's midnight)
         for ((pkg, rawStart) in activeStarts) {
@@ -207,8 +226,20 @@ class UsageStatsCollector(private val context: Context) {
             tiktokTimeMs = tiktokMs,
             currentForegroundPackage = latestResumedPackage,
             currentForegroundName = appName,
-            packageUsageMs = canonicalUsage
+            packageUsageMs = canonicalUsage,
+            onScreenPackages = (activeStarts.keys + openMiniWindows.keys).mapTo(HashSet()) { SocialAppCatalog.canonicalPackageFor(it) }
         )
+    }
+
+    private fun canShrinkToMiniWindow(pkg: String, screen: String): Boolean {
+        // Older versions never report that a screen has stopped.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || screen.isBlank()) return false
+        return miniWindowScreens.getOrPut("$pkg/$screen") {
+            runCatching {
+                val info = context.packageManager.getActivityInfo(ComponentName(pkg, screen), 0)
+                info.flags and FLAG_SUPPORTS_PICTURE_IN_PICTURE != 0
+            }.getOrDefault(false)
+        }
     }
 
     /** App-by-app detail for the local day starting at [dayStartMs], or null when Android has none. */
@@ -226,7 +257,7 @@ class UsageStatsCollector(private val context: Context) {
         val events = runCatching {
             manager.queryEvents((dayStartMs - LOOKBACK_WINDOW_MS).coerceAtLeast(0L), endMs)
         }.getOrNull() ?: return null
-        val day = UsageDayAggregator(dayStartMs, countFromMs, endMs) { pkg ->
+        val day = UsageDayAggregator(dayStartMs, countFromMs, endMs, ::canShrinkToMiniWindow) { pkg ->
             if (pkg == context.packageName || isInfrastructurePackage(pkg)) null
             else SocialAppCatalog.canonicalPackageFor(pkg)
         }
@@ -235,7 +266,8 @@ class UsageStatsCollector(private val context: Context) {
             events.getNextEvent(event)
             val signal = when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> UsageSignal.RESUMED
-                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> UsageSignal.PAUSED
+                UsageEvents.Event.ACTIVITY_PAUSED -> UsageSignal.PAUSED
+                UsageEvents.Event.ACTIVITY_STOPPED -> UsageSignal.STOPPED
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE,
                 UsageEvents.Event.KEYGUARD_SHOWN,
                 UsageEvents.Event.DEVICE_SHUTDOWN -> UsageSignal.SCREEN_OFF
@@ -459,6 +491,9 @@ class UsageStatsCollector(private val context: Context) {
 
     companion object {
         private const val LOOKBACK_WINDOW_MS = 12 * 3_600_000L
+
+        /** ActivityInfo keeps this one to itself. */
+        private const val FLAG_SUPPORTS_PICTURE_IN_PICTURE = 0x400000
 
         fun startOfDayMillis(nowMs: Long = System.currentTimeMillis()): Long {
             val cal = Calendar.getInstance().apply {

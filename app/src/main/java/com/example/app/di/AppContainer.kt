@@ -30,7 +30,7 @@ class AppContainer(context: Context) {
 
     val reelsRulesLoader: ReelsRulesLoader by lazy { ReelsRulesLoader() }
 
-    val presenceManager: FirebasePresenceManager by lazy { FirebasePresenceManager() }
+    val presenceManager: FirebasePresenceManager by lazy { FirebasePresenceManager(preferences) }
 
     val firebaseRepository: FirebaseRepository by lazy {
         FirebaseRepository(
@@ -41,6 +41,11 @@ class AppContainer(context: Context) {
             pendingSyncEventDao = pendingSyncEventDao,
             context = appContext
         )
+    }
+
+    val inviteController by lazy { com.example.app.ui.child.InviteController(preferences, firebaseRepository) }
+    val relinkWatcher by lazy {
+        com.example.app.service.monitor.RelinkWatcher(appContext, preferences, firebaseRepository, inviteController)
     }
 
     val overlayLockManager: OverlayLockManager by lazy {

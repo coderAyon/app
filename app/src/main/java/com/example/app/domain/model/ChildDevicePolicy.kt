@@ -467,8 +467,21 @@ data class ChildPresence(
     val isCharging: Boolean = false,
     val activeAppPackage: String = "",
     val activeAppName: String = "Idle",
-    val vpnReady: Boolean? = null
+    val vpnReady: Boolean? = null,
+    /** When the uninstall of the app was allowed with the PIN on that phone. 0 = never. */
+    val removalStartedAt: Long = 0L
 ) {
+    /** The phone went away right after its uninstall was allowed and has stayed away. */
+    fun wasUninstalled(nowMs: Long): Boolean =
+        !online && removalStartedAt > 0L && lastSeen >= removalStartedAt - 5_000L &&
+            lastSeen - removalStartedAt <= REMOVAL_WINDOW_MS && nowMs - lastSeen >= REMOVAL_CONFIRM_MS
+
+    companion object {
+        /** The PIN allows an uninstall for three minutes; the server notices a lost phone a little later. */
+        const val REMOVAL_WINDOW_MS = 5 * 60_000L
+        const val REMOVAL_CONFIRM_MS = 60_000L
+    }
+
     fun sanitizeForPolicy(policy: ChildDevicePolicy): ChildPresence {
         if (policy.isEffectiveProtectionOn()) return this
         return ChildPresence(

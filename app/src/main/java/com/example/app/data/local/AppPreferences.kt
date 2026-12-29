@@ -98,10 +98,50 @@ class AppPreferences(context: Context) {
 
     fun isPersonalUse(): Boolean = getRole() == AppRole.PERSONAL
 
-    fun hasSeenPersonalUseIntro(): Boolean = rolePrefs.getBoolean("personal_use_intro_seen", false)
+    /** The id this phone had while it was last linked. Its parent can ask to link it again. */
+    fun getLastLinkedDeviceId(): String = rolePrefs.getString(KEY_LAST_LINKED_DEVICE_ID, "").orEmpty()
 
-    fun markPersonalUseIntroSeen() {
-        rolePrefs.edit().putBoolean("personal_use_intro_seen", true).apply()
+    fun clearLastLinkedDeviceId() {
+        rolePrefs.edit().remove(KEY_LAST_LINKED_DEVICE_ID).apply()
+    }
+
+    /** When the PIN last allowed an uninstall. */
+    fun getRemovalAllowedAtMs(): Long = rolePrefs.getLong(KEY_REMOVAL_ALLOWED_AT, 0L)
+
+    fun setRemovalAllowedAtMs(atMs: Long) {
+        rolePrefs.edit().putLong(KEY_REMOVAL_ALLOWED_AT, atMs).commit()
+    }
+
+    data class ParkedInvite(val url: String, val relink: Boolean, val untilMs: Long)
+
+    /** An invite put aside with "Not now". */
+    fun getParkedInvite(): ParkedInvite? {
+        val url = rolePrefs.getString(KEY_PARKED_INVITE_URL, "").orEmpty()
+        if (url.isBlank()) return null
+        return ParkedInvite(
+            url,
+            rolePrefs.getBoolean(KEY_PARKED_INVITE_RELINK, false),
+            rolePrefs.getLong(KEY_PARKED_INVITE_UNTIL, 0L)
+        )
+    }
+
+    fun setParkedInvite(invite: ParkedInvite?) {
+        val editor = rolePrefs.edit()
+        if (invite == null) {
+            editor.remove(KEY_PARKED_INVITE_URL).remove(KEY_PARKED_INVITE_RELINK).remove(KEY_PARKED_INVITE_UNTIL)
+        } else {
+            editor.putString(KEY_PARKED_INVITE_URL, invite.url)
+                .putBoolean(KEY_PARKED_INVITE_RELINK, invite.relink)
+                .putLong(KEY_PARKED_INVITE_UNTIL, invite.untilMs)
+        }
+        editor.apply()
+    }
+
+    /** The last invite that was answered with "Not now", so it does not ask again by itself. */
+    fun getDeclinedInviteUrl(): String = rolePrefs.getString(KEY_DECLINED_INVITE_URL, "").orEmpty()
+
+    fun setDeclinedInviteUrl(url: String) {
+        rolePrefs.edit().putString(KEY_DECLINED_INVITE_URL, url).apply()
     }
 
     fun isLocalProtectionDevice(): Boolean =
@@ -274,6 +314,16 @@ class AppPreferences(context: Context) {
         val generated = "child_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         prefs.edit().putString(KEY_CHILD_DEVICE_ID, generated).commit()
         return generated
+    }
+
+    /** The same after the app was removed and installed again. Not the id Android gives, only its hash. */
+    fun phoneId(): String {
+        val androidId = runCatching {
+            android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        if (androidId.isBlank()) return ""
+        return java.security.MessageDigest.getInstance("SHA-256").digest("shieldguard:$androidId".toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(32)
     }
 
     data class DeviceHardwareSnapshot(
@@ -455,6 +505,7 @@ class AppPreferences(context: Context) {
 
     fun setChildPaired(paired: Boolean) {
         prefs.edit().putBoolean(KEY_CHILD_PAIRED, paired).apply()
+        if (paired) clearLastLinkedDeviceId()
         _childPairedFlow.value = readChildPaired()
     }
 
@@ -741,6 +792,10 @@ class AppPreferences(context: Context) {
 
     fun clearChildBinding() = synchronized(PREFS_LOCK) {
         val currentRole = readRole()
+        val linkedId = prefs.getString(KEY_CHILD_DEVICE_ID, null).orEmpty()
+        if (linkedId.isNotBlank() && readChildPaired()) {
+            rolePrefs.edit().putString(KEY_LAST_LINKED_DEVICE_ID, linkedId).commit()
+        }
         val editor = rolePrefs.edit()
             .remove(KEY_CHILD_PARENT_ID)
             .remove(KEY_CHILD_PARENT_PIN_HASH)
@@ -1314,6 +1369,12 @@ class AppPreferences(context: Context) {
         private const val KEY_CHILD_DEVICE_ID = "child_device_id"
         private const val KEY_CHILD_DEVICE_NAME = "child_device_name"
         private const val KEY_CHILD_PAIRED = "child_paired"
+        private const val KEY_LAST_LINKED_DEVICE_ID = "last_linked_device_id"
+        private const val KEY_REMOVAL_ALLOWED_AT = "removal_allowed_at"
+        private const val KEY_PARKED_INVITE_URL = "parked_invite_url"
+        private const val KEY_PARKED_INVITE_RELINK = "parked_invite_relink"
+        private const val KEY_PARKED_INVITE_UNTIL = "parked_invite_until"
+        private const val KEY_DECLINED_INVITE_URL = "declined_invite_url"
         private const val KEY_CHILD_SETUP_COMPLETE = "child_setup_complete"
         private const val KEY_CHILD_SETUP_COMPLETED_ONCE = "child_setup_completed_once"
         private const val KEY_SELECTED_CHILD_ID = "selected_child_id"

@@ -24,6 +24,31 @@ class UsageDayAggregatorTest {
     }
 
     @Test
+    fun `a video in a mini window keeps counting until it is closed`() {
+        fun detail(stoppedAt: Long?, screenOffAt: Long? = null) = UsageDayAggregator(
+            day, day, day + hour, canShrink = { pkg, _ -> pkg == "video" }
+        ) { pkg -> pkg.takeIf { it != "launcher" } }.apply {
+            add(UsageSignal.RESUMED, day, "video", "Player")
+            add(UsageSignal.PAUSED, day + minute, "video", "Player")
+            add(UsageSignal.RESUMED, day + minute, "chat", "Room")
+            add(UsageSignal.PAUSED, day + 2 * minute, "chat", "Room")
+            add(UsageSignal.STOPPED, day + 2 * minute + 900, "chat", "Room")
+            stoppedAt?.let { add(UsageSignal.STOPPED, it, "video", "Player") }
+            screenOffAt?.let { add(UsageSignal.SCREEN_OFF, it) }
+        }.finish().appUsageMs
+        assertEquals(mapOf("video" to 11 * minute, "chat" to minute), detail(day + 11 * minute))
+        assertEquals(5 * minute, detail(null, screenOffAt = day + 5 * minute)["video"])
+        assertEquals(hour, detail(null)["video"])
+        // Left for good: the screen stops a moment later, and that moment is no watching.
+        val left = UsageDayAggregator(day, day, day + hour, canShrink = { _, _ -> true }) { it }.apply {
+            add(UsageSignal.RESUMED, day, "video", "Player")
+            add(UsageSignal.PAUSED, day + minute, "video", "Player")
+            add(UsageSignal.STOPPED, day + minute + 10_000, "video", "Player")
+        }.finish()
+        assertEquals(minute, left.appUsageMs["video"])
+    }
+
+    @Test
     fun `screen changes inside one app are one open and home in between is two`() {
         val detail = aggregator().apply {
             add(UsageSignal.RESUMED, day + 1_000, "chat", "List")

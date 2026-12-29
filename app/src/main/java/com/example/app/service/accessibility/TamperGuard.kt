@@ -629,6 +629,17 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         if (prefs.getRole() != AppRole.CHILD || !prefs.isChildPaired()) return
         if (nowElapsed - lastChildRemovalUnlinkElapsedMs < 8_000L) return
         lastChildRemovalUnlinkElapsedMs = nowElapsed
+        val childId = prefs.getOrCreateChildDeviceId()
+        val parentId = prefs.getChildParentId()
+        // Android ends this app within a second, so the server hears it before anything else is tidied up.
+        service.container.presenceManager.markRemovalStarted(childId)
+        service.serviceScope.launch(Dispatchers.IO) {
+            service.container.firebaseRepository.unlinkChildDevice(
+                childDeviceId = childId,
+                reason = com.example.app.data.remote.FirebaseRepository.REASON_CHILD_UNINSTALL,
+                knownParentId = parentId
+            )
+        }
         service.serviceScope.launch(Dispatchers.IO) {
             service.container.childUnlinkManager.unlinkLocally(
                 deleteRemoteDocument = true,

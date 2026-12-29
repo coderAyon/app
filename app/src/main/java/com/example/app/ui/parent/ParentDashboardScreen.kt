@@ -896,6 +896,9 @@ fun ParentDashboardScreen(
                 onCloseAllDevicesSheet()
                 onOpenPairSheet()
             },
+            unlinkedDevices = uiState.deviceCatalog,
+            onRelink = onRelinkCatalogDevice,
+            onRemoveUnlinked = onRemoveCatalogDevice,
             onDismiss = onCloseAllDevicesSheet
         )
     }

@@ -115,7 +115,7 @@ fun PairChildSheet(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (relinkDeviceName.isNotBlank()) {
-                    "Enter this code or scan QR in Child Mode to restore $relinkDeviceName's saved profile and rules."
+                    "A link request was sent to $relinkDeviceName. Tap Link on that phone and it connects with its saved rules. If nothing shows there, use this code or QR."
                 } else {
                     "Open ShieldGuard in Child Mode on the child's phone and scan this QR code or enter the 6-digit code."
                 },

@@ -11,16 +11,18 @@ data class UsageDayDetail(
     val totalMs: Long = appUsageMs.values.sum()
 }
 
-enum class UsageSignal { RESUMED, PAUSED, SCREEN_OFF, UNLOCKED }
+enum class UsageSignal { RESUMED, PAUSED, STOPPED, SCREEN_OFF, UNLOCKED }
 
 /** Turns the system's raw usage events, fed in time order, into a [UsageDayDetail]. */
 class UsageDayAggregator(
     private val dayStartMs: Long,
     private val countFromMs: Long,
     private val endMs: Long,
+    canShrink: (pkg: String, screen: String) -> Boolean = { _, _ -> false },
     /** Name to count an app under, or null for launchers and other system screens. */
     private val countedAs: (String) -> String?
 ) {
+    private val miniWindows = MiniWindowTime(canShrink)
     private val openScreens = HashMap<String, MutableSet<String>>()
     private val startedAt = HashMap<String, Long>()
     private val usage = HashMap<String, Long>()
@@ -37,8 +39,10 @@ class UsageDayAggregator(
                 startedAt.keys.toList().forEach { close(it, timeMs) }
                 openScreens.clear()
                 lastFrontPackage = ""
+                miniWindows.finish(timeMs).forEach { (app, span) -> count(app, span.first, span.last) }
             }
             UsageSignal.RESUMED -> {
+                miniWindows.onResumed(pkg, timeMs)?.let { count(pkg, it.first, it.last) }
                 openScreens.getOrPut(pkg) { HashSet() }.add(screen)
                 if (pkg !in startedAt) {
                     startedAt[pkg] = timeMs
@@ -50,27 +54,40 @@ class UsageDayAggregator(
                 }
                 lastFrontPackage = pkg
             }
-            UsageSignal.PAUSED -> {
+            UsageSignal.PAUSED, UsageSignal.STOPPED -> {
+                if (signal == UsageSignal.STOPPED) {
+                    miniWindows.onStopped(pkg, screen, timeMs)?.let { count(pkg, it.first, it.last) }
+                }
+                val wasOpen = pkg in startedAt
                 val screens = openScreens[pkg]
                 if (screen.isEmpty()) screens?.clear() else {
                     screens?.remove(screen)
                     screens?.remove("")
                 }
-                if (screens.isNullOrEmpty()) close(pkg, timeMs)
+                if (screens.isNullOrEmpty()) {
+                    close(pkg, timeMs)
+                    if (wasOpen && signal == UsageSignal.PAUSED) miniWindows.onPaused(pkg, screen, timeMs)
+                }
             }
         }
     }
 
     fun finish(): UsageDayDetail {
         startedAt.keys.toList().forEach { close(it, endMs) }
+        miniWindows.finish(endMs).forEach { (app, span) -> count(app, span.first, span.last) }
         return UsageDayDetail(usage.toMap(), opens.toMap(), hourly.toList(), unlocks)
     }
 
     private fun close(pkg: String, timeMs: Long) {
         openScreens.remove(pkg)
-        val from = maxOf(startedAt.remove(pkg) ?: return, countFromMs)
-        val to = minOf(timeMs, endMs)
+        val openedAt = startedAt.remove(pkg) ?: return
         lastClosedAt = timeMs
+        count(pkg, openedAt, timeMs)
+    }
+
+    private fun count(pkg: String, fromMs: Long, untilMs: Long) {
+        val from = maxOf(fromMs, countFromMs)
+        val to = minOf(untilMs, endMs)
         if (to <= from) return
         val name = countedAs(pkg) ?: return
         usage[name] = (usage[name] ?: 0L) + (to - from)

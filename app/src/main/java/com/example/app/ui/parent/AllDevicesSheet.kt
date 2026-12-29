@@ -75,6 +75,9 @@ fun AllDevicesSheet(
     onSelectChild: (String) -> Unit,
     onEditDevice: (String) -> Unit,
     onAddDevice: () -> Unit = {},
+    unlinkedDevices: List<ChildDeviceCatalogEntry> = emptyList(),
+    onRelink: (ChildDeviceCatalogEntry) -> Unit = {},
+    onRemoveUnlinked: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val rows = remember(devices) { devices.chunked(2) }
@@ -184,7 +187,8 @@ fun AllDevicesSheet(
                         )
                     }
                 }
-            } else {
+            }
+            if (devices.isNotEmpty() || unlinkedDevices.isNotEmpty()) {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
@@ -221,6 +225,31 @@ fun AllDevicesSheet(
                             if (pair.size == 1) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
+                        }
+                    }
+                    if (unlinkedDevices.isNotEmpty()) {
+                        item(key = "unlinked-title") {
+                            Column(modifier = Modifier.padding(top = 6.dp)) {
+                                Text(
+                                    text = "Unlinked phones",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Re-link asks that phone to connect again with its saved rules.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        items(items = unlinkedDevices, key = { "unlinked-${it.childDeviceId}" }) { entry ->
+                            CatalogDeviceCard(
+                                entry = entry,
+                                onRelink = { onRelink(entry) },
+                                onRemove = { onRemoveUnlinked(entry.childDeviceId) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }

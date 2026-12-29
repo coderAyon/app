@@ -26,6 +26,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +50,9 @@ import com.example.app.ui.child.ChildProtectedScreen
 import com.example.app.ui.child.ChildScreenStage
 import com.example.app.ui.child.ChildSetupWizardScreen
 import com.example.app.ui.child.ChildViewModel
-import com.example.app.ui.child.InviteJoinDialog
+import com.example.app.ui.child.InviteController
+import com.example.app.ui.child.InviteLayer
+import com.example.app.ui.components.lockBackdrop
 import com.example.app.ui.child.StealthCalculatorScreen
 import com.example.app.ui.onboarding.RoleSelectionScreen
 import com.example.app.ui.onboarding.SplashScreen
@@ -65,8 +69,6 @@ class MainActivity : ComponentActivity() {
     private var pendingInviteUrlState by mutableStateOf("")
     private var pendingInviteSeqState by mutableStateOf(0L)
     private var pendingSwitchToChildInviteUrlState by mutableStateOf("")
-    private var pendingJoinUrlState by mutableStateOf("")
-    private var joinUrlFromClipboard = false
     private var clipboardInviteChecked = false
     private var inviteBannerNoticeState by mutableStateOf<String?>(null)
     private var launchedFromStealthState by mutableStateOf(false)
@@ -98,6 +100,11 @@ class MainActivity : ComponentActivity() {
                 ) { ready ->
                     if (!ready) {
                         SplashScreen(onFinished = { splashComplete = true })
+                    } else if (rootRole == AppRole.UNASSIGNED && container.inviteController.asking != null) {
+                        // Someone who was invited has nothing to choose: only the question is shown.
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.fillMaxSize().lockBackdrop()
+                        )
                     } else {
                         ShieldGuardAppRoot(
                             container = container,
@@ -110,23 +117,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (splashComplete && pendingJoinUrlState.isNotBlank()) {
-                    InviteJoinDialog(
-                        inviteUrl = pendingJoinUrlState,
-                        firebaseRepository = container.firebaseRepository,
-                        quietIfInvalid = joinUrlFromClipboard,
-                        onJoin = {
-                            val url = pendingJoinUrlState
-                            pendingJoinUrlState = ""
-                            container.preferences.setRole(AppRole.CHILD)
-                            pendingInviteUrlState = url
-                            pendingInviteSeqState++
-                        },
-                        onDismiss = {
-                            declinedInvite = pendingJoinUrlState
-                            pendingJoinUrlState = ""
-                        }
-                    )
+                val childPaired by container.preferences.childPairedFlow.collectAsStateWithLifecycle()
+                if (splashComplete && (rootRole == AppRole.UNASSIGNED || (rootRole == AppRole.CHILD && !childPaired))) {
+                    InviteLayer(container.inviteController) { url ->
+                        container.preferences.setRole(AppRole.CHILD)
+                        pendingInviteUrlState = url
+                        pendingInviteSeqState++
+                    }
                 }
 
                 if (pendingSwitchToChildInviteUrlState.isNotBlank()) {
@@ -202,8 +199,7 @@ class MainActivity : ComponentActivity() {
                 pendingSwitchToChildInviteUrlState = url
             }
             else -> {
-                joinUrlFromClipboard = false
-                pendingJoinUrlState = url
+                container.inviteController.ask(InviteController.Invite(url))
             }
         }
     }
@@ -214,12 +210,12 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || clipboardInviteChecked) return
         clipboardInviteChecked = true
-        val preferences = (application as GuardianApplication).container.preferences
-        if (preferences.getRole() != AppRole.UNASSIGNED || pendingJoinUrlState.isNotBlank()) return
-        val invite = runCatching { readInviteFromClipboard() }.getOrNull() ?: return
-        if (invite == declinedInvite) return
-        joinUrlFromClipboard = true
-        pendingJoinUrlState = invite
+        val container = (application as GuardianApplication).container
+        val invites = container.inviteController
+        if (container.preferences.getRole() != AppRole.UNASSIGNED || invites.asking != null) return
+        val url = runCatching { readInviteFromClipboard() }.getOrNull() ?: return
+        if (invites.wasPutAside(url)) return
+        invites.ask(InviteController.Invite(url, quietIfInvalid = true))
     }
 
     private fun readInviteFromClipboard(): String? {
@@ -242,9 +238,14 @@ class MainActivity : ComponentActivity() {
         return if (PairingPayloadParser.extractPairingCode(dataStr) != null) dataStr else null
     }
 
-    private companion object {
-        /** Outlives a screen rotation, so "Not now" is asked once. */
-        var declinedInvite = ""
+    override fun onStart() {
+        super.onStart()
+        (application as GuardianApplication).container.inviteController.appVisible = true
+    }
+
+    override fun onStop() {
+        (application as GuardianApplication).container.inviteController.appVisible = false
+        super.onStop()
     }
 }
 
@@ -366,31 +367,6 @@ private fun ShieldGuardAppRoot(
                             onClearAuthError = parentVm::clearAuthError
                         )
                     } else {
-                        var showPersonalIntro by rememberSaveable {
-                            mutableStateOf(!container.preferences.hasSeenPersonalUseIntro())
-                        }
-                        fun dismissPersonalIntro() {
-                            showPersonalIntro = false
-                            container.preferences.markPersonalUseIntroSeen()
-                        }
-                        if (showPersonalIntro && activeRole == AppRole.PARENT) {
-                            androidx.compose.material3.AlertDialog(
-                                onDismissRequest = ::dismissPersonalIntro,
-                                title = { androidx.compose.material3.Text("Choose how to use ShieldGuard") },
-                                text = { androidx.compose.material3.Text("Manage this phone with a Personal PIN, or continue using your Parent Console.") },
-                                confirmButton = {
-                                    androidx.compose.material3.TextButton(onClick = {
-                                        dismissPersonalIntro()
-                                        parentVm.switchToPersonalUse()
-                                    }) { androidx.compose.material3.Text("For personal use") }
-                                },
-                                dismissButton = {
-                                    androidx.compose.material3.TextButton(onClick = ::dismissPersonalIntro) {
-                                        androidx.compose.material3.Text("Keep remote control")
-                                    }
-                                }
-                            )
-                        }
                         ParentDashboardScreen(
                             uiState = uiState,
                             onLoadHistory = parentVm::loadHistory,
@@ -449,7 +425,6 @@ private fun ShieldGuardAppRoot(
                             onPairedDeviceShown = parentVm::onPairedDeviceShown,
                             onSwitchRole = parentVm::switchRoleWithoutSignOut,
                             onOpenPersonalUse = {
-                                dismissPersonalIntro()
                                 parentVm.switchToPersonalUse()
                             },
                             onSignOut = parentVm::signOutAndSwitchRole

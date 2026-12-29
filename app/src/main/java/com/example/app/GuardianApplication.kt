@@ -48,6 +48,7 @@ class GuardianApplication : Application() {
                 PrayerReminderAlarm.schedule(this@GuardianApplication, settings)
             }
         }
+        container.relinkWatcher.start(CoroutineScope(Dispatchers.Main))
         if (prefs.isLocalProtectionDevice() && prefs.isChildSetupComplete()) {
             runCatching { GuardianForegroundService.start(this) }
         }

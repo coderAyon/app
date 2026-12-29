@@ -300,7 +300,6 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
 
     /** Counts a page move once the page rests on another Reel; a page that springs back is not counted. */
     internal fun onReelScrolled(sourcePkg: String, nowElapsed: Long) {
-        if (reelsDetector.takeOvertakenScroll()) recordReelWatchedAndEnforce(sourcePkg, nowElapsed)
         if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
             service.studyGuard.studySessionState.onShortAdvanced(nowElapsed)
         }

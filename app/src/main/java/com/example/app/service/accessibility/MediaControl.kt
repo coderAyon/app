@@ -268,6 +268,9 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
     private fun dismissFloatingWindow(root: AccessibilityNodeInfo): Boolean =
         runCatching { root.performAction(AccessibilityNodeInfo.ACTION_DISMISS) }.getOrDefault(false)
 
+    internal fun isMiniWindowOpen(): Boolean =
+        runCatching { service.windows }.getOrNull().orEmpty().any { isMiniFloatingPipWindow(it) }
+
     internal fun isMiniFloatingPipWindow(win: AccessibilityWindowInfo): Boolean {
         if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -284,6 +287,14 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
         val isNotSystemBar = !(bounds.top == 0 && bounds.height() < (sh * 0.12f).toInt()) &&
             !(bounds.bottom >= (sh * 0.92f).toInt() && bounds.width() >= (sw * 0.80f).toInt())
         return isCompactPipSize && isNotSystemBar
+    }
+
+    /** YouTube's long videos have a limit of their own. A Short is always taller than wide. */
+    private fun showsLongVideo(win: AccessibilityWindowInfo, canonicalPkg: String): Boolean {
+        if (canonicalPkg != com.example.app.domain.model.ChildDevicePolicy.YOUTUBE_PACKAGE) return false
+        val bounds = Rect()
+        win.getBoundsInScreen(bounds)
+        return bounds.width() > bounds.height()
     }
 
     private fun findOffendingPipPackage(
@@ -308,16 +319,19 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
             val canonical = SocialAppCatalog.canonicalPackageFor(winPkg)
             val isBlocked = winPkg in blockedSet || canonical in blockedSet
             val isReelsExhausted = SocialAppCatalog.isShortFormCapablePackage(canonical) &&
+                !showsLongVideo(win, canonical) &&
                 policy.isReelsLimitExceededForApp(canonical, totalReels, perAppMap)
             if (isBlocked || isReelsExhausted) {
                 found = canonical
                 break
             }
         }
-        if (found.isBlank() && fallbackPkg.isNotBlank() && appWindows.any { isMiniFloatingPipWindow(it) }) {
+        val miniWindow = appWindows.firstOrNull { isMiniFloatingPipWindow(it) }
+        if (found.isBlank() && fallbackPkg.isNotBlank() && miniWindow != null) {
             val canonical = SocialAppCatalog.canonicalPackageFor(fallbackPkg)
             val isBlocked = fallbackPkg in blockedSet || canonical in blockedSet
             val isReelsExhausted = SocialAppCatalog.isShortFormCapablePackage(canonical) &&
+                !showsLongVideo(miniWindow, canonical) &&
                 policy.isReelsLimitExceededForApp(canonical, totalReels, perAppMap)
             if (isBlocked || isReelsExhausted) {
                 found = canonical

@@ -298,10 +298,16 @@ fun ChildSetupWizardScreen(
                     modifier = Modifier
                         .widthIn(max = 600.dp)
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     // Header row with title + 3-dot Allowed Permissions menu
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -581,8 +587,8 @@ fun ChildSetupWizardScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
+                    }
+                    // Always at the bottom of the screen, whatever the list above does.
                     val remainingCoreCount = visiblePendingPermissions.count { it.isMandatory }
                     if (showBackToProtection && onBackToProtection != null) {
                         Button(
@@ -628,7 +634,6 @@ fun ChildSetupWizardScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
 

@@ -471,6 +471,19 @@ class ParentViewModel(
             }
         }
 
+        // A child phone whose app was uninstalled leaves the list, and nothing of it is kept.
+        viewModelScope.launch {
+            childPresenceMapFlow.collectLatest { presenceById ->
+                val leaving = presenceById.filterValues { !it.online && it.removalStartedAt > 0L }
+                if (leaving.isEmpty()) return@collectLatest
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    leaving.filterValues { it.wasUninstalled(now) }.keys.forEach { removeUninstalledChild(it) }
+                    delay(10_000L)
+                }
+            }
+        }
+
         // Keep Parent profile photo & nickname in sync from cloud and onto all paired child devices
         viewModelScope.launch {
             var lastCloudPulledPid = ""
@@ -1582,6 +1595,16 @@ class ParentViewModel(
                     firebaseRepository.setDnsFilterConfig(policy.childDeviceId, enabled = false, blockSocialWeb = null, blockAdultDomains = null)
                 }
             }.onFailure { showBanner(it.localizedMessage ?: "Failed to update internet rule") }
+        }
+    }
+
+    private suspend fun removeUninstalledChild(childId: String) {
+        val parentId = _localState.value.parentId
+        firebaseRepository.unlinkChildDevice(childId, FirebaseRepository.REASON_CHILD_UNINSTALL, parentId).onSuccess {
+            presenceManager.removeStatus(childId)
+            preferences.removeCachedPairedDevice(parentId, childId)
+            preferences.saveKnownDeviceNames(parentId, preferences.getKnownDeviceNames(parentId) - childId)
+            if (preferences.getSelectedChildId() == childId) preferences.setSelectedChildId("")
         }
     }
 

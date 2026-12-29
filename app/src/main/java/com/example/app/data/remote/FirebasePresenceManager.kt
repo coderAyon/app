@@ -1,5 +1,8 @@
 package com.example.app.data.remote
 
+import android.os.Handler
+import android.os.Looper
+import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.ChildPresence
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -11,7 +14,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
-class FirebasePresenceManager {
+class FirebasePresenceManager(private val preferences: AppPreferences) {
 
     private val lock = Any()
 
@@ -35,6 +38,36 @@ class FirebasePresenceManager {
 
     @Volatile
     private var pausedOfflineChildId: String? = null
+
+    /**
+     * Android removes an app without telling it. So the moment the uninstall is allowed is noted here;
+     * when the phone goes offline right after it, the parent takes the device off its list.
+     */
+    fun markRemovalStarted(childDeviceId: String) {
+        if (childDeviceId.isBlank()) return
+        val statusRef = rootRef()?.child("status")?.child(childDeviceId) ?: return
+        preferences.setRemovalAllowedAtMs(System.currentTimeMillis())
+        statusRef.updateChildren(mapOf("removalStartedAt" to ServerValue.TIMESTAMP))
+        clearRemovalMarkLater(statusRef)
+    }
+
+    private fun clearRemovalMarkLater(statusRef: DatabaseReference) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            // Still installed: it was not uninstalled after all.
+            if (!removalRunning()) {
+                preferences.setRemovalAllowedAtMs(0L)
+                statusRef.child("removalStartedAt").removeValue()
+            }
+        }, REMOVAL_MARK_MS + 1_000L)
+    }
+
+    fun removeStatus(childDeviceId: String) {
+        if (childDeviceId.isNotBlank()) rootRef()?.child("status")?.child(childDeviceId)?.removeValue()
+    }
+
+    /** Kept on the phone: turning the device admin off, which comes before the uninstall, restarts the app. */
+    private fun removalRunning() =
+        System.currentTimeMillis() - preferences.getRemovalAllowedAtMs() in 0 until REMOVAL_MARK_MS
 
     private fun rootRef(): DatabaseReference? {
         return runCatching { FirebaseDatabase.getInstance().reference }.getOrNull()
@@ -91,6 +124,11 @@ class FirebasePresenceManager {
                     )
                     statusRef.onDisconnect().updateChildren(offlinePayload)
 
+                    if (removalRunning()) {
+                        clearRemovalMarkLater(statusRef)
+                    } else {
+                        statusRef.child("removalStartedAt").removeValue()
+                    }
                     val onlinePayload = mapOf(
                         "online" to true,
                         "lastSeen" to ServerValue.TIMESTAMP,
@@ -272,7 +310,8 @@ class FirebasePresenceManager {
                         batteryLevel = battery,
                         isCharging = charging,
                         activeAppPackage = activePkg,
-                        activeAppName = activeName
+                        activeAppName = activeName,
+                        removalStartedAt = (snapshot.child("removalStartedAt").value as? Number)?.toLong() ?: 0L
                     )
                 }.getOrDefault(ChildPresence())
                 trySend(presence)
@@ -284,5 +323,9 @@ class FirebasePresenceManager {
         }
         statusRef.addValueEventListener(listener)
         awaitClose { statusRef.removeEventListener(listener) }
+    }
+
+    private companion object {
+        const val REMOVAL_MARK_MS = 3 * 60_000L
     }
 }

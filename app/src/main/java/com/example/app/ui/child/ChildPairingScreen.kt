@@ -66,6 +66,27 @@ import com.example.app.ui.theme.MidnightSlate
 import com.example.app.ui.theme.SlateBorder
 import com.example.app.ui.theme.TextPrimary
 import com.example.app.ui.theme.TextSecondary
+import com.example.app.ui.components.lockBackdrop
+import com.example.app.ui.components.ShieldGuardLogo
+
+@Composable
+private fun LinkingPage() {
+    Box(Modifier.fillMaxSize().lockBackdrop(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            ShieldGuardLogo(size = 72.dp)
+            Text(
+                "Linking this phone...",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            CircularProgressIndicator(Modifier.size(28.dp), color = ElectricIndigo, strokeWidth = 3.dp)
+        }
+    }
+}
 
 @Composable
 fun ChildPairingScreen(
@@ -82,7 +103,6 @@ fun ChildPairingScreen(
     var hasCheckedClipboard by rememberSaveable { mutableStateOf(false) }
     var autoDetectedFromClipboard by rememberSaveable { mutableStateOf(false) }
     var lastAutoSubmittedSeq by rememberSaveable { mutableStateOf(0L) }
-
     LaunchedEffect(initialInviteUrl, inviteEventSeq) {
         if (initialInviteUrl.isNotBlank()) {
             hasCheckedClipboard = true
@@ -114,6 +134,15 @@ fun ChildPairingScreen(
                 }
             }
         }
+    }
+
+    // The question was already answered with Join or Link, so there is no form to fill in, unless it fails.
+    if (inviteEventSeq > 0L && uiState.pairingError.isNullOrBlank() &&
+        ((initialInviteUrl.isNotBlank() && inviteEventSeq != lastAutoSubmittedSeq) ||
+            (inviteEventSeq == lastAutoSubmittedSeq && uiState.isPairingLoading))
+    ) {
+        LinkingPage()
+        return
     }
 
     val urlExtractedCode = PairingPayloadParser.extractPairingCode(inviteUrl)

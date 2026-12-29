@@ -60,7 +60,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         set(value) {
             if (foregroundPackage.value != value) {
                 val next = value.ifBlank { packageName }
-                reelsGuard.reelsDetector.clearContextIfPackageChanged(next)
+                if (!isPlayerBesideApp(next)) reelsGuard.reelsDetector.clearContextIfPackageChanged(next)
                 val isStudyOverlayActive = container.policyEnforcementCoordinator.overlayLockManager.currentMode() ==
                     com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
                 if (value.isNotBlank() &&
@@ -79,6 +79,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
     private var timeLimitWatchJob: Job? = null
+    private var besideAppWatchJob: Job? = null
     private var foregroundWatchJob: Job? = null
     private var personalUsageCounterJob: Job? = null
     private var personalUsageCounter: PersonalUsageCounter? = null
@@ -352,6 +353,14 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun startAppTimeLimitWatch() {
+        besideAppWatchJob?.cancel()
+        besideAppWatchJob = serviceScope.launch {
+            val screen = getSystemService(android.os.PowerManager::class.java)
+            while (true) {
+                delay(8_000L)
+                if (screen?.isInteractive != false) runCatching { enforceTimeLimitBesideFrontApp() }
+            }
+        }
         timeLimitWatchJob?.cancel()
         timeLimitWatchJob = serviceScope.launch {
             val prefs = container.preferences
@@ -390,6 +399,25 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** The other half of a split screen and a video in a mini window are not the front app, but use their time too. */
+    private suspend fun enforceTimeLimitBesideFrontApp() {
+        val prefs = container.preferences
+        val collector = container.usageStatsCollector
+        if (!prefs.isLocalProtectionDevice() || !prefs.isChildSetupComplete() || !prefs.isProtectionEnabled()) return
+        val policy = container.policyDao.getPolicy()?.toDomain() ?: return
+        if (policy.perAppTimeLimitsMinutes.isEmpty() || !collector.hasUsageAccessPermission()) return
+        val now = System.currentTimeMillis()
+        val front = SocialAppCatalog.canonicalPackageFor(currentForegroundPackage)
+        val screenTime = collector.collectTodayScreenTime(now)
+        for (pkg in screenTime.onScreenPackages) {
+            if (pkg == front || prefs.isContentOverrideActive(pkg)) continue
+            val limit = policy.dailyAppTimeLimit(pkg) ?: continue
+            if (!limit.appliesAt(now) || limit.remainingMs(screenTime.packageUsageMs[pkg] ?: 0L) > 0L) continue
+            showAppTimeLimit(AppTimeWatch(policy.childDeviceId, pkg, limit), pkg, AppPreferences.todayDateKey(now))
+            return
+        }
+    }
+
     private suspend fun showAppTimeLimit(watch: AppTimeWatch, canonical: String, dateKey: String) {
         val appName = container.usageStatsCollector.resolveAppLabel(watch.packageName)
         val coordinator = container.policyEnforcementCoordinator
@@ -399,7 +427,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             val fgCanonical = foregroundPackage.value.takeIf { it.isNotBlank() }
                 ?.let(SocialAppCatalog::canonicalPackageFor)
                 .orEmpty()
-            if (fgCanonical != canonical && !isPackageInForegroundOrWindow(watch.packageName)) {
+            if (fgCanonical != canonical && !isPackageInForegroundOrWindow(watch.packageName) && !mediaControl.isMiniWindowOpen()) {
                 return@withContext
             }
             val expectedKey = "$canonical:${watch.limit.minutes}:$dateKey"
@@ -1064,7 +1092,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     requireVerticalMovement = personalUse,
                     eventTimeMs = nowElapsed - eventAgeMs
                 )
-                if (shouldCount) {
+                if (shouldCount || reelsGuard.reelsDetector.hasOvertakenScroll()) {
                     reelsGuard.onReelScrolled(activePkg, nowElapsed)
                 } else if (reelsGuard.reelsDetector.isRecentlyInShortFormContext(activePkg, nowElapsed) &&
                     nowElapsed - lastReelsLimitCheckElapsedMs >= 350L
@@ -1437,6 +1465,28 @@ class GuardianAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /** Split screen or a pop-up window: touching the other app does not close the player next to it. */
+    private fun isPlayerBesideApp(nextPkg: String): Boolean {
+        val player = reelsGuard.reelsDetector.playerPackage()
+        if (player.isBlank() || reelsGuard.isReelsTrackingPackage(nextPkg)) return false
+        val screen = resources.displayMetrics.let { it.widthPixels.toLong() * it.heightPixels }
+        val bounds = android.graphics.Rect()
+        val appWindows = runCatching { windows }.getOrNull().orEmpty()
+        val divided = appWindows.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
+        return appWindows.any { win ->
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || mediaControl.isMiniFloatingPipWindow(win)) return@any false
+            win.getBoundsInScreen(bounds)
+            if (!divided && bounds.width().toLong() * bounds.height() > screen * 8 / 10) return@any false
+            val root = runCatching { win.root }.getOrNull() ?: return@any false
+            val pkg = root.packageName?.toString().orEmpty()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            SocialAppCatalog.canonicalPackageFor(pkg) == player
+        }
+    }
+
     internal fun isKeyboardVisible(): Boolean =
         runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
 
@@ -1626,6 +1676,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         reelsGuard.pendingReelsRescanRunnable = null
         studyGuard.pendingYouTubeStudyRescanRunnable?.let { mainHandler.removeCallbacks(it) }
         studyGuard.pendingYouTubeStudyRescanRunnable = null
+        besideAppWatchJob?.cancel()
         timeLimitWatchJob?.cancel()
         reelsGuard.reelsPolicyWatchJob?.cancel()
         foregroundWatchJob?.cancel()

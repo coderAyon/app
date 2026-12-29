@@ -553,6 +553,18 @@ class FirebaseRepository(
                                 db.collection(COLLECTION_PAIRING_CODES).document(linkKey),
                                 payload + ("expiresAt" to now + INVITE_LINK_TTL_MS)
                             )
+                            if (relinkTarget != null) {
+                                // The phone still knows the id it had, so it can find this without a code.
+                                tx.set(
+                                    db.collection(COLLECTION_PAIRING_CODES).document(relinkInviteId(relinkTarget.childDeviceId)),
+                                    mapOf(
+                                        "parentId" to parentId,
+                                        "inviteUrl" to PairingPayloadParser.buildInviteUrl(candidate, parentId, linkKey),
+                                        "createdAt" to now,
+                                        "expiresAt" to now + INVITE_LINK_TTL_MS
+                                    )
+                                )
+                            }
                             true
                         }
                     }.await()
@@ -581,6 +593,47 @@ class FirebaseRepository(
             relinkDeviceName = relinkTarget?.deviceName.orEmpty(),
             linkKey = linkKey
         )
+    }
+
+    private fun relinkInviteId(childDeviceId: String) = "relink_$childDeviceId"
+
+    /** The invites a parent sends to a phone that was linked before, by the id it had then. */
+    fun observeRelinkInvite(lastDeviceId: String): Flow<String> = callbackFlow {
+        val db = firestore()
+        val firebaseAuth = auth()
+        if (db == null || firebaseAuth == null || lastDeviceId.isBlank()) {
+            awaitClose {}
+            return@callbackFlow
+        }
+        var registration: ListenerRegistration? = null
+        launch {
+            var retryDelayMs = 4_000L
+            while (isActive) {
+                val failed = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val listening = runCatching {
+                    if (firebaseAuth.currentUser == null) firebaseAuth.signInAnonymously().await()
+                    registration = db.collection(COLLECTION_PAIRING_CODES).document(relinkInviteId(lastDeviceId))
+                        .addSnapshotListener { doc, error ->
+                            if (error != null) {
+                                failed.complete(Unit)
+                                return@addSnapshotListener
+                            }
+                            // The invite of an earlier relink must not ask again from the cache.
+                            if (doc == null || !doc.exists() || doc.metadata.isFromCache) return@addSnapshotListener
+                            retryDelayMs = 4_000L
+                            val url = doc.getString("inviteUrl").orEmpty()
+                            val expiresAt = doc.getLong("expiresAt") ?: 0L
+                            if (url.isNotBlank() && System.currentTimeMillis() < expiresAt) trySend(url)
+                        }
+                }.isSuccess
+                if (listening) failed.await()
+                registration?.remove()
+                registration = null
+                delay(retryDelayMs)
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(60_000L)
+            }
+        }
+        awaitClose { registration?.remove() }
     }
 
     private fun newInviteLinkKey(): String {
@@ -760,7 +813,7 @@ class FirebaseRepository(
                         updatedAt = now
                     )
 
-                    tx.set(deviceRef, buildInitialDeviceDocument(policy, now))
+                    tx.set(deviceRef, buildInitialDeviceDocument(policy, now) + ("phoneId" to preferences.phoneId()))
                     val claimed = mapOf(
                         "used" to true,
                         "claimedByDeviceId" to childDeviceId,
@@ -792,6 +845,8 @@ class FirebaseRepository(
                 }
             }
         }
+
+        removeEarlierEntriesOfThisPhone(db, childDeviceId, initialPolicy.parentId)
 
         // Record link event in subcollection too so Parent feed shows it even if Parent app wasn't open
         runCatching {
@@ -832,6 +887,20 @@ class FirebaseRepository(
         preferences.setAntiBypassGuardEnabled(initialPolicy.antiBypassGuardEnabled)
         preferences.setChildPaired(true)
         initialPolicy
+    }
+
+    /** The app may have been removed while the phone was offline. When it joins again, its old entry goes. */
+    private suspend fun removeEarlierEntriesOfThisPhone(db: FirebaseFirestore, childDeviceId: String, parentId: String) {
+        val phoneId = preferences.phoneId()
+        if (phoneId.isBlank()) return
+        runCatching {
+            withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
+                db.collection(COLLECTION_DEVICES).whereEqualTo("phoneId", phoneId).get(Source.SERVER).await().documents
+                    .filter { it.id != childDeviceId }
+                    .filter { it.getString("parentId") == parentId || it.getString("archivedParentId") == parentId }
+                    .forEach { it.reference.delete().await() }
+            }
+        }
     }
 
     private fun buildInitialDeviceDocument(policy: ChildDevicePolicy, now: Long): Map<String, Any> {
@@ -1442,6 +1511,11 @@ class FirebaseRepository(
         reason: String
     ) {
         val docRef = db.collection(COLLECTION_DEVICES).document(childDeviceId)
+        if (reason == REASON_CHILD_UNINSTALL) {
+            // The app is gone from that phone, so there is nothing left to link again.
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) { docRef.delete().await() }
+            return
+        }
         val effectiveParentId = knownParentId.takeIf { it.isNotBlank() } ?: run {
             val snap = withTimeoutOrNull(FIRESTORE_WRITE_TIMEOUT_MS) {
                 runCatching { docRef.get(Source.DEFAULT).await() }.getOrNull()
@@ -2726,6 +2800,8 @@ class FirebaseRepository(
         val archivedParentId = doc.getString("archivedParentId")?.takeIf { it.isNotBlank() } ?: return null
         val activeParentId = doc.getString("parentId")?.takeIf { it.isNotBlank() }
         if (activeParentId != null) return null
+        // Older versions kept phones whose app is gone.
+        if (doc.getString("unlinkedReason") == REASON_CHILD_UNINSTALL) return null
         val childId = doc.getString("childDeviceId") ?: doc.id
         val blockedList = (doc.get("blockedPackages") as? List<*>)
             ?.mapNotNull { it as? String }?.toSet() ?: emptySet()
@@ -3035,6 +3111,7 @@ class FirebaseRepository(
         private const val EVENT_TAMPER_ALERT = "TAMPER_ALERT"
         private const val EVENT_SECURITY_ALERT = "SECURITY_ALERT"
         private const val PAIRING_CODE_TTL_MS = 2 * 60 * 60_000L
+        const val REASON_CHILD_UNINSTALL = "child_uninstall"
         private const val INVITE_LINK_TTL_MS = 24 * 60 * 60_000L
         private const val PAIRING_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000L
         private const val FIRESTORE_WRITE_TIMEOUT_MS = 6_500L
