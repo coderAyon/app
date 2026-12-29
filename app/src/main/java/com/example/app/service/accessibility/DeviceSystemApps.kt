@@ -11,7 +11,13 @@ import android.provider.Settings
  * does not depend on a list of brands and Android versions.
  */
 internal object DeviceSystemApps {
-    data class Found(val settings: Set<String>, val launchers: Set<String>)
+    data class Found(
+        val settings: Set<String>,
+        val launchers: Set<String>,
+        /** What this phone calls its date page and the switches on it, in its own language. */
+        val datePageTitles: Set<String> = emptySet(),
+        val datePageControls: Set<String> = emptySet()
+    )
 
     fun find(context: Context): Found {
         val own = Uri.fromParts("package", context.packageName, null)
@@ -27,8 +33,29 @@ internal object DeviceSystemApps {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         // Settings has a small home page of its own for the moments after a restart.
         val launchers = packagesFor(context, home, systemOnly = false).toSet() - settings - context.packageName
-        return Found(settings, launchers)
+        return Found(
+            settings,
+            launchers,
+            wordsFrom(context, settings, DATE_TITLE_KEYS),
+            wordsFrom(context, settings, DATE_CONTROL_KEYS)
+        )
     }
+
+    private fun wordsFrom(context: Context, packages: Set<String>, keys: List<String>): Set<String> =
+        packages.flatMap { pkg ->
+            runCatching {
+                val words = context.packageManager.getResourcesForApplication(pkg)
+                keys.mapNotNull { key ->
+                    words.getIdentifier(key, "string", pkg).takeIf { it != 0 }?.let { words.getString(it) }
+                }
+            }.getOrDefault(emptyList())
+        }.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.length > 1 }.toSet()
+
+    private val DATE_TITLE_KEYS = listOf("date_and_time", "date_and_time_settings_title")
+    private val DATE_CONTROL_KEYS = listOf(
+        "date_time_auto", "date_time_set_date", "date_time_set_date_title", "date_time_set_time", "date_time_set_time_title",
+        "date_time_set_timezone", "date_time_set_timezone_title", "zone_auto"
+    )
 
     private fun packagesFor(context: Context, intent: Intent, systemOnly: Boolean): List<String> = runCatching {
         context.packageManager.queryIntentActivities(intent, 0).mapNotNull { it.activityInfo }

@@ -14,8 +14,11 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.example.app.data.local.AppPreferences
 import com.example.app.domain.model.AppRole
+import com.example.app.domain.model.ChildDevicePolicy
+import com.example.app.domain.model.ScheduleEvaluator
 import com.example.app.domain.model.SecurityAlert
 import com.example.app.domain.model.SecurityAlertType
+import com.example.app.domain.model.SocialAppCatalog
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_CLOSE_CHECK_MS
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_CLOSE_TRIES
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.POWER_MENU_SCAN_THROTTLE_MS
@@ -25,6 +28,8 @@ import com.example.app.service.accessibility.GuardianAccessibilityService.Compan
 import com.example.app.service.accessibility.GuardianAccessibilityService.Companion.TAMPER_UNLOCK_DURATION_MS
 import com.example.app.service.admin.DeviceAdminHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** Protects the app's own settings, the power menu and the Play Store against attempts to get around it. */
@@ -52,6 +57,140 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
 
     @Volatile
     internal var lastShieldGuardContextElapsedMs: Long = 0L
+
+    @Volatile
+    internal var lastLockedAppTarget: LockedAppTarget? = null
+
+    @Volatile
+    internal var lastLockedAppContextElapsedMs: Long = 0L
+
+    @Volatile
+    private var cachedLocalPolicy: ChildDevicePolicy? = null
+
+    @Volatile
+    private var cachedLockedTargetMap: Map<String, LockedAppTarget> = emptyMap()
+
+    @Volatile
+    private var cachedLockedTargetsReadElapsedMs: Long = 0L
+
+    private var lockedAppPolicyJob: Job? = null
+
+    internal fun startLockedAppPolicyWatch() {
+        if (lockedAppPolicyJob?.isActive == true) return
+        lockedAppPolicyJob = service.serviceScope.launch(Dispatchers.IO) {
+            service.container.database.policyDao().observePolicy().collectLatest { entity ->
+                val domain = entity?.toDomain()
+                cachedLocalPolicy = domain
+                cachedLockedTargetsReadElapsedMs = 0L
+                if (domain == null) {
+                    clearLockedAppContext()
+                }
+            }
+        }
+    }
+
+    internal fun clearLockedAppContext() {
+        lastLockedAppTarget = null
+        lastLockedAppContextElapsedMs = 0L
+    }
+
+    private fun isLockedAppGuardActive(prefs: AppPreferences): Boolean =
+        prefs.isLocalProtectionDevice() &&
+            prefs.isChildSetupComplete() &&
+            prefs.isProtectionEnabled() &&
+            prefs.isTamperGuardSetupActive() &&
+            !prefs.isTamperBypassActive()
+
+    private fun currentLockedAppTargets(prefs: AppPreferences = service.container.preferences): List<LockedAppTarget> {
+        if (!prefs.isLocalProtectionDevice() ||
+            !prefs.isChildSetupComplete() ||
+            !prefs.isProtectionEnabled()
+        ) {
+            return emptyList()
+        }
+        val policy = cachedLocalPolicy ?: return emptyList()
+        val expectedParentId = if (prefs.isPersonalUse()) "personal" else prefs.getChildParentId()
+        if (policy.parentId != expectedParentId || !policy.isEffectiveProtectionOn()) return emptyList()
+        val now = System.currentTimeMillis()
+        val studyActive = ScheduleEvaluator.evaluate(policy.schedules, now).isStudyModeActive
+        val lockedPackages = SocialAppCatalog.expandWithAliases(policy.blockedPackages) +
+            if (policy.studyModeEnabled || studyActive) {
+                SocialAppCatalog.expandWithAliases(policy.studyModeBlockedPackages)
+            } else {
+                emptySet()
+            }
+        val filtered = lockedPackages.filter { it.isNotBlank() && it != service.packageName }.toSet()
+        if (filtered.isEmpty()) return emptyList()
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val currentMap = cachedLockedTargetMap
+        if (currentMap.keys == filtered && nowElapsed - cachedLockedTargetsReadElapsedMs < APP_LABELS_MAX_AGE_MS) {
+            return currentMap.values.toList()
+        }
+        val pm = service.packageManager
+        val rebuilt = LinkedHashMap<String, LockedAppTarget>(filtered.size)
+        for (pkg in filtered) {
+            val labels = LinkedHashSet<String>()
+            runCatching {
+                val appInfo = pm.getApplicationInfo(pkg, 0)
+                val label = pm.getApplicationLabel(appInfo).toString().trim()
+                if (label.isNotEmpty()) labels.add(label)
+            }
+            SocialAppCatalog.findByPackage(pkg)?.displayName?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                labels.add(it)
+            }
+            // Only keep catalog labels or installed labels; avoid matching random uninstalled package fragments.
+            if (labels.isEmpty()) continue
+            LockedAppTamperDetector.buildTarget(pkg, labels)?.let { rebuilt[pkg] = it }
+        }
+        cachedLockedTargetMap = rebuilt
+        cachedLockedTargetsReadElapsedMs = nowElapsed
+        return rebuilt.values.toList()
+    }
+
+    internal fun trackLauncherLongPress(pkg: String, clickedTexts: List<String>, nowElapsed: Long) {
+        val prefs = service.container.preferences
+        val locked = LockedAppTamperDetector.isLauncherLongPress(
+            packageName = pkg,
+            clickedTexts = clickedTexts,
+            targets = currentLockedAppTargets(prefs),
+            isGuardActive = isLockedAppGuardActive(prefs)
+        )
+        if (locked != null) {
+            lastLockedAppTarget = locked
+            lastLockedAppContextElapsedMs = nowElapsed
+        } else if (clickedTexts.isNotEmpty()) {
+            clearLockedAppContext()
+        }
+    }
+
+    internal fun stopLockedAppLauncherClick(pkg: String, clickedTexts: List<String>, nowElapsed: Long): Boolean {
+        val prefs = service.container.preferences
+        val hit = LockedAppTamperDetector.detectLauncherActionClick(
+            packageName = pkg,
+            clickedTexts = clickedTexts,
+            targets = currentLockedAppTargets(prefs),
+            isGuardActive = isLockedAppGuardActive(prefs),
+            stickyTarget = lastLockedAppTarget,
+            stickyElapsedMs = lastLockedAppContextElapsedMs,
+            nowElapsedMs = nowElapsed
+        ) ?: return false
+        triggerAntiTamperPrompt(pkg, hit.actionLabel, nowElapsed)
+        return true
+    }
+
+    internal fun detectLockedAppSystemUninstallConfirmation(
+        pkg: String,
+        screenTexts: List<String>
+    ): LockedAppTamperHit? {
+        val prefs = service.container.preferences
+        return LockedAppTamperDetector.detectSystemUninstallConfirmation(
+            packageName = pkg,
+            screenTexts = screenTexts,
+            targets = currentLockedAppTargets(prefs),
+            isGuardActive = isLockedAppGuardActive(prefs)
+        )
+    }
 
     @Volatile
     internal var lastSettingsScanElapsedMs: Long = 0L
@@ -169,22 +308,34 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         }
     }
 
-    /** Asks for the PIN as soon as our own row is tapped in Settings. True when it did. */
+    /** Asks for the PIN as soon as our own row or a locked app row is tapped in Settings/Play Store. True when it did. */
     internal fun stopProtectedRowClick(pkg: String, clickedTexts: List<String>, uiContext: ScreenUiContext, nowElapsed: Long): Boolean {
         val prefs = service.container.preferences
-        if (!AntiTamperDetector.isProtectedSettingsRowClick(
+        if (AntiTamperDetector.isProtectedSettingsRowClick(
                 packageName = pkg,
                 clickedTexts = clickedTexts,
                 isSetupComplete = prefs.isTamperGuardSetupActive(),
                 isTamperBypassActive = prefs.isTamperBypassActive()
             )
-        ) return false
-        val label = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
-        triggerAntiTamperPrompt(
-            pkg = pkg,
-            actionLabel = if (label == "accessibility protection") label else "app uninstall",
-            nowElapsed = nowElapsed
-        )
+        ) {
+            val label = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
+            triggerAntiTamperPrompt(
+                pkg = pkg,
+                actionLabel = if (label == "accessibility protection") label else "app uninstall",
+                nowElapsed = nowElapsed
+            )
+            return true
+        }
+        val lockedHit = LockedAppTamperDetector.detectProtectedRowClick(
+            packageName = pkg,
+            clickedTexts = clickedTexts,
+            screenTexts = uiContext.textsAndDescriptions,
+            targets = currentLockedAppTargets(prefs),
+            isGuardActive = isLockedAppGuardActive(prefs)
+        ) ?: return false
+        lastLockedAppTarget = lockedHit.target
+        lastLockedAppContextElapsedMs = nowElapsed
+        triggerAntiTamperPrompt(pkg = pkg, actionLabel = lockedHit.actionLabel, nowElapsed = nowElapsed)
         return true
     }
 
@@ -193,11 +344,27 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         uiContext: ScreenUiContext,
         nowElapsed: Long
     ) {
-        val stealthActive = service.container.preferences.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
+        val prefs = service.container.preferences
+        val stealthActive = prefs.getChildHideAppMode() != com.example.app.domain.model.HideAppMode.VISIBLE
         when (AntiTamperDetector.evaluateProtectedContextUpdate(pkg, uiContext.textsAndDescriptions, stealthActive)) {
             AntiTamperDetector.ProtectedContextUpdate.ARM -> lastShieldGuardContextElapsedMs = nowElapsed
             AntiTamperDetector.ProtectedContextUpdate.CLEAR -> lastShieldGuardContextElapsedMs = 0L
             AntiTamperDetector.ProtectedContextUpdate.KEEP -> Unit
+        }
+        val (lockedAction, matchedTarget) = LockedAppTamperDetector.evaluateContextUpdate(
+            packageName = pkg,
+            screenTexts = uiContext.textsAndDescriptions,
+            targets = currentLockedAppTargets(prefs),
+            viewIds = uiContext.viewIds,
+            classNames = uiContext.classNames
+        )
+        when (lockedAction) {
+            LockedAppContextAction.ARM -> {
+                lastLockedAppTarget = matchedTarget
+                lastLockedAppContextElapsedMs = nowElapsed
+            }
+            LockedAppContextAction.CLEAR -> clearLockedAppContext()
+            LockedAppContextAction.KEEP -> Unit
         }
     }
 
@@ -383,6 +550,7 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             lastShieldGuardContextElapsedMs = lastShieldGuardContextElapsedMs,
             nowElapsedMs = nowElapsed,
             restrictDeviceSettings = isChildRole,
+            restrictDateTime = prefs.isProtectionEnabled() && (isChildRole || prefs.isPersonalUse()),
             includeStealthAlias = stealthActive,
             viewIds = uiContext.viewIds,
             classNames = uiContext.classNames,
@@ -393,6 +561,23 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         if (isTamper) {
             val actionLabel = AntiTamperDetector.describeTamperAction(uiContext.textsAndDescriptions)
             triggerAntiTamperPrompt(pkg, actionLabel, nowElapsed)
+            return
+        }
+        val lockedHit = LockedAppTamperDetector.detectTamperAttempt(
+            packageName = pkg,
+            screenTexts = uiContext.textsAndDescriptions,
+            targets = currentLockedAppTargets(prefs),
+            isGuardActive = isLockedAppGuardActive(prefs),
+            stickyTarget = lastLockedAppTarget,
+            stickyElapsedMs = lastLockedAppContextElapsedMs,
+            nowElapsedMs = nowElapsed,
+            viewIds = uiContext.viewIds,
+            classNames = uiContext.classNames
+        )
+        if (lockedHit != null) {
+            lastLockedAppTarget = lockedHit.target
+            lastLockedAppContextElapsedMs = nowElapsed
+            triggerAntiTamperPrompt(pkg, lockedHit.actionLabel, nowElapsed)
             return
         }
         checkAntiBypass(pkg, uiContext, nowElapsed)

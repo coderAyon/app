@@ -271,7 +271,9 @@ object AntiTamperDetector {
             joined.contains("date & time") ||
                 joined.contains("date and time") ||
                 joined.contains("set time") ||
-                joined.contains("set date") -> "date & time settings"
+                joined.contains("set date") ||
+                isDateTimeByDeviceWords(screenTexts.map { it.trim().lowercase(java.util.Locale.ROOT) }) ->
+                "date & time settings"
             joined.contains("device admin") ||
                 joined.contains("deactivate") ||
                 joined.contains("remove active admin") -> "device admin settings"
@@ -584,6 +586,8 @@ object AntiTamperDetector {
         lastShieldGuardContextElapsedMs: Long = 0L,
         nowElapsedMs: Long = 0L,
         restrictDeviceSettings: Boolean = true,
+        /** A changed date starts a new day and with it every daily limit. */
+        restrictDateTime: Boolean = restrictDeviceSettings,
         includeStealthAlias: Boolean = false,
         viewIds: List<String> = emptyList(),
         classNames: List<String> = emptyList(),
@@ -617,10 +621,8 @@ object AntiTamperDetector {
 
         if (!isSettingsOrInstallerPackage(packageName)) return false
 
-        if (restrictDeviceSettings) {
-            if (isDateTimeTamperNormalized(normalized)) return true
-            if (isPrivateDnsTamperNormalized(normalized)) return true
-        }
+        if (restrictDateTime && isDateTimeTamperNormalized(normalized)) return true
+        if (restrictDeviceSettings && isPrivateDnsTamperNormalized(normalized)) return true
 
         if (mentionsOurApp(normalized) && isOwnAppPageByLayout(packageName, viewIds, classNames)) return true
         // The words below are English. In another language a page that names only our app is about our app;
@@ -799,8 +801,14 @@ object AntiTamperDetector {
     private fun isDateTimeTamperNormalized(normalized: List<String>): Boolean {
         val hasTitle = normalized.any { text -> DATE_TIME_SCREEN_TITLES.any { title -> text == title || text.startsWith(title) } }
         val hasControl = normalized.any { text -> DATE_TIME_CONTROL_MARKERS.any { marker -> text.contains(marker) } }
-        return hasTitle && hasControl
+        if (hasTitle && hasControl) return true
+        return isDateTimeByDeviceWords(normalized)
     }
+
+    // The same page in the phone's own language. Its title alone is also a row in the list before it.
+    private fun isDateTimeByDeviceWords(normalized: List<String>): Boolean =
+        normalized.any { it in deviceApps.datePageTitles } &&
+            normalized.any { it in deviceApps.datePageControls && it !in deviceApps.datePageTitles }
 
     private fun isPrivateDnsTamperNormalized(normalized: List<String>): Boolean {
         val hasTitle = normalized.any { it == "private dns" || it.startsWith("private dns") }

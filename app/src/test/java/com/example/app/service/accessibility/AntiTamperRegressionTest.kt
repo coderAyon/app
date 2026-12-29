@@ -519,4 +519,48 @@ class AntiTamperRegressionTest {
             )
         )
     }
+
+    @Test
+    fun `personal use guards the date page but not private dns`() {
+        fun attempt(vararg texts: String, bypass: Boolean = false) = AntiTamperDetector.isTamperAttempt(
+            packageName = "com.android.settings",
+            screenTexts = texts.toList(),
+            isSetupComplete = true,
+            isTamperBypassActive = bypass,
+            restrictDeviceSettings = false,
+            restrictDateTime = true
+        )
+        // Texts of the page on a Samsung A50, Android 11.
+        val page = arrayOf("Date and time", "Automatic date and time", "Use the date and time provided by your network.", "Use 24-hour format")
+        assertTrue(attempt(*page))
+        assertFalse(attempt(*page, bypass = true))
+        assertFalse(attempt("Private DNS", "Off", "Automatic", "Private DNS provider hostname"))
+        assertFalse(attempt("General management", "Language and input", "Date and time", "Reset"))
+    }
+
+    @Test
+    fun `knows the date page in the language of the phone`() {
+        val before = AntiTamperDetector.deviceApps
+        try {
+            AntiTamperDetector.deviceApps = DeviceSystemApps.Found(
+                setOf("com.android.settings"), emptySet(), setOf("তারিখ ও সময়"), setOf("স্বয়ংক্রিয় তারিখ ও সময়", "তারিখ সেট করুন")
+            )
+            fun attempt(vararg texts: String) = AntiTamperDetector.isTamperAttempt(
+                packageName = "com.android.settings",
+                screenTexts = texts.toList(),
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                restrictDeviceSettings = false,
+                restrictDateTime = true
+            )
+            assertTrue(attempt("তারিখ ও সময়", "স্বয়ংক্রিয় তারিখ ও সময়", "তারিখ সেট করুন"))
+            assertEquals(
+                "date & time settings",
+                AntiTamperDetector.describeTamperAction(listOf("তারিখ ও সময়", "স্বয়ংক্রিয় তারিখ ও সময়", "তারিখ সেট করুন"))
+            )
+            assertFalse(attempt("সাধারণ ব্যবস্থাপনা", "ভাষা ও ইনপুট", "তারিখ ও সময়", "রিসেট"))
+        } finally {
+            AntiTamperDetector.deviceApps = before
+        }
+    }
 }

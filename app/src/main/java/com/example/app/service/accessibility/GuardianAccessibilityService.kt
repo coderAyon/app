@@ -158,6 +158,16 @@ class GuardianAccessibilityService : AccessibilityService() {
     private var lastScrollScreenElapsedMs = 0L
     private var lastScrollReadStartedElapsedMs = 0L
 
+    private fun learnDeviceSystemApps() {
+        serviceScope.launch(Dispatchers.IO) { AntiTamperDetector.deviceApps = DeviceSystemApps.find(applicationContext) }
+    }
+
+    /** The phone's language may have changed, and with it the names of the settings pages. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        learnDeviceSystemApps()
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
@@ -169,11 +179,12 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
         container.policyEnforcementCoordinator.overlayLockManager.playbackSilencer.evictBehindPopup =
             mediaControl::evictBehindPopup
-        serviceScope.launch(Dispatchers.IO) { AntiTamperDetector.deviceApps = DeviceSystemApps.find(applicationContext) }
+        learnDeviceSystemApps()
         container.policyEnforcementCoordinator.overlayLockManager.updateTopEdgeBlocker()
         youTubeIsOlderThanService = true
         restartYouTubeInBackground()
         startAppTimeLimitWatch()
+        tamperGuard.startLockedAppPolicyWatch()
         reelsGuard.startReelsPolicyWatch()
         startForegroundEnforcementWatch()
         studyGuard.startYouTubeStudyPlaybackWatch()
@@ -559,6 +570,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                 tamperGuard.triggerAntiTamperPrompt(eventPkg, "app uninstall", nowElapsed)
                 return
             }
+            tamperGuard.detectLockedAppSystemUninstallConfirmation(eventPkg, confirmationText)?.let { hit ->
+                tamperGuard.triggerAntiTamperPrompt(eventPkg, hit.actionLabel, nowElapsed)
+                return
+            }
         }
 
         if (!isChildMonitoringRole) {
@@ -662,6 +677,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 }
                 currentForegroundPackage = ""
                 tamperGuard.lastShieldGuardContextElapsedMs = 0L
+                tamperGuard.clearLockedAppContext()
                 if (!protectionPaused) {
                     updateSharedLiveForeground("", "Protected Idle", nowElapsed)
                     scheduleIdlePresencePush("Protected Idle")
@@ -692,6 +708,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                         tamperGuard.scheduleDelayedTamperRescan(eventPkg)
                     } else {
                         tamperGuard.lastShieldGuardContextElapsedMs = 0L
+                        tamperGuard.clearLockedAppContext()
                     }
                     return
                 }
@@ -704,6 +721,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     publishForegroundAppToPresence(eventPkg, protectionPaused, nowElapsed)
                     if (!isTamperSurface && !isLauncher) {
                         tamperGuard.lastShieldGuardContextElapsedMs = 0L
+                        tamperGuard.clearLockedAppContext()
                     }
                     // Auto-dismiss stale non-mandatory app/browser overlays when the user switches
                     // into a different app; if that new app is also blocked, the check below re-locks it.
@@ -784,8 +802,10 @@ class GuardianAccessibilityService : AccessibilityService() {
                         )
                     ) {
                         tamperGuard.lastShieldGuardContextElapsedMs = nowElapsed
+                        tamperGuard.clearLockedAppContext()
                     } else if (longPressedTexts.isNotEmpty()) {
                         tamperGuard.lastShieldGuardContextElapsedMs = 0L
+                        tamperGuard.trackLauncherLongPress(checkPkg, longPressedTexts, nowElapsed)
                     }
                 }
             }
@@ -880,7 +900,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                             actionLabel = "app uninstall",
                             nowElapsed = nowElapsed
                         )
-                    } else {
+                    } else if (!tamperGuard.stopLockedAppLauncherClick(eventPkg, clickedTexts, nowElapsed)) {
                         tamperGuard.checkAntiTamper(eventPkg, uiContext, nowElapsed)
                     }
                 } else if (!protectionPaused && BrowserGuardDetector.isBrowserOrSearchPackage(activePkg)) {
