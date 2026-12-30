@@ -174,8 +174,9 @@
     };
     splash.addEventListener("click", hideSplash, { once: true });
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reducedMotion) {
-      setTimeout(hideSplash, 260);
+    const isInvitePage = Boolean(document.getElementById("invite-card")?.classList.contains("visible"));
+    if (reducedMotion || isInvitePage) {
+      setTimeout(hideSplash, isInvitePage ? 220 : 260);
       return;
     }
     const startAfterPaint = () => setTimeout(hideSplash, 1300);

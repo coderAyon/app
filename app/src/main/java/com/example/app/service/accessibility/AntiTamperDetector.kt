@@ -11,8 +11,9 @@ object AntiTamperDetector {
     private val MONITORED_SETTINGS_PACKAGES = setOf(
         "com.android.settings",
         "com.android.settings.intelligence",
-        // Samsung shows the Accessibility pages in an app of its own.
+        // Samsung shows the Accessibility pages in an app of its own, and Dual Messenger removal in daagent.
         "com.samsung.accessibility",
+        "com.samsung.android.da.daagent",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
         "com.samsung.android.packageinstaller",
@@ -255,6 +256,10 @@ object AntiTamperDetector {
         val joined = screenTexts.joinToString(" ").lowercase(java.util.Locale.ROOT)
         return when {
             joined.contains("uninstall") -> "app uninstall"
+            joined.contains("will be disabled") ||
+                joined.contains("disable this app") ||
+                joined.contains("want to disable") ||
+                joined.contains("do you want to disable") -> "app disable"
             joined.contains("clear all data") ||
                 joined.contains("clear user data") ||
                 joined.contains("clear data") ||

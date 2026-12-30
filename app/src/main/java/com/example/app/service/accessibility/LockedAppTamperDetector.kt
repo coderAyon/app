@@ -78,6 +78,17 @@ object LockedAppTamperDetector {
 
     private val UNINSTALL_NAMED_REGEX = Regex("""^(?:do you want to |want to )?uninstall\s+(.+?)\??$""")
 
+    private val DISABLE_DIALOG_MARKERS = listOf(
+        "will be disabled",
+        "all the functions related to it will be disabled",
+        "disable this app",
+        "do you want to disable",
+        "want to disable",
+        "turn off this app"
+    )
+
+    private val DISABLE_NAMED_REGEX = Regex("""^(?:do you want to |want to )?disable\s+(.+?)\??$""")
+
     private val CLEAR_DATA_MARKERS = listOf(
         "delete app data",
         "delete all data",
@@ -261,6 +272,7 @@ object LockedAppTamperDetector {
         val matched = findMatchingTarget(screenTexts, targets)
         val isDetailOrDialog = isDetailSurface(packageName, normalized, viewIds, classNames) ||
             hasUninstallDialog(normalized) ||
+            hasDisableDialog(normalized) ||
             hasClearDataMarker(normalized)
         if (matched != null && isDetailOrDialog) {
             return LockedAppContextAction.ARM to matched
@@ -317,12 +329,16 @@ object LockedAppTamperDetector {
         val hasUninstall = hasUninstallDialog(normalized) ||
             (packageName.orEmpty().contains("packageinstaller") &&
                 classNames.any { it.contains("uninstall", ignoreCase = true) })
+        val hasDisable = hasDisableDialog(normalized)
         val hasClearData = hasClearDataMarker(normalized)
         val hasForceStop = hasForceStopConfirm(normalized)
 
         if (directMatch != null) {
             if (hasUninstall) {
                 return LockedAppTamperHit(directMatch, "uninstalling ${directMatch.displayName}")
+            }
+            if (hasDisable) {
+                return LockedAppTamperHit(directMatch, "disabling ${directMatch.displayName}")
             }
             if (hasClearData) {
                 return LockedAppTamperHit(directMatch, "clearing data of ${directMatch.displayName}")
@@ -332,13 +348,14 @@ object LockedAppTamperDetector {
             }
         }
 
-        if (activeSticky != null && (hasUninstall || hasClearData || hasForceStop)) {
+        if (activeSticky != null && (hasUninstall || hasDisable || hasClearData || hasForceStop)) {
             // Do not hijack an explicit modal that names a different (unlocked) app.
             if (directMatch == null && namesExplicitDifferentApp(normalized, targets)) {
                 return null
             }
             val label = when {
                 hasUninstall -> "uninstalling ${activeSticky.displayName}"
+                hasDisable -> "disabling ${activeSticky.displayName}"
                 hasClearData -> "clearing data of ${activeSticky.displayName}"
                 else -> "locked app ${activeSticky.displayName} settings"
             }
@@ -365,14 +382,14 @@ object LockedAppTamperDetector {
     }
 
     private fun isOverviewScreen(normalized: List<String>): Boolean {
-        if (hasUninstallDialog(normalized)) return false
+        if (hasUninstallDialog(normalized) || hasDisableDialog(normalized)) return false
         if (normalized.any { it.contains("delete app data") || it.contains("clear all data") }) return false
         return normalized.any { text -> APP_LIST_OVERVIEW_MARKERS.any { marker -> text.contains(marker) } }
     }
 
     private fun isSearchSurface(packageName: String?, normalized: List<String>): Boolean {
         val pkgLower = packageName.orEmpty().lowercase(Locale.ROOT)
-        if (hasUninstallDialog(normalized) || hasClearDataMarker(normalized)) return false
+        if (hasUninstallDialog(normalized) || hasDisableDialog(normalized) || hasClearDataMarker(normalized)) return false
         if (pkgLower == "com.android.settings.intelligence" ||
             pkgLower == "com.google.android.settings.intelligence"
         ) return true
@@ -398,6 +415,12 @@ object LockedAppTamperDetector {
                 UNINSTALL_NAMED_REGEX.matches(text.lines().firstOrNull()?.trim().orEmpty())
         }
 
+    private fun hasDisableDialog(normalized: List<String>): Boolean =
+        normalized.any { text ->
+            DISABLE_DIALOG_MARKERS.any { marker -> text.contains(marker) } ||
+                DISABLE_NAMED_REGEX.matches(text.lines().firstOrNull()?.trim().orEmpty())
+        }
+
     private fun hasClearDataMarker(normalized: List<String>): Boolean =
         normalized.any { text -> CLEAR_DATA_MARKERS.any { marker -> text.contains(marker) } }
 
@@ -407,9 +430,11 @@ object LockedAppTamperDetector {
     private val UNINSTALL_BOILERPLATE = setOf(
         "cancel", "ok", "uninstall", "uninstall?", "uninstall app", "uninstall this app",
         "uninstall this app?", "uninstall updates", "uninstall updates?", "delete", "remove",
+        "disable", "disable app", "disable this app", "disabled", "turn off",
         "keep", "keep data", "keep app data", "keep this app's data",
         "do you want to uninstall this app?", "want to uninstall this app?",
         "do you want to uninstall this app", "want to uninstall this app",
+        "do you want to disable this app?", "want to disable this app?",
         "this app", "app info", "package installer", "confirmation", "warning", "alert",
         "notice", "settings", "security", "system", "learn more", "yes", "no", "not now",
         "close", "dismiss", "deactivate", "deactivate and uninstall", "report", "send",
@@ -422,7 +447,9 @@ object LockedAppTamperDetector {
     ): Boolean {
         for (raw in normalized) {
             val firstLine = raw.lines().firstOrNull()?.trim().orEmpty()
-            val match = UNINSTALL_NAMED_REGEX.matchEntire(firstLine) ?: continue
+            val match = UNINSTALL_NAMED_REGEX.matchEntire(firstLine)
+                ?: DISABLE_NAMED_REGEX.matchEntire(firstLine)
+                ?: continue
             val candidate = match.groupValues.getOrNull(1)?.trim()?.trimEnd('?', '.', '!').orEmpty()
             if (candidate.isNotEmpty() &&
                 candidate !in setOf("this app", "app", "the app", "this", "it", "updates") &&
@@ -431,7 +458,7 @@ object LockedAppTamperDetector {
                 return true
             }
         }
-        if (!hasUninstallDialog(normalized)) return false
+        if (!hasUninstallDialog(normalized) && !hasDisableDialog(normalized)) return false
         return normalized.any { raw ->
             val t = raw.trim()
             t.length in 2..40 &&
@@ -440,9 +467,12 @@ object LockedAppTamperDetector {
                 t.any(Char::isLetterOrDigit) &&
                 !t.contains("this app") &&
                 !t.contains("want to uninstall") &&
+                !t.contains("want to disable") &&
                 !t.contains("do you want") &&
                 !t.contains("uninstall ") &&
+                !t.contains("disable ") &&
                 !t.contains("will be") &&
+                !t.contains("functions related") &&
                 !t.contains("app will") &&
                 !t.contains("app data") &&
                 !t.contains("all data") &&

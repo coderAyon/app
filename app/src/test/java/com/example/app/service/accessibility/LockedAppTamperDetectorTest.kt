@@ -253,4 +253,41 @@ class LockedAppTamperDetectorTest {
         )
         assertTrue(busSim.matchIdentifiers.contains("bus simulator : coach master"))
     }
+
+    @Test
+    fun `samsung dual messenger disable dialog blocks locked apps and allows unlocked apps`() {
+        assertTrue(AntiTamperDetector.isSettingsOrInstallerPackage("com.samsung.android.da.daagent"))
+        val facebook = LockedAppTamperDetector.buildTarget("com.facebook.katana", listOf("Facebook"))!!
+        val targetsWithPrimaryFirst = listOf(facebook) + lockedTargets
+        val hit = LockedAppTamperDetector.detectTamperAttempt(
+            packageName = "com.samsung.android.da.daagent",
+            screenTexts = listOf(
+                "Facebook",
+                "Facebook and all the functions related to it will be disabled. If you disable this app, you can enable it again later in Settings.",
+                "Cancel",
+                "Disable"
+            ),
+            targets = targetsWithPrimaryFirst,
+            isGuardActive = true
+        )
+        assertNotNull(hit)
+        assertEquals("disabling Facebook", hit!!.actionLabel)
+
+        assertNull(
+            LockedAppTamperDetector.detectTamperAttempt(
+                packageName = "com.samsung.android.da.daagent",
+                screenTexts = listOf(
+                    "Daraz",
+                    "Daraz and all the functions related to it will be disabled.",
+                    "Cancel",
+                    "Disable"
+                ),
+                targets = targetsWithPrimaryFirst,
+                isGuardActive = true,
+                stickyTarget = facebook,
+                stickyElapsedMs = 1_000L,
+                nowElapsedMs = 2_000L
+            )
+        )
+    }
 }
