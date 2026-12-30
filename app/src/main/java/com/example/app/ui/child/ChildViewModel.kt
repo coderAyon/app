@@ -171,7 +171,9 @@ class ChildViewModel(
                             )
                             val rawLocal = policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val localSetupCompleted = preferences.isChildSetupComplete()
-                            val needsRemoteHeal = localSetupCompleted && !remotePolicy.childSetupComplete
+                            val needsRemoteHeal = localSetupCompleted &&
+                                (!remotePolicy.childSetupComplete ||
+                                    (preferences.isPendingActivationSync() && !remotePolicy.protectionEnabled))
                             val updatedLocal = if (needsRemoteHeal) {
                                 // Remote still holds pre-activation (setup=false, protection=false) state;
                                 // keep protection ON until remote acknowledges setup completion.
@@ -394,7 +396,6 @@ class ChildViewModel(
                         preferences.setProtectionEnabled(true)
                         preferences.setPendingActivationSync(true)
                         activationSyncScope.launch {
-                            captureNetworkBaselineSafely(pairedNowMs)
                             val currentLocal = policyDao.getPolicy()?.toDomain()
                             val updatedPolicy = (currentLocal ?: ChildDevicePolicy(
                                 childDeviceId = childId,
@@ -406,13 +407,14 @@ class ChildViewModel(
                                 updatedAt = System.currentTimeMillis()
                             )
                             policyDao.upsertPolicy(PolicyEntity.fromDomain(updatedPolicy))
+                            runCatching { GuardianForegroundService.start(appContext) }
                             triggerRemoteActivationSyncInternal(
                                 childId = childId,
                                 protectionEnabled = true,
                                 includeInstalledApps = true
                             )
+                            captureNetworkBaselineSafely(pairedNowMs)
                         }
-                        runCatching { GuardianForegroundService.start(appContext) }
                         _transientState.update {
                             it.copy(
                                 isPairingLoading = false,
@@ -514,9 +516,9 @@ class ChildViewModel(
                 updatedAt = System.currentTimeMillis()
             )
             policyDao.upsertPolicy(PolicyEntity.fromDomain(updatedPolicy))
+            runCatching { GuardianForegroundService.start(appContext) }
             triggerRemoteActivationSyncInternal(childId, protectionEnabled = true, includeInstalledApps = true)
         }
-        runCatching { GuardianForegroundService.start(appContext) }
     }
 
     private fun triggerRemoteActivationSync(

@@ -52,6 +52,9 @@ class ReelsDetector(
     private var lastCountedReelIndex = -1
     private var lastCountedScrollY = 0
     private var lastCountWasContentOnly = false
+    private var firstReelPackage = ""
+    private var firstReelSeenElapsedMs = 0L
+    private var firstReelCountedPackage = ""
     private var pendingScrollContentUntil = 0L
     private var pendingPersonalScrollPackage = ""
     private var pendingPersonalScrollDeltaY = 0L
@@ -184,6 +187,10 @@ class ReelsDetector(
                 } else if (lastContentTokens.isEmpty() && tokens.isNotEmpty()) {
                     lastContentTokens = tokens
                     lastContentChangeElapsedMs = nowElapsedMs
+                }
+                if (tokens.isNotEmpty() && firstReelCountedPackage != canonical && firstReelPackage != canonical) {
+                    firstReelPackage = canonical
+                    firstReelSeenElapsedMs = nowElapsedMs
                 }
             }
         } else if (socialApp != null && isExplicitNonReelsScreen(socialApp, uiContext)) {
@@ -497,6 +504,62 @@ class ReelsDetector(
         }
     }
 
+    fun isExplicitNonReelsContext(
+        packageName: String,
+        uiContext: ScreenUiContext
+    ): Boolean {
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return false
+        val socialApp = SocialAppCatalog.findByPackage(packageName) ?: return false
+        return !isShortFormFeed(socialApp, uiContext) && isExplicitNonReelsScreen(socialApp, uiContext)
+    }
+
+    fun clearShortFormContext(packageName: String) {
+        if (packageName.isBlank()) return
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        synchronized(stateLock) {
+            if (lastConfirmedPackage == canonical) {
+                lastConfirmedPackage = ""
+                lastConfirmedShortFormElapsedMs = 0L
+            }
+            if (lastScrollPackage == canonical) {
+                lastScrollPackage = ""
+                lastScrollFromIndex = -1
+                lastScrollToIndex = -1
+                lastObservedScrollY = null
+            }
+            if (pendingPersonalScrollPackage == canonical) {
+                pendingPersonalScrollPackage = ""
+                pendingPersonalScrollDeltaY = 0L
+                pendingPersonalScrollElapsedMs = 0L
+            }
+            if (lastContentPackage == canonical) {
+                lastContentPackage = ""
+                lastContentTokens = emptySet()
+                lastContentChangeElapsedMs = 0L
+            }
+            if (lastCountedReelPackage == canonical || firstReelPackage == canonical || firstReelCountedPackage == canonical) {
+                resetReelIdentity()
+            }
+        }
+    }
+
+    fun remainingFirstReelDwellMs(packageName: String, nowElapsedMs: Long): Long {
+        if (!SocialAppCatalog.isShortFormCapablePackage(packageName)) return -1L
+        val canonical = SocialAppCatalog.canonicalPackageFor(packageName)
+        return synchronized(stateLock) {
+            if (firstReelPackage != canonical ||
+                firstReelSeenElapsedMs <= 0L ||
+                firstReelCountedPackage == canonical ||
+                lastCountedReelPackage == canonical ||
+                pagesBack > 0
+            ) {
+                -1L
+            } else {
+                (MIN_CONTENT_ADVANCE_DWELL_MS - (nowElapsedMs - firstReelSeenElapsedMs)).coerceAtLeast(0L)
+            }
+        }
+    }
+
     /** The app whose player is open, or blank. */
     fun playerPackage(): String = synchronized(stateLock) {
         lastConfirmedPackage.ifBlank { lastContentPackage }
@@ -553,26 +616,73 @@ class ReelsDetector(
                     (nowElapsedMs - lastConfirmedShortFormElapsedMs) <= CONTEXT_STICKINESS_MS)
             if (!contextActive) return@synchronized false
 
+            val alreadyKnownWatched = watchedReels.isWatched(tokens)
             val alreadyWatched = watchedReels.onContent(canonical, tokens, nowElapsedMs)
             if (takeOwedPageLocked(canonical, tokens, nowElapsedMs)) return@synchronized true
+            if ((alreadyWatched || alreadyKnownWatched) &&
+                firstReelCountedPackage != canonical &&
+                firstReelPackage == canonical
+            ) {
+                firstReelCountedPackage = canonical
+            }
             if (lastContentPackage != canonical || lastContentTokens.isEmpty()) {
                 lastContentPackage = canonical
                 lastContentTokens = tokens
                 lastContentChangeElapsedMs = nowElapsedMs
+                if (firstReelCountedPackage != canonical && firstReelPackage != canonical) {
+                    firstReelPackage = canonical
+                    firstReelSeenElapsedMs = nowElapsedMs
+                }
                 return@synchronized false
+            }
+
+            fun maybeCountFirstReel(): Boolean {
+                if (firstReelCountedPackage == canonical ||
+                    lastCountedReelPackage == canonical ||
+                    alreadyWatched ||
+                    alreadyKnownWatched ||
+                    pagesBack > 0
+                ) {
+                    return false
+                }
+                if (firstReelPackage != canonical || firstReelSeenElapsedMs <= 0L) {
+                    firstReelPackage = canonical
+                    firstReelSeenElapsedMs = nowElapsedMs
+                    return false
+                }
+                if ((nowElapsedMs - firstReelSeenElapsedMs) < MIN_CONTENT_ADVANCE_DWELL_MS) return false
+                val debounceOk = lastCountedElapsedMs == 0L || (nowElapsedMs - lastCountedElapsedMs) >= debounceMs
+                if (!debounceOk) return false
+                firstReelCountedPackage = canonical
+                lastContentPackage = canonical
+                lastContentTokens = tokens
+                lastContentChangeElapsedMs = nowElapsedMs
+                lastCountedElapsedMs = nowElapsedMs
+                lastCountedReelPackage = canonical
+                lastCountedReelIndex = -1
+                lastCountedScrollY = 0
+                // Opening the 1st Short has no scroll event to pair with, so keep this false
+                // so a quick swipe to the 2nd Short is still counted even if its caption lags.
+                lastCountWasContentOnly = false
+                watchedReels.rememberCounted()
+                pendingScrollContentUntil = 0L
+                recentScrollTimestamps.addLast(nowElapsedMs)
+                pruneScrollWindowLocked(nowElapsedMs)
+                return true
             }
 
             val removedCount = (lastContentTokens - tokens).size
             val addedCount = (tokens - lastContentTokens).size
             if (removedCount == 0 && addedCount == 0) {
-                return@synchronized false
+                return@synchronized maybeCountFirstReel()
             }
 
             // Require actual item replacement (old text disappeared + new text appeared),
             // ignoring additive overlays such as "Tap to unmute" or single UI button toggles.
             if (removedCount == 0 || addedCount == 0) {
+                val countedFirst = maybeCountFirstReel()
                 lastContentTokens = tokens
-                return@synchronized false
+                return@synchronized countedFirst
             }
             val majorityReplaced = removedCount * 2 >= lastContentTokens.size && addedCount * 2 >= tokens.size
             val significantReplacement = if (lastContentTokens.size >= 3) {
@@ -581,8 +691,9 @@ class ReelsDetector(
                 majorityReplaced
             }
             if (!significantReplacement) {
+                val countedFirst = maybeCountFirstReel()
                 lastContentTokens = tokens
-                return@synchronized false
+                return@synchronized countedFirst
             }
 
             if (heldScroll != null || nowElapsedMs - lastMovedEventMs > STILL_GAP_MS) {
@@ -618,6 +729,7 @@ class ReelsDetector(
 
             lastContentTokens = tokens
             lastContentChangeElapsedMs = nowElapsedMs
+            firstReelCountedPackage = canonical
             lastCountedElapsedMs = nowElapsedMs
             lastCountedReelPackage = canonical
             lastCountedReelIndex = -1
@@ -955,6 +1067,7 @@ class ReelsDetector(
                 previousContentOnly = lastCountWasContentOnly
             )
             move.countedMoveMs = eventTimeMs
+            firstReelCountedPackage = canonical
             lastCountedMoveMs = eventTimeMs
             lastCountedElapsedMs = nowElapsedMs
             lastCountedReelPackage = canonical
@@ -1162,6 +1275,7 @@ class ReelsDetector(
             lastCountedMoveMs = 0L
             captionBeforeEarlyChange = emptySet()
             earlyChangeElapsedMs = 0L
+            unnamedPagesBack = 0
             watchedReels.reset()
             recentScrollTimestamps.clear()
         }
@@ -1173,8 +1287,12 @@ class ReelsDetector(
         lastCountedReelIndex = -1
         lastCountedScrollY = 0
         lastCountWasContentOnly = false
+        firstReelPackage = ""
+        firstReelSeenElapsedMs = 0L
+        firstReelCountedPackage = ""
         pendingScrollContentUntil = 0L
         pagesBack = 0
+        unnamedPagesBack = 0
         pageOwed = false
     }
 

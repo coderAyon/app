@@ -56,6 +56,9 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
     private var lastStudyVerdictElapsedMs: Long = 0L
 
     @Volatile
+    private var lastSearchOrTypingElapsedMs: Long = 0L
+
+    @Volatile
     private var lastOwnPauseTapElapsedMs: Long = -10_000L
 
     private val studyPauseRetry = StudyPauseRetry()
@@ -70,6 +73,7 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
         pendingYouTubeStudyRescanRunnable = null
         studySessionState.clearTransientState()
         lastStudyCheckElapsedMs = 0L
+        lastSearchOrTypingElapsedMs = 0L
         service.mediaControl.abandonPendingAudioFocus()
         val lockManager = service.container.policyEnforcementCoordinator.overlayLockManager
         if (lockManager.currentMode() == com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED) {
@@ -541,6 +545,9 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
             }
             if (!service.isPackageInForegroundOrWindow(pkg)) return@withContext
             if (!studySessionState.isCurrentScan(scanId)) return@withContext
+            val typingNow = payload.isSearchOrTyping ||
+                StudyContentClassifier.isYouTubeSearchOrTypingActive(payload.uiContext)
+            lastSearchOrTypingElapsedMs = if (typingNow) SystemClock.elapsedRealtime() else 0L
             if (decision.verdict != ContentVerdict.NEUTRAL) {
                 lastStudyVerdictElapsedMs = SystemClock.elapsedRealtime()
             }
@@ -768,8 +775,12 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
                     lastObservedTitle = ytMedia.title
                     consecutiveSameTitleCount = 1
                 }
-                // Let the foreground accessibility evaluator lead when on an active YouTube screen.
+                // Let the foreground accessibility evaluator lead when on an active YouTube screen,
+                // and avoid popping up over the keyboard while typing in the YouTube search bar.
                 if (inYouTube && nowElapsed - lastStudyVerdictElapsedMs < 1_500L) continue
+                if (inYouTube && lastSearchOrTypingElapsedMs > 0L &&
+                    nowElapsed - lastSearchOrTypingElapsedMs < 2_500L
+                ) continue
                 val settled = consecutiveSameTitleCount >= 2 || !decision.needsMetadataConfirmation
                 if (!settled) continue
 

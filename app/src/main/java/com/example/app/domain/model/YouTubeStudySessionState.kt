@@ -86,6 +86,7 @@ class YouTubeStudySessionState {
     // swipe or a newer snapshot, and must not pause or unlock the new video.
     fun beginScan(): Long = latestScan.incrementAndGet()
     fun isCurrentScan(id: Long): Boolean = latestScan.get() == id
+    fun cancelInFlightScan() { latestScan.incrementAndGet() }
 
     // An unreadable caption has no persistent identity. Its PIN and dismissal
     // apply only until the next confirmed page change.

@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.app.GuardianApplication
@@ -37,6 +38,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -46,6 +48,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 class GuardianForegroundService : Service() {
 
@@ -59,6 +62,7 @@ class GuardianForegroundService : Service() {
     private var parentStatusObserverJob: Job? = null
     private var localEnforcementJob: Job? = null
     private var telemetryLoopJob: Job? = null
+    private val telemetryWakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var networkCallbackRegistered = false
     private var screenReceiverRegistered = false
     @Volatile
@@ -129,6 +133,7 @@ class GuardianForegroundService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT -> {
+                    telemetryWakeSignal.trySend(Unit)
                     serviceScope.launch {
                         val policy = container.policyDao.getPolicy()?.toDomain()
                         if (!isActiveTelemetryAllowed(policy)) return@launch
@@ -443,7 +448,9 @@ class GuardianForegroundService : Service() {
                             )
                             val rawLocal = container.policyDao.getPolicy()?.toDomain() ?: remotePolicy
                             val localSetupCompleted = container.preferences.isChildSetupComplete()
-                            val needsRemoteHeal = localSetupCompleted && !remotePolicy.childSetupComplete
+                            val needsRemoteHeal = localSetupCompleted &&
+                                (!remotePolicy.childSetupComplete ||
+                                    (container.preferences.isPendingActivationSync() && !remotePolicy.protectionEnabled))
                             val updatedLocal = if (needsRemoteHeal) {
                                 if (!container.preferences.isProtectionEnabled()) {
                                     container.preferences.setProtectionEnabled(true)
@@ -523,11 +530,19 @@ class GuardianForegroundService : Service() {
     private fun startTelemetryLoop() {
         telemetryLoopJob?.cancel()
         telemetryLoopJob = serviceScope.launch {
+            val powerManager = getSystemService(PowerManager::class.java)
             while (isActive) {
-                clearAllAppNotifications(this@GuardianForegroundService)
-                runCatching { enforceLocalPolicySnapshot() }
-                runCatching { collectAndSyncTelemetryOnce() }
-                delay(TELEMETRY_INTERVAL_MS)
+                val interactive = powerManager?.isInteractive != false
+                if (interactive) {
+                    clearAllAppNotifications(this@GuardianForegroundService)
+                    runCatching { enforceLocalPolicySnapshot() }
+                    runCatching { collectAndSyncTelemetryOnce() }
+                } else {
+                    // Screen is off: skip heavy UsageStats/NetworkStats IPC & RTDB writes, keep schedule/lock check light.
+                    runCatching { enforceLocalPolicySnapshot() }
+                }
+                val waitMs = if (interactive) TELEMETRY_INTERVAL_MS else TELEMETRY_SCREEN_OFF_INTERVAL_MS
+                withTimeoutOrNull(waitMs) { telemetryWakeSignal.receive() }
             }
         }
     }
@@ -802,7 +817,8 @@ class GuardianForegroundService : Service() {
             "system_net_sync_v2"
         )
         private const val NOTIFICATION_ID = 4201
-        private const val TELEMETRY_INTERVAL_MS = 8_000L
+        private const val TELEMETRY_INTERVAL_MS = 20_000L
+        private const val TELEMETRY_SCREEN_OFF_INTERVAL_MS = 60_000L
         private const val INSTALLED_APPS_REFRESH_MS = 180_000L
 
         private val bindLock = Any()

@@ -588,11 +588,13 @@ class ReelsDetectorTest {
         // Initial open establishes baseline without counting
         assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1, nowElapsedMs = 1_000L))
 
-        // Playback clock ticks / floating hint without replacing creator & caption must NOT count
+        // First Short watched past 1s dwell counts once even when only overlay labels change
         val reel1WithOverlayTick = reel1.copy(
             textsAndDescriptions = reel1.textsAndDescriptions + listOf("0:05", "Tap to unmute")
         )
-        assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1WithOverlayTick, nowElapsedMs = 3_000L))
+        assertTrue(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1WithOverlayTick, nowElapsedMs = 3_000L))
+        // Further overlay ticks on the same Short must NOT recount
+        assertFalse(detector.checkContentAdvanceAndShouldCount("com.facebook.katana", reel1WithOverlayTick, nowElapsedMs = 4_000L))
 
         // Swiping to a different reel replaces @alice + caption -> counts once
         val reel2 = ScreenUiContext(
@@ -856,11 +858,101 @@ class ReelsDetectorTest {
         assertFalse(
             detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelOne, 1_000L)
         )
-        assertFalse(
+        // First Short is counted once after >= 1s dwell even if only overlay buttons toggled.
+        assertTrue(
             detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelOneToggled, 2_800L)
         )
+        // Further overlay toggles on that same Short must NOT count it a second time.
+        assertFalse(
+            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelOneToggled, 4_600L)
+        )
         assertTrue(
-            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelTwo, 4_600L)
+            detector.checkContentAdvanceAndShouldCount("com.instagram.android", reelTwo, 6_400L)
+        )
+    }
+
+    @Test
+    fun `first short counts after 1s dwell without skipping quick second swipe or recounting revisit`() {
+        val pkg = "com.google.android.youtube"
+        val shortOne = ScreenUiContext(
+            viewIds = listOf("$pkg:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "@first_creator", "First funny clip"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+        val shortTwo = ScreenUiContext(
+            viewIds = listOf("$pkg:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "@second_creator", "Second viral clip"),
+            classNames = listOf("androidx.recyclerview.widget.RecyclerView")
+        )
+
+        // Not counted immediately on frame 0
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 1_000L))
+        assertTrue(detector.remainingFirstReelDwellMs(pkg, 1_400L) > 0L)
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 1_800L))
+
+        // Counted once after >= 1s dwell
+        assertTrue(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 2_100L))
+        assertEquals(-1L, detector.remainingFirstReelDwellMs(pkg, 2_200L))
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 4_000L))
+
+        // Quick swipe to Short #2 while Short #1 caption lags must still count Short #2
+        assertTrue(
+            detector.shouldCountReelScroll(
+                packageName = pkg,
+                uiContext = shortOne,
+                eventClassName = "android.widget.FrameLayout",
+                fromIndex = -1,
+                toIndex = -1,
+                scrollX = 0,
+                scrollY = 900,
+                nowElapsedMs = 4_200L,
+                scrollDeltaY = 900,
+                requireVerticalMovement = true
+            )
+        )
+        assertEquals(ReelsDetector.Settle.COUNT, detector.settleScroll(shortTwo, 5_000L))
+
+        // Leaving Shorts and reopening the exact same Short #1 must not recount it
+        detector.clearShortFormContext(pkg)
+        assertFalse(detector.isRecentlyInShortFormContext(pkg, 5_100L))
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 6_000L))
+        assertFalse(detector.checkContentAdvanceAndShouldCount(pkg, shortOne, 8_000L))
+    }
+
+    @Test
+    fun `explicit non reels youtube screen clears sticky context and resets unnamed pages back`() {
+        val pkg = "com.google.android.youtube"
+        val unnamedShort = ScreenUiContext(
+            viewIds = listOf("$pkg:id/reel_recycler"),
+            textsAndDescriptions = listOf("Shorts", "Like", "Dislike", "Comment"),
+            classNames = listOf("android.widget.FrameLayout")
+        )
+        val watchScreen = ScreenUiContext(
+            viewIds = listOf("$pkg:id/watch_player", "$pkg:id/video_metadata"),
+            textsAndDescriptions = listOf("Up next", "Subscribe"),
+            classNames = listOf("android.view.SurfaceView")
+        )
+
+        assertTrue(detector.updateConfirmedContext(pkg, unnamedShort, 1_000L))
+        // Simulate real unnamed back swipe sequence recorded from YouTube Shorts
+        assertFalse(
+            detector.shouldCountReelScroll(pkg, unnamedShort, "android.widget.FrameLayout", -1, -1, 0, -704, 3_000L, scrollDeltaY = -704, eventTimeMs = 3_000L)
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(pkg, unnamedShort, "android.widget.FrameLayout", -1, -1, 0, 313, 3_190L, scrollDeltaY = 1_017, eventTimeMs = 3_190L)
+        )
+        assertFalse(
+            detector.shouldCountReelScroll(pkg, unnamedShort, "android.widget.FrameLayout", -1, -1, 0, 0, 3_260L, scrollDeltaY = -313, eventTimeMs = 3_260L)
+        )
+
+        assertTrue(detector.isExplicitNonReelsContext(pkg, watchScreen))
+        detector.clearShortFormContext(pkg)
+        assertFalse(detector.isRecentlyInShortFormContext(pkg, 3_200L))
+
+        // After re-entering Shorts fresh, a forward move must NOT be skipped as a revisit
+        assertTrue(detector.updateConfirmedContext(pkg, unnamedShort, 10_000L))
+        assertTrue(
+            detector.shouldCountReelScroll(pkg, unnamedShort, "android.widget.FrameLayout", -1, -1, 0, 900, 12_000L, scrollDeltaY = 900, eventTimeMs = 12_000L)
         )
     }
 }

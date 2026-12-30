@@ -1695,11 +1695,14 @@ class FirebaseRepository(
         protectionEnabled: Boolean,
         installedApps: InstalledAppInventory? = null
     ): Result<Unit> {
-        val coreFields = mapOf<String, Any>(
+        val coreFields = mutableMapOf<String, Any>(
             "childSetupComplete" to setupComplete,
             "protectionEnabled" to protectionEnabled,
             "updatedAt" to System.currentTimeMillis()
         )
+        if (setupComplete && protectionEnabled) {
+            coreFields["activeAppName"] = "Protected Idle"
+        }
         val coreResult = updateDeviceFieldsWithRetry(childDeviceId, coreFields, maxAttempts = 3)
         if (coreResult.isFailure) return coreResult
 
@@ -2421,7 +2424,7 @@ class FirebaseRepository(
                 isChildPaired = preferences.isChildPaired(),
                 isChildSetupComplete = preferences.isChildSetupComplete(),
                 isProtectionEnabled = preferences.isProtectionEnabled()
-            ) || !isOnline()
+            ) || preferences.isPendingActivationSync() || !isOnline()
         ) {
             return@runCatching false
         }

@@ -728,7 +728,14 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         service.mainHandler.post {
             // Dismiss any system confirmation modal ("Delete app data?" / "Uninstall?") immediately.
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            if (actionLabel == "date & time settings") {
+                // Let Settings pop DateTimeSettingsActivity off its task stack before leaving for Home.
+                service.mainHandler.postDelayed({
+                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                }, 110L)
+            } else {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            }
 
             val overlayMgr = service.container.policyEnforcementCoordinator.overlayLockManager
             val hasOverlay = Settings.canDrawOverlays(service.applicationContext)
@@ -953,7 +960,7 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
     }
 
     private companion object {
-        const val SETTINGS_WATCH_MS = 400L
+        const val SETTINGS_WATCH_MS = 900L
         const val APP_LABELS_MAX_AGE_MS = 10 * 60_000L
         const val SETTINGS_EMPTY_TRIES = 15
         const val LOCK_ESCAPE_TRIES = 6

@@ -1035,6 +1035,9 @@ class GuardianAccessibilityService : AccessibilityService() {
                         }
                         reelsGuard.trackFeedReel(reelsTargetPkg, uiContext, feedNodes, nowElapsed)
                         val wasRecentlyShort = reelsGuard.reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
+                        if (reelsGuard.reelsDetector.isExplicitNonReelsContext(reelsTargetPkg, uiContext)) {
+                            reelsGuard.dismissReelsLimitOverlayIfFor(reelsTargetPkg)
+                        }
                         if (reelsGuard.reelsDetector.checkContentAdvanceAndShouldCount(
                                 packageName = reelsTargetPkg,
                                 uiContext = uiContext,
@@ -1293,7 +1296,14 @@ class GuardianAccessibilityService : AccessibilityService() {
                     uiContext = reelsUiContext,
                     nowElapsedMs = nowElapsed
                 )
-                val inShortForm = confirmedNow || reelsGuard.reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
+                val explicitNonReels = !confirmedNow &&
+                    reelsGuard.reelsDetector.isExplicitNonReelsContext(pkg, reelsUiContext)
+                if (explicitNonReels) {
+                    mainHandler.post { reelsGuard.dismissReelsLimitOverlayIfFor(pkg) }
+                }
+                val emptyReelsContext = reelsUiContext.viewIds.isEmpty() && reelsUiContext.textsAndDescriptions.isEmpty()
+                val inShortForm = confirmedNow ||
+                    (emptyReelsContext && reelsGuard.reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed))
                 if (inShortForm && policy.isReelsLimitExceededForApp(pkg, currentReels, perAppCounts, now)) {
                     val (effectiveLimit, effectiveCount) = policy.resolvedReelsLimitAndCount(
                         pkg,
@@ -1392,10 +1402,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                 val reelsExceeded = trackingReels &&
                     !container.preferences.isContentOverrideActive(pkg) &&
                     policy.isReelsLimitExceededForApp(pkg, totalReels, perAppMap, now)
-                val inShortFormContext = trackingReels && (
-                    reelsGuard.reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime()) ||
-                        (reelsExceeded && reelsGuard.confirmShortFormScreen(pkg, SystemClock.elapsedRealtime()))
-                    )
+                val inShortFormContext = trackingReels && if (reelsExceeded) {
+                    reelsGuard.confirmShortFormScreen(pkg, SystemClock.elapsedRealtime())
+                } else {
+                    reelsGuard.reelsDetector.isRecentlyInShortFormContext(pkg, SystemClock.elapsedRealtime())
+                }
                 val isPureShortForm = SocialAppCatalog.findByPackage(pkg) in SALAH_PURE_SHORT_FORM_APPS
                 if ((inShortFormContext || isPureShortForm) &&
                     !container.preferences.isContentOverrideActive(pkg)

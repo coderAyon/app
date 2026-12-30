@@ -65,7 +65,9 @@ class FirebasePresenceManager(private val preferences: AppPreferences) {
             if (serverOffsetListener != null) return
             val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
-                    serverTimeOffsetMs = (snapshot.getValue(Number::class.java))?.toLong() ?: 0L
+                    serverTimeOffsetMs = runCatching {
+                        (snapshot.value as? Number)?.toLong() ?: 0L
+                    }.getOrDefault(0L)
                 }
 
                 override fun onCancelled(error: DatabaseError) = Unit

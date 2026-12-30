@@ -288,4 +288,24 @@ class YouTubeStudySessionStateTest {
         assertEquals(StudySessionOutcome.NoOp, state.evaluate(shortDecision("a"), 3_300L, false, false))
         assertTrue(state.evaluate(shortDecision("a"), 4_400L, false, true) is StudySessionOutcome.PauseAndShowLock)
     }
+
+    @Test
+    fun cancelInFlightScanDiscardsOldScanWithoutClearingDismissalOrUntitledPinUnlock() {
+        val state = closedShort()
+        val oldScan = state.beginScan()
+        state.cancelInFlightScan()
+        assertEquals(StudySessionOutcome.KeepExistingState, state.evaluate(shortDecision("b"), 2_500L, false, true, scanId = oldScan))
+        assertEquals("shorts_a", state.dismissedVideoKey)
+
+        state.onAllowVideoWithPin(StudyContentClassifier.UNTITLED_SHORT_KEY, 3_000L)
+        val untitled = StudyContentDecision(
+            verdict = ContentVerdict.SHORTS,
+            categoryLabel = "YouTube Shorts",
+            videoKey = StudyContentClassifier.UNTITLED_SHORT_KEY
+        )
+        val scanBeforeSpringBack = state.beginScan()
+        state.cancelInFlightScan()
+        assertEquals(StudySessionOutcome.KeepExistingState, state.evaluate(untitled, 3_200L, false, true, scanId = scanBeforeSpringBack))
+        assertEquals(StudySessionOutcome.AllowStudyAndReleaseFocus, state.evaluate(untitled, 3_400L, false, true))
+    }
 }

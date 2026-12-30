@@ -126,20 +126,27 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
     }
 
     internal suspend fun confirmShortFormScreen(targetPkg: String, nowElapsed: Long): Boolean {
-        if (reelsDetector.isRecentlyInShortFormContext(targetPkg, nowElapsed)) return true
-        return withContext(Dispatchers.Main) {
+        val screenResult = withContext(Dispatchers.Main) {
             if (!service.isPackageInForegroundOrWindow(targetPkg)) return@withContext false
             val root = runCatching { service.rootInActiveWindow }.getOrNull()
-            try {
-                val uiContext = service.screenReader.extractReelsUiContext(targetPkg = targetPkg, root = root)
-                reelsDetector.updateConfirmedContext(targetPkg, uiContext, nowElapsed)
+            val uiContext = try {
+                service.screenReader.extractReelsUiContext(targetPkg = targetPkg, root = root)
             } finally {
                 if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     @Suppress("DEPRECATION")
                     runCatching { root.recycle() }
                 }
             }
+            val confirmed = reelsDetector.updateConfirmedContext(targetPkg, uiContext, nowElapsed)
+            when {
+                confirmed -> true
+                reelsDetector.isExplicitNonReelsContext(targetPkg, uiContext) -> false
+                uiContext.viewIds.isEmpty() && uiContext.textsAndDescriptions.isEmpty() ->
+                    reelsDetector.isRecentlyInShortFormContext(targetPkg, nowElapsed)
+                else -> false
+            }
         }
+        return screenResult
     }
 
     internal fun scheduleDelayedReelsRescan(pkg: String, delayMs: Long, remainingPasses: Int = 2) {
@@ -168,8 +175,23 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 packageName = pkg,
                 uiContext = uiContext,
                 nowElapsedMs = nowElapsed
-            ) || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
+            )
+            if (reelsDetector.isExplicitNonReelsContext(pkg, uiContext)) {
+                dismissReelsLimitOverlayIfFor(pkg)
+                return@Runnable
+            }
+            val stickyActive = inShortForm || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
             if (inShortForm) {
+                if (reelsDetector.checkContentAdvanceAndShouldCount(pkg, uiContext, nowElapsed)) {
+                    recordReelWatchedAndEnforce(pkg, nowElapsed)
+                    return@Runnable
+                }
+                checkReelsLimitReachedAsync(pkg)
+                val remainingFirstDwell = reelsDetector.remainingFirstReelDwellMs(pkg, nowElapsed)
+                if (remainingFirstDwell > 0L) {
+                    scheduleDelayedReelsRescan(pkg, remainingFirstDwell + 80L, remainingPasses = 1)
+                }
+            } else if (stickyActive) {
                 checkReelsLimitReachedAsync(pkg)
             } else if (remainingPasses > 1) {
                 scheduleDelayedReelsRescan(pkg, 600L, remainingPasses - 1)
@@ -177,6 +199,16 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         }
         pendingReelsRescanRunnable = task
         service.mainHandler.postDelayed(task, delayMs)
+    }
+
+    internal fun dismissReelsLimitOverlayIfFor(pkg: String) {
+        val lockMgr = service.container.policyEnforcementCoordinator.overlayLockManager
+        if (lockMgr.currentMode() != com.example.app.service.monitor.LockOverlayMode.REELS_LIMIT_REACHED) return
+        val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
+        val targetKey = lockMgr.currentTargetKey().substringBefore(':')
+        if (targetKey.isBlank() || targetKey == canonicalPkg) {
+            lockMgr.hideOverlay()
+        }
     }
 
     /** Counts a Reel that plays between normal posts in the Facebook or Instagram feed. */
@@ -301,7 +333,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
     /** Counts a page move once the page rests on another Reel; a page that springs back is not counted. */
     internal fun onReelScrolled(sourcePkg: String, nowElapsed: Long) {
         if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
-            service.studyGuard.studySessionState.onShortAdvanced(nowElapsed)
+            service.studyGuard.studySessionState.cancelInFlightScan()
         }
         settleReelRunnable?.let { service.mainHandler.removeCallbacks(it) }
         val task = object : Runnable {
@@ -559,6 +591,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 return@post
             }
             if (canActivelyEvict) {
+                if (canonicalPkg.isNotBlank()) reelsDetector.clearShortFormContext(canonicalPkg)
                 service.mediaControl.stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
             }
             lockManager.showReelsLimitReached(
