@@ -300,4 +300,30 @@ class BrowserStudyModeDetectorTest {
             ).blocked
         )
     }
+
+    @Test
+    fun `blocks adult sites in browser study mode even when safe browsing is off`() {
+        val studyWithoutSafeBrowsing = ChildDevicePolicy(
+            childDeviceId = "child_1",
+            parentId = "parent_1",
+            protectionEnabled = true,
+            dnsFilterEnabled = false,
+            blockAdultDomains = false,
+            browserStudyModeEnabled = true
+        )
+        assertTrue(studyWithoutSafeBrowsing.isBrowserStudyFilterActive())
+
+        val decision = BrowserGuardDetector.evaluate(
+            packageName = "com.android.chrome",
+            uiContext = ScreenUiContext(
+                viewIds = emptyList(),
+                textsAndDescriptions = listOf("pornhub.com"),
+                classNames = emptyList(),
+                inputOrUrlTexts = listOf("https://www.pornhub.com/")
+            ),
+            policy = studyWithoutSafeBrowsing,
+            dailyReelsCount = 0
+        )
+        assertTrue(decision.blocked)
+    }
 }

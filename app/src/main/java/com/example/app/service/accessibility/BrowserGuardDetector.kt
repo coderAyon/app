@@ -656,6 +656,7 @@ object BrowserGuardDetector {
     private fun isDistractionWebHost(host: String): Boolean {
         val clean = host.lowercase(java.util.Locale.ROOT).trimEnd('.')
         if (clean.isBlank()) return false
+        if (BlockedDomainsCatalog.isAdultDomainHost(clean)) return true
         val socialNonYoutube = BlockedDomainsCatalog.ALL_SOCIAL_WEB_DOMAINS - BlockedDomainsCatalog.YOUTUBE_DOMAINS
         if (socialNonYoutube.any { dom -> clean == dom || clean.endsWith(".$dom") }) return true
         if (DISTRACTION_WEB_HOSTS.any { dom -> clean == dom || clean.endsWith(".$dom") }) return true
