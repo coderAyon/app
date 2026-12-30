@@ -36,8 +36,8 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
             texts = texts,
             classes = classes,
             inputs = inputs,
-            maxNodes = 4,
-            maxDepth = 2,
+            maxNodes = 14,
+            maxDepth = 5,
             recycleRoot = true
         )
         return texts
@@ -469,6 +469,11 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
         queue.add(root to 0)
         var visited = 0
         val shouldRecycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val rootPkg = runCatching { root.packageName?.toString() }.getOrNull()
+        val isPlayStoreTree = rootPkg == "com.android.vending"
+        var playToolbarCenterY = Int.MIN_VALUE
+        var playToolbarHalfBand = 0
+        val playBarCandidates = if (isPlayStoreTree) ArrayList<Pair<Int, String>>(6) else null
 
         while (queue.isNotEmpty() && visited < maxNodes) {
             val (node, depth) = queue.removeFirst()
@@ -505,12 +510,26 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
                 val desc = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
                 if (txt != null) texts.add(txt)
                 if (desc != null) texts.add(desc)
-                if (feedNodes != null) {
+                val needBounds = feedNodes != null || (isPlayStoreTree && (txt != null || desc != null))
+                if (needBounds) {
                     node.getBoundsInScreen(bounds)
+                }
+                if (feedNodes != null) {
                     // Unlabelled nodes are kept because the video itself usually has no text.
                     feedNodes.add(FeedNode((desc ?: txt).orEmpty(), bounds.left, bounds.top, bounds.right, bounds.bottom, node.isScrollable, isFeedReelViewId(resId)))
                     if (txt != null && desc != null && txt != desc) {
                         feedNodes.add(FeedNode(txt, bounds.left, bounds.top, bounds.right, bounds.bottom))
+                    }
+                }
+                if (isPlayStoreTree && !bounds.isEmpty && bounds.top > 0) {
+                    if (desc.equals("Navigate up", ignoreCase = true) ||
+                        desc.equals("Search Google Play", ignoreCase = true) ||
+                        desc.equals("Voice Search", ignoreCase = true)
+                    ) {
+                        playToolbarCenterY = bounds.centerY()
+                        playToolbarHalfBand = maxOf(playToolbarHalfBand, bounds.height().coerceIn(48, 160))
+                    } else if (txt != null && txt.length in 2..100 && bounds.height() <= 220) {
+                        playBarCandidates?.add(bounds.centerY() to txt)
                     }
                 }
 
@@ -542,6 +561,13 @@ internal class ScreenReader(private val service: GuardianAccessibilityService) {
             if (shouldRecycle && (!isRootNode || recycleRoot)) {
                 @Suppress("DEPRECATION")
                 runCatching { node.recycle() }
+            }
+        }
+        if (playToolbarCenterY != Int.MIN_VALUE && playBarCandidates != null) {
+            for ((centerY, candidate) in playBarCandidates) {
+                if (kotlin.math.abs(centerY - playToolbarCenterY) <= playToolbarHalfBand && candidate !in inputs) {
+                    inputs.add(candidate)
+                }
             }
         }
         if (shouldRecycle) {

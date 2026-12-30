@@ -35,7 +35,10 @@ data class ScreenTimeSnapshot(
     val currentForegroundName: String,
     val packageUsageMs: Map<String, Long> = emptyMap(),
     /** Apps on the screen now: the front one, others beside it, and videos in a mini window. */
-    val onScreenPackages: Set<String> = emptySet()
+    val onScreenPackages: Set<String> = emptySet(),
+    /** Packages currently active specifically inside User 0 UsageStatsManager (excludes Dual App clones). */
+    val u0ActivePackages: Set<String> = emptySet(),
+    val rawU0PackageUsageMs: Map<String, Long> = emptyMap()
 )
 
 class UsageStatsCollector(private val context: Context) {
@@ -212,6 +215,25 @@ class UsageStatsCollector(private val context: Context) {
             }
         }
 
+        val rawU0Canonical = LinkedHashMap<String, Long>(canonicalUsage)
+        val u0Active = (activeStarts.keys + openMiniWindows.keys)
+            .mapTo(HashSet()) { SocialAppCatalog.canonicalPackageFor(it) }
+
+        val dualUsage = com.example.app.data.local.AppPreferences(context)
+            .getDualAppUsageMs(com.example.app.data.local.AppPreferences.todayDateKey(nowMs))
+        for ((canonicalPkg, dualMs) in dualUsage) {
+            if (dualMs <= 0L) continue
+            totalMs += dualMs
+            canonicalUsage[canonicalPkg] = (canonicalUsage[canonicalPkg] ?: 0L) + dualMs
+            when (SocialAppCatalog.findByPackage(canonicalPkg)) {
+                SocialApp.FACEBOOK -> facebookMs += dualMs
+                SocialApp.INSTAGRAM -> instagramMs += dualMs
+                SocialApp.YOUTUBE -> youtubeMs += dualMs
+                SocialApp.TIKTOK -> tiktokMs += dualMs
+                else -> Unit
+            }
+        }
+
         val appName = if (latestResumedPackage.isNotBlank()) {
             resolveAppLabel(latestResumedPackage)
         } else {
@@ -227,7 +249,9 @@ class UsageStatsCollector(private val context: Context) {
             currentForegroundPackage = latestResumedPackage,
             currentForegroundName = appName,
             packageUsageMs = canonicalUsage,
-            onScreenPackages = (activeStarts.keys + openMiniWindows.keys).mapTo(HashSet()) { SocialAppCatalog.canonicalPackageFor(it) }
+            onScreenPackages = u0Active,
+            u0ActivePackages = u0Active,
+            rawU0PackageUsageMs = rawU0Canonical
         )
     }
 

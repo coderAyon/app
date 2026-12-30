@@ -622,6 +622,11 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         ) {
             return
         }
+        val lockedTargets = if (AntiTamperDetector.isPlayStorePackage(pkg)) {
+            currentLockedAppTargets(prefs)
+        } else {
+            emptyList()
+        }
         val appLabel = service.container.usageStatsCollector.resolveAppLabel(pkg)
         val bypass = AntiBypassDetector.evaluate(
             packageName = pkg,
@@ -629,23 +634,28 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             antiBypassGuardEnabled = true,
             isSetupComplete = true,
             isTamperBypassActive = false,
-            appLabel = appLabel
+            appLabel = appLabel,
+            lockedTargets = lockedTargets
         )
         if (!bypass.blocked) return
         if (AntiTamperDetector.isPlayStorePackage(pkg)) {
-            softBlockPlayStorePage(bypass, nowElapsed)
+            softBlockPlayStorePage(bypass, nowElapsed, lockedTargets)
         } else {
             triggerAntiTamperPrompt(pkg, bypass.actionLabel, nowElapsed)
         }
     }
 
     /**
-     * Takes the user off a VPN / cloner page but leaves them in the Play Store: clears the search
+     * Takes the user off a VPN / cloner page or locked app search in Play Store: clears the search
      * text, else steps back one page, else restarts the store on its home page.
      */
-    private fun softBlockPlayStorePage(bypass: BypassAttemptDecision, nowElapsed: Long) {
+    private fun softBlockPlayStorePage(
+        bypass: BypassAttemptDecision,
+        nowElapsed: Long,
+        lockedTargets: List<LockedAppTarget> = emptyList()
+    ) {
         if (nowElapsed - lastStoreSoftBlockElapsedMs < STORE_SOFT_BLOCK_INTERVAL_MS) return
-        val cleared = clearBypassStoreQuery()
+        val cleared = clearBypassStoreQuery(lockedTargets)
         // While typing, the suggestions underneath can mention anything; wait for the actual search.
         if (!cleared && service.isKeyboardVisible()) return
         storeSoftBlockStreak = if (nowElapsed - lastStoreSoftBlockElapsedMs < 6_000L) storeSoftBlockStreak + 1 else 1
@@ -656,7 +666,7 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         }
         Toast.makeText(
             service.applicationContext,
-            "VPN and app cloners are blocked. Search for something else.",
+            bypass.toastMessage.ifBlank { "VPN and app cloners are blocked. Search for something else." },
             Toast.LENGTH_SHORT
         ).show()
         pushTamperAlert(
@@ -666,15 +676,34 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
         )
     }
 
-    private fun clearBypassStoreQuery(): Boolean {
+    private fun clearBypassStoreQuery(lockedTargets: List<LockedAppTarget> = emptyList()): Boolean {
         val root = service.rootInActiveWindow ?: return false
         if (!AntiTamperDetector.isPlayStorePackage(root.packageName?.toString())) return false
-        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        if (!field.isEditable || !AntiBypassDetector.isBypassAppSearchOrTitle(field.text?.toString().orEmpty())) return false
+        val field = findEditableStoreInput(root) ?: return false
+        val queryText = field.text?.toString().orEmpty()
+        val isBlockedQuery = AntiBypassDetector.isBypassAppSearchOrTitle(queryText) ||
+            AntiBypassDetector.matchesLockedPlayStoreQuery(queryText, lockedTargets)
+        if (!isBlockedQuery) return false
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
         }
         return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun findEditableStoreInput(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 48) {
+            val node = queue.removeFirst()
+            visited++
+            if (node.isEditable && !node.text.isNullOrBlank()) return node
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let(queue::add)
+            }
+        }
+        return null
     }
 
     /**
@@ -708,7 +737,9 @@ internal class TamperGuard(private val service: GuardianAccessibilityService) {
             )
             trackShieldGuardSettingsContext(rootPkg, uiContext, nowElapsed)
             checkAntiTamper(rootPkg, uiContext, nowElapsed)
-            if (AntiTamperDetector.isSettingsOrInstallerPackage(rootPkg)) {
+            if (AntiTamperDetector.isSettingsOrInstallerPackage(rootPkg) ||
+                AntiTamperDetector.isPlayStorePackage(rootPkg)
+            ) {
                 scheduleDelayedTamperRescan(rootPkg, SETTINGS_WATCH_MS)
             }
         }

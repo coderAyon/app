@@ -543,6 +543,7 @@ class AppPreferences(context: Context) {
 
     fun setChildUsageSessionStartMs(timestampMs: Long) {
         prefs.edit().putLong(KEY_CHILD_USAGE_SESSION_START_MS, timestampMs.coerceAtLeast(0L)).apply()
+        clearDualAppUsage()
     }
 
     fun isPendingActivationSync(): Boolean = prefs.getBoolean(KEY_PENDING_ACTIVATION_SYNC, false)
@@ -1353,6 +1354,59 @@ class AppPreferences(context: Context) {
             .commit()
     }
 
+    fun getDualAppUsageMs(dateKey: String): Map<String, Long> = synchronized(PREFS_LOCK) {
+        if (dateKey.isBlank()) return@synchronized emptyMap()
+        if (prefs.getString(KEY_DUAL_APP_USAGE_DATE, "") != dateKey) return@synchronized emptyMap()
+        val raw = prefs.getString(KEY_DUAL_APP_USAGE_MAP, "").orEmpty()
+        if (raw.isBlank()) return@synchronized emptyMap()
+        val result = LinkedHashMap<String, Long>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val ms = obj.optLong(pkg, 0L)
+                if (pkg.isNotBlank() && ms > 0L) result[pkg] = ms
+            }
+        }
+        return@synchronized result
+    }
+
+    fun addDualAppUsageSlice(dateKey: String, canonicalPkg: String, deltaMs: Long) = synchronized(PREFS_LOCK) {
+        if (dateKey.isBlank() || canonicalPkg.isBlank() || deltaMs <= 0L) return@synchronized
+        val current = LinkedHashMap<String, Long>()
+        if (prefs.getString(KEY_DUAL_APP_USAGE_DATE, "") == dateKey) {
+            val raw = prefs.getString(KEY_DUAL_APP_USAGE_MAP, "").orEmpty()
+            if (raw.isNotBlank()) {
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val pkg = keys.next()
+                        val ms = obj.optLong(pkg, 0L)
+                        if (pkg.isNotBlank() && ms > 0L) current[pkg] = ms
+                    }
+                }
+            }
+        }
+        current[canonicalPkg] = (current[canonicalPkg] ?: 0L) + deltaMs
+        val out = JSONObject()
+        for ((pkg, ms) in current) {
+            out.put(pkg, ms)
+        }
+        prefs.edit()
+            .putString(KEY_DUAL_APP_USAGE_DATE, dateKey)
+            .putString(KEY_DUAL_APP_USAGE_MAP, out.toString())
+            .apply()
+    }
+
+    fun clearDualAppUsage() = synchronized(PREFS_LOCK) {
+        prefs.edit()
+            .remove(KEY_DUAL_APP_USAGE_DATE)
+            .remove(KEY_DUAL_APP_USAGE_MAP)
+            .apply()
+    }
+
     private fun decodeCsvSet(csv: String): Set<String> =
         csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -1412,6 +1466,8 @@ class AppPreferences(context: Context) {
         private const val KEY_PIN_LOCKOUT_UNTIL_PREFIX = "pin_lockout_until_"
         private const val KEY_PIN_LOCKOUT_BIO_PREFIX = "pin_lockout_bio_"
         private const val KEY_CHILD_USAGE_SESSION_START_MS = "child_usage_session_start_ms"
+        private const val KEY_DUAL_APP_USAGE_DATE = "dual_app_usage_date"
+        private const val KEY_DUAL_APP_USAGE_MAP = "dual_app_usage_map"
         private const val KEY_CHILD_NETWORK_BASELINE_JSON = "child_network_baseline_json"
         private const val KEY_CUSTOM_REELS_DRAFTS_PREFIX = "custom_reels_drafts_"
         private const val KEY_PENDING_ACTIVATION_SYNC = "pending_activation_sync"

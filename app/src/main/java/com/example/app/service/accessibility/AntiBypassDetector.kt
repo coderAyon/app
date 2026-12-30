@@ -6,7 +6,8 @@ data class BypassAttemptDecision(
     val blocked: Boolean,
     val categoryLabel: String = "",
     val actionLabel: String = "",
-    val detail: String = ""
+    val detail: String = "",
+    val toastMessage: String = ""
 )
 
 /**
@@ -160,7 +161,8 @@ object AntiBypassDetector {
         antiBypassGuardEnabled: Boolean,
         isSetupComplete: Boolean,
         isTamperBypassActive: Boolean,
-        appLabel: String = ""
+        appLabel: String = "",
+        lockedTargets: List<LockedAppTarget> = emptyList()
     ): BypassAttemptDecision {
         if (!antiBypassGuardEnabled || !isSetupComplete || isTamperBypassActive) {
             return BypassAttemptDecision(blocked = false)
@@ -189,9 +191,9 @@ object AntiBypassDetector {
             .map { it.trim().lowercase(Locale.ROOT) }
             .filter { it.isNotEmpty() }
 
-        // 2. Play Store search / install page for VPN or Cloner bypass tools
+        // 2. Play Store search / install page for VPN, Cloner bypass tools, or locked apps/games
         if (AntiTamperDetector.isPlayStorePackage(pkg)) {
-            evaluatePlayStoreBypass(normalizedInputs, normalizedScreen)?.let { return it }
+            evaluatePlayStoreBypass(normalizedInputs, normalizedScreen, lockedTargets)?.let { return it }
         }
 
         // 3. PackageInstaller sideloading a VPN or Cloner APK
@@ -251,34 +253,52 @@ object AntiBypassDetector {
 
     private fun evaluatePlayStoreBypass(
         normalizedInputs: List<String>,
-        normalizedScreen: List<String>
+        normalizedScreen: List<String>,
+        lockedTargets: List<LockedAppTarget> = emptyList()
     ): BypassAttemptDecision? {
-        // Explicit user-entered search query on Play Store
-        for (input in normalizedInputs) {
-            if (isBypassAppSearchOrTitle(input)) {
+        val searchQueries = extractPlayStoreSearchQueries(normalizedInputs, normalizedScreen)
+
+        // Explicit user-entered or submitted search query on Play Store
+        for (query in searchQueries) {
+            if (isBypassAppSearchOrTitle(query)) {
                 return BypassAttemptDecision(
                     blocked = true,
                     categoryLabel = "Play Store bypass search",
                     actionLabel = "Play Store bypass app",
-                    detail = "Blocked Play Store bypass query: ${input.take(48)}"
+                    detail = "Blocked Play Store bypass query: ${query.take(48)}"
                 )
             }
         }
+        findLockedPlayStoreQueryMatch(searchQueries, lockedTargets)?.let { target ->
+            return BypassAttemptDecision(
+                blocked = true,
+                categoryLabel = "Locked app in Play Store",
+                actionLabel = "Play Store locked app (${target.displayName})",
+                detail = "Blocked Play Store search for locked app: ${target.displayName}",
+                toastMessage = "${target.displayName} is locked and cannot be searched in Play Store."
+            )
+        }
 
         // Play Store app detail or search results screen (avoid Play Store Home tab carousels).
-        val isStoreHomeBrowse = normalizedScreen.any { text ->
-            text == "top charts" || text == "categories" || text == "kids" || text == "children"
+        val hasSearchResultsBar = normalizedScreen.any { text ->
+            text == "navigate up" || text == "search google play"
         }
-        val isStoreSearchOrDetail = !isStoreHomeBrowse && normalizedScreen.any { text ->
+        val hasDetailActionMarkers = normalizedScreen.any { text ->
             text == "install" ||
                 text == "about this app" ||
+                text == "about this game" ||
                 text == "rate this app" ||
                 text == "vpn security badging" ||
                 text.contains("data safety") ||
+                text.contains("contains ads") ||
                 text.contains("uninstall") ||
                 text.contains("star rating:") ||
                 text.contains("downloaded ")
         }
+        val isStoreHomeBrowse = !hasSearchResultsBar && !hasDetailActionMarkers && normalizedScreen.any { text ->
+            text == "top charts" || text == "categories" || text == "kids" || text == "children"
+        }
+        val isStoreSearchOrDetail = !isStoreHomeBrowse && (hasDetailActionMarkers || hasSearchResultsBar)
         if (!isStoreSearchOrDetail) return null
 
         val mentionsOwn = normalizedScreen.any { it.contains("shieldguard") || it.contains(OWN_PACKAGE) }
@@ -293,10 +313,31 @@ object AntiBypassDetector {
             )
         }
 
-        val isDetailPage = normalizedScreen.any {
-            it == "about this app" || it == "rate this app" || it.contains("data safety")
+        val primaryScreen = trimPlayStoreRecommendations(normalizedScreen)
+        val isDetailPage = primaryScreen.any {
+            it == "about this app" ||
+                it == "about this game" ||
+                it == "rate this app" ||
+                it == "uninstall" ||
+                it.contains("data safety") ||
+                it.contains("contains ads")
         }
-        val titles = normalizedScreen.take(36)
+        if (isDetailPage && !hasSearchResultsBar && lockedTargets.isNotEmpty()) {
+            val detailHeader = primaryScreen
+                .filterNot { it in PLAY_STORE_UI_BOILERPLATE }
+                .take(8)
+            LockedAppTamperDetector.findMatchingTarget(detailHeader, lockedTargets)?.let { target ->
+                return BypassAttemptDecision(
+                    blocked = true,
+                    categoryLabel = "Locked app in Play Store",
+                    actionLabel = "Play Store locked app (${target.displayName})",
+                    detail = "Blocked Play Store page for locked app: ${target.displayName}",
+                    toastMessage = "${target.displayName} is locked and cannot be opened in Play Store."
+                )
+            }
+        }
+
+        val titles = primaryScreen.take(36)
             .map { it.substringBefore('\n').trim() }
             .filter { it.isNotBlank() && it.length <= 120 }
         val matches = titles.filter(::isBypassAppSearchOrTitle).distinct()
@@ -314,6 +355,77 @@ object AntiBypassDetector {
             detail = "Blocked Play Store bypass app page: ${matched.take(48)}"
         )
     }
+
+    private fun trimPlayStoreRecommendations(normalizedScreen: List<String>): List<String> {
+        val cutIndex = normalizedScreen.indexOfFirst { text ->
+            text == "more apps to try" ||
+                text == "similar apps" ||
+                text == "you might also like" ||
+                text == "related to your search" ||
+                text.startsWith("based on your recent")
+        }
+        return if (cutIndex > 0) normalizedScreen.subList(0, cutIndex) else normalizedScreen
+    }
+
+    private fun extractPlayStoreSearchQueries(
+        normalizedInputs: List<String>,
+        normalizedScreen: List<String>
+    ): List<String> {
+        val queries = LinkedHashSet<String>()
+        queries.addAll(normalizedInputs)
+        val navIdx = normalizedScreen.indexOf("navigate up")
+        if (navIdx >= 0) {
+            for (i in (navIdx + 1)..minOf(normalizedScreen.lastIndex, navIdx + 3)) {
+                val item = normalizedScreen[i].trim()
+                if (item == "search google play" || item == "voice search") break
+                if (item.length >= 2 && item !in PLAY_STORE_UI_BOILERPLATE) {
+                    queries.add(item)
+                }
+            }
+        }
+        return queries.toList()
+    }
+
+    internal fun matchesLockedPlayStoreQuery(
+        rawQuery: String,
+        lockedTargets: List<LockedAppTarget>
+    ): Boolean {
+        val q = rawQuery.trim().lowercase(Locale.ROOT)
+        if (q.isBlank() || lockedTargets.isEmpty()) return false
+        return findLockedPlayStoreQueryMatch(listOf(q), lockedTargets) != null
+    }
+
+    private fun findLockedPlayStoreQueryMatch(
+        queries: List<String>,
+        lockedTargets: List<LockedAppTarget>
+    ): LockedAppTarget? {
+        if (queries.isEmpty() || lockedTargets.isEmpty()) return null
+        val filtered = queries.filter { it.length >= 2 && it !in PLAY_STORE_UI_BOILERPLATE }
+        if (filtered.isEmpty()) return null
+        LockedAppTamperDetector.findMatchingTarget(filtered, lockedTargets)?.let { return it }
+
+        // Also catch partial multi-word searches like "bus simulator" when "Bus Simulator Indonesia" is locked.
+        for (q in filtered) {
+            val qTokens = tokenize(q)
+            if (qTokens.size < 2 || q.length < 6) continue
+            for (target in lockedTargets) {
+                val nameTokens = tokenize(target.displayName).toSet()
+                if (nameTokens.size >= 2 && qTokens.all { it in nameTokens }) {
+                    return target
+                }
+            }
+        }
+        return null
+    }
+
+    private val PLAY_STORE_UI_BOILERPLATE = setOf(
+        "close sheet", "close", "more options", "navigate up", "search google play",
+        "search apps & games", "search for apps & games", "voice search",
+        "games", "apps", "search", "you", "offers", "books",
+        "install", "uninstall", "update", "open", "play", "view", "get email",
+        "contains ads", "in-app purchases", "about this app", "about this game",
+        "rate this app", "top charts", "categories", "kids", "children", "installed", "sponsored"
+    )
 
     private fun evaluatePackageInstallerBypass(normalizedScreen: List<String>): BypassAttemptDecision? {
         if (normalizedScreen.any { it.contains("shieldguard") || it.contains(OWN_PACKAGE) }) {

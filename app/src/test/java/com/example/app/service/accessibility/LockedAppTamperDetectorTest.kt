@@ -290,4 +290,51 @@ class LockedAppTamperDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `play store uninstall dialog keeps sticky context and ignores recommendations carousel`() {
+        val bottomSheet = listOf(
+            "Close sheet", "Facebook Lite", "Meta Platforms, Inc.", "Contains ads",
+            "Uninstall", "Update", "More apps to try", "Instagram", "Daraz"
+        )
+        val (action, armed) = LockedAppTamperDetector.evaluateContextUpdate(
+            packageName = "com.android.vending",
+            screenTexts = bottomSheet,
+            targets = lockedTargets
+        )
+        assertEquals(LockedAppContextAction.ARM, action)
+        assertEquals(facebookLite.packageName, armed?.packageName)
+
+        // Dialog window ("Uninstall this app?" / "Cancel" / "Uninstall") must KEEP sticky context, not clear it!
+        val dialogTexts = listOf("Uninstall this app?", "Cancel", "Uninstall")
+        val (dlgAction, _) = LockedAppTamperDetector.evaluateContextUpdate(
+            packageName = "com.android.vending",
+            screenTexts = dialogTexts,
+            targets = lockedTargets
+        )
+        assertEquals(LockedAppContextAction.KEEP, dlgAction)
+
+        val hit = LockedAppTamperDetector.detectTamperAttempt(
+            packageName = "com.android.vending",
+            screenTexts = dialogTexts,
+            targets = lockedTargets,
+            isGuardActive = true,
+            stickyTarget = armed,
+            stickyElapsedMs = 1_000L,
+            nowElapsedMs = 3_000L
+        )
+        assertNotNull(hit)
+        assertEquals("uninstalling Facebook Lite", hit!!.actionLabel)
+
+        // Opening an unlocked app whose "More apps to try" shows Facebook Lite must NOT arm or block.
+        val unlockedSheet = listOf(
+            "Close sheet", "Daraz", "Daraz Mobile", "Uninstall", "More apps to try", "Facebook Lite"
+        )
+        val (unlockedAction, _) = LockedAppTamperDetector.evaluateContextUpdate(
+            packageName = "com.android.vending",
+            screenTexts = unlockedSheet,
+            targets = lockedTargets
+        )
+        assertEquals(LockedAppContextAction.CLEAR, unlockedAction)
+    }
 }

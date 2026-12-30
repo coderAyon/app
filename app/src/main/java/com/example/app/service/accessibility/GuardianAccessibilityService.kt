@@ -297,35 +297,77 @@ class GuardianAccessibilityService : AccessibilityService() {
             val prefs = container.preferences
             val power = getSystemService(PowerManager::class.java)
             val keyguard = getSystemService(KeyguardManager::class.java)
+            var lastDualPkg = ""
+            var lastDualU0Ms = 0L
+            var lastDualElapsedMs = 0L
+            var lastDualDateKey = ""
+            fun resetDualTick() {
+                lastDualPkg = ""
+                lastDualU0Ms = 0L
+                lastDualElapsedMs = 0L
+                lastDualDateKey = ""
+            }
             while (true) {
                 delay(1_500L)
-                if (power?.isInteractive == false || keyguard?.isKeyguardLocked == true) continue
+                if (power?.isInteractive == false || keyguard?.isKeyguardLocked == true) {
+                    resetDualTick()
+                    continue
+                }
                 val lockMgr = container.policyEnforcementCoordinator.overlayLockManager
                 if (lockMgr.isMandatoryLockActive()) {
+                    resetDualTick()
                     withContext(Dispatchers.Main) { tamperGuard.leaveSettingsIfOpenWhileLocked() }
                     continue
                 }
-                val snapshot = loadActiveLocalPolicySnapshot() ?: continue
+                val snapshot = loadActiveLocalPolicySnapshot()
+                if (snapshot == null) {
+                    resetDualTick()
+                    continue
+                }
                 val fgPkg = withContext(Dispatchers.Main) {
-                    currentForegroundPackage.ifBlank { refreshForegroundPackageFromWindows().orEmpty() }
+                    refreshForegroundPackageFromWindows() ?: currentForegroundPackage
                 }
                 if (fgPkg.isBlank() ||
                     fgPkg == packageName ||
-                    prefs.isContentOverrideActive(fgPkg) ||
                     AntiTamperDetector.isLauncherPackage(fgPkg) ||
-                    AntiTamperDetector.isTamperSurfacePackage(fgPkg)
+                    AntiTamperDetector.isTamperSurfacePackage(fgPkg) ||
+                    container.usageStatsCollector.isInfrastructurePackage(fgPkg)
                 ) {
+                    resetDualTick()
                     continue
                 }
                 val policy = snapshot.policy
                 val now = System.currentTimeMillis()
                 val scheduleState = ScheduleEvaluator.evaluate(policy.schedules, now)
                 if (isPhoneLockedNow(policy, now, scheduleState.isBedtimeLocked)) {
+                    resetDualTick()
                     container.policyEnforcementCoordinator.ensureDeviceLockOverlayIfNeeded(policy)
                     continue
                 }
-                val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
                 val canonicalPkg = SocialAppCatalog.canonicalPackageFor(fgPkg)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val dateKey = AppPreferences.todayDateKey(now)
+                if (container.usageStatsCollector.hasUsageAccessPermission() && !lockMgr.isShowing()) {
+                    val screenSnapshot = container.usageStatsCollector.collectTodayScreenTime(now)
+                    val u0PkgMs = screenSnapshot.rawU0PackageUsageMs[canonicalPkg] ?: 0L
+                    if (lastDualPkg == canonicalPkg && lastDualDateKey == dateKey && lastDualElapsedMs > 0L) {
+                        val sliceMs = (nowElapsed - lastDualElapsedMs).coerceIn(0L, 4_000L)
+                        val u0Delta = (u0PkgMs - lastDualU0Ms).coerceAtLeast(0L)
+                        // Dual Messenger / secondary user windows emit Accessibility events here
+                        // while Android User-0 UsageStats stays blind to them.
+                        if (sliceMs > 0L && canonicalPkg !in screenSnapshot.u0ActivePackages && u0Delta == 0L) {
+                            prefs.addDualAppUsageSlice(dateKey, canonicalPkg, sliceMs)
+                        }
+                    }
+                    lastDualPkg = canonicalPkg
+                    lastDualU0Ms = u0PkgMs
+                    lastDualElapsedMs = nowElapsed
+                    lastDualDateKey = dateKey
+                } else {
+                    resetDualTick()
+                }
+                if (prefs.isContentOverrideActive(fgPkg)) continue
+                val blockedSet = policy.effectiveBlockedPackages(scheduleState.isStudyModeActive, now)
                 if (fgPkg in blockedSet || canonicalPkg in blockedSet) {
                     val appName = container.usageStatsCollector.resolveAppLabel(fgPkg)
                     showAppBlockedOverlay(

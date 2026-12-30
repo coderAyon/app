@@ -227,7 +227,8 @@ object LockedAppTamperDetector {
                 it == "uninstall" || it.startsWith("uninstall ")
             }
             if (!clickedUninstall) return null
-            val target = findMatchingTarget(screenTexts, targets) ?: return null
+            val targetTexts = effectiveTextsForSurface(packageName, screenTexts)
+            val target = findMatchingTarget(targetTexts, targets) ?: return null
             return LockedAppTamperHit(target, "uninstalling ${target.displayName}")
         }
 
@@ -269,7 +270,8 @@ object LockedAppTamperDetector {
         if (isSearchSurface(packageName, normalized)) return LockedAppContextAction.CLEAR to null
         if (isOverviewScreen(normalized)) return LockedAppContextAction.CLEAR to null
 
-        val matched = findMatchingTarget(screenTexts, targets)
+        val surfaceTexts = effectiveTextsForSurface(packageName, screenTexts)
+        val matched = findMatchingTarget(surfaceTexts, targets)
         val isDetailOrDialog = isDetailSurface(packageName, normalized, viewIds, classNames) ||
             hasUninstallDialog(normalized) ||
             hasDisableDialog(normalized) ||
@@ -278,6 +280,8 @@ object LockedAppTamperDetector {
             return LockedAppContextAction.ARM to matched
         }
         if (matched == null && isDetailSurface(packageName, normalized, viewIds, classNames) &&
+            !hasUninstallDialog(normalized) &&
+            !hasDisableDialog(normalized) &&
             !hasClearDataMarker(normalized) && !hasForceStopConfirm(normalized)
         ) {
             // An unlocked app's detail page is open: clear any previous locked-app context.
@@ -309,7 +313,8 @@ object LockedAppTamperDetector {
         if (AntiTamperDetector.isPlayStorePackage(packageName)) {
             if (isOverviewScreen(normalized)) return null
             if (!hasUninstallDialog(normalized)) return null
-            val direct = findMatchingTarget(screenTexts, targets)
+            val surfaceTexts = effectiveTextsForSurface(packageName, screenTexts)
+            val direct = findMatchingTarget(surfaceTexts, targets)
             val target = direct ?: activeSticky?.takeUnless { namesExplicitDifferentApp(normalized, targets) } ?: return null
             return LockedAppTamperHit(target, "uninstalling ${target.displayName}")
         }
@@ -372,6 +377,25 @@ object LockedAppTamperDetector {
 
     private fun normalize(texts: List<String>): List<String> =
         texts.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+
+    /**
+     * On a Play Store details page, ignore recommendation carousels ("More apps to try", "Similar apps")
+     * below the main app header so viewing an unlocked app never picks up a locked app shown in ads/carousels.
+     */
+    private fun effectiveTextsForSurface(packageName: String?, screenTexts: List<String>): List<String> {
+        if (!AntiTamperDetector.isPlayStorePackage(packageName) || screenTexts.isEmpty()) return screenTexts
+        val cutIndex = screenTexts.indexOfFirst { raw ->
+            val lower = raw.trim().lowercase(Locale.ROOT)
+            lower == "more apps to try" ||
+                lower == "similar apps" ||
+                lower == "you might also like" ||
+                lower == "related to your search" ||
+                lower.startsWith("based on your recent") ||
+                lower == "about this app" ||
+                lower == "about this game"
+        }
+        return if (cutIndex > 0) screenTexts.subList(0, cutIndex) else screenTexts
+    }
 
     private fun matchesAny(normalized: List<String>, id: String): Boolean {
         if (id.contains('.')) {

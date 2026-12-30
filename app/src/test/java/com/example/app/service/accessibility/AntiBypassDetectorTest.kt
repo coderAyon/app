@@ -288,4 +288,118 @@ class AntiBypassDetectorTest {
             )
         )
     }
+
+    @Test
+    fun `blocks Play Store searches and store pages for locked games and apps when guard enabled`() {
+        val busSim = LockedAppTamperDetector.buildTarget(
+            "com.maleo.bussimulatorid",
+            listOf("Bus Simulator Indonesia")
+        )!!
+        val freeFire = LockedAppTamperDetector.buildTarget(
+            "com.dts.freefiremax",
+            listOf("Free Fire MAX")
+        )!!
+        val locked = listOf(busSim, freeFire)
+
+        // Exact Compose search results layout observed on SM-A505F (top bar at bottom of hierarchy)
+        val searchResults = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf(
+                "Sponsored",
+                "Bus Simulator India\nMaleo\nStar rating: 4.0",
+                "Install",
+                "Bus Simulator Indonesia\nInstalled",
+                "Play",
+                "Navigate up",
+                "bus simulator indonesia",
+                "Search Google Play",
+                "Voice Search",
+                "Games",
+                "Apps"
+            ),
+            classNames = emptyList(),
+            inputOrUrlTexts = emptyList()
+        )
+        assertTrue(
+            AntiBypassDetector.evaluate(
+                packageName = "com.android.vending",
+                uiContext = searchResults,
+                antiBypassGuardEnabled = true,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lockedTargets = locked
+            ).blocked
+        )
+
+        // Partial multi-word typing in Play Store search bar
+        val partialTyping = ScreenUiContext(
+            viewIds = listOf("com.android.vending:id/search_box_text_input"),
+            textsAndDescriptions = listOf("Top charts", "Children"),
+            classNames = emptyList(),
+            inputOrUrlTexts = listOf("free fire")
+        )
+        assertTrue(
+            AntiBypassDetector.evaluate(
+                packageName = "com.android.vending",
+                uiContext = partialTyping,
+                antiBypassGuardEnabled = true,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lockedTargets = locked
+            ).blocked
+        )
+
+        // Half-sheet details page over Play Store Home ("Top charts" behind) must still catch locked app
+        val lockedHalfSheet = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf(
+                "Close sheet",
+                "Bus Simulator Indonesia",
+                "Maleo",
+                "Contains ads",
+                "Uninstall",
+                "Play",
+                "More apps to try",
+                "Top charts",
+                "Children"
+            ),
+            classNames = emptyList()
+        )
+        assertTrue(
+            AntiBypassDetector.evaluate(
+                packageName = "com.android.vending",
+                uiContext = lockedHalfSheet,
+                antiBypassGuardEnabled = true,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lockedTargets = locked
+            ).blocked
+        )
+
+        // Unlocked game search/details must remain allowed even when Recommendations mention locked games
+        val unlockedHalfSheet = ScreenUiContext(
+            viewIds = emptyList(),
+            textsAndDescriptions = listOf(
+                "Close sheet",
+                "Subway Surfers",
+                "SYBO Games",
+                "Uninstall",
+                "Play",
+                "More apps to try",
+                "Bus Simulator Indonesia",
+                "Free Fire MAX"
+            ),
+            classNames = emptyList()
+        )
+        assertFalse(
+            AntiBypassDetector.evaluate(
+                packageName = "com.android.vending",
+                uiContext = unlockedHalfSheet,
+                antiBypassGuardEnabled = true,
+                isSetupComplete = true,
+                isTamperBypassActive = false,
+                lockedTargets = locked
+            ).blocked
+        )
+    }
 }
