@@ -896,6 +896,7 @@ object BrowserGuardDetector {
         "tenor.com",
         "buzzfeed.com",
         "knowyourmeme.com",
+        "imdb.com",
         "cricbuzz.com",
         "espncricinfo.com",
         "goal.com",

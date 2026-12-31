@@ -133,5 +133,29 @@ class StudyRecognitionTest {
         assertEquals(ContentVerdict.DISTRACTION, verdict("Board 2026 trick", channel = "Rakib Dance Academy"))
         assertEquals(ContentVerdict.DISTRACTION, verdict("Calculus", channel = "Rakib Gaming"))
         assertEquals(ContentVerdict.DISTRACTION, verdict("Chemistry", channel = "T-Series"))
+        val statsCaption = "85 thousand views. 2.6 thousand likes. 4 months ago. See #mechanicalengineering"
+        assertEquals(
+            ContentVerdict.STUDY,
+            verdict(
+                "PID Controllers Explained: What Kp, Ki, and Kd Each Do",
+                caption = statsCaption,
+                channel = "Snubber | Engineering Interview Prep"
+            )
+        )
+        assertEquals(
+            ContentVerdict.DISTRACTION,
+            verdict("I Tried Surviving 24 Hours", caption = statsCaption)
+        )
+        assertEquals(
+            ContentVerdict.DISTRACTION,
+            verdict("Physics teacher recruitment", caption = "10K views #physics")
+        )
+        // Multi-word entertainment channel names (e.g. Clash Royale, Free Fire) must block vague titles.
+        assertEquals(ContentVerdict.DISTRACTION, verdict("FEEL THE RAGE!", channel = "Clash Royale"))
+        assertEquals(ContentVerdict.DISTRACTION, verdict("Epic moment", channel = "Free Fire Official"))
+        assertEquals(
+            ContentVerdict.STUDY,
+            verdict("THEVENIN THEOREM SOLVED PROBLEM 1 IN ELECTRICAL ENGINEERING", channel = "TIKLE'S ACADEMY")
+        )
     }
 }

@@ -265,6 +265,7 @@ internal object StudyTopicRecognizer {
         val channelWeight = when {
             knownEducator -> 0
             channelKey in entertainmentChannels ||
+                channelEvidence.entertainmentPhrase != null ||
                 (channelEvidence.distractions - StudyVocabulary.DUAL_MEANING_DISTRACTIONS).isNotEmpty() -> 2
             else -> channelEvidence.entertainmentWeight
         }
@@ -317,13 +318,15 @@ internal object StudyTopicRecognizer {
     private fun judge(title: String, caption: String, channel: String): Match {
         val match = matchVocabulary(title, caption, channel)
         val fromCaption = match is Match.Study && match.fromCaption
-        val titleScore = StudyTitleModel.score(if (fromCaption) caption else title, channel) ?: return match
-        if (isNotice(if (fromCaption) caption else title)) return Match.Distraction(NOTICE)
-        // Television and news channels also show a real lesson now and then.
+        val primaryText = if (fromCaption) caption else title
+        val titleScore = StudyTitleModel.score(primaryText, channel) ?: return match
+        // A weak hashtag in a metadata/views caption line must not override a strong lesson title.
+        if (isNotice(title)) return Match.Distraction(NOTICE)
         val usual = StudyChannels.adjustment(channel)
         val clearLesson = match is Match.Study && match.strength >= 2
         val score = titleScore + if (usual < 0f && clearLesson) usual / 2 else usual
         val length = words(title).split(' ').size
+        val captionAccepted = !(fromCaption && isNotice(caption))
         val needed = when (match) {
             is Match.Study -> maxOf(scoreNeeded(match, length, channel), leastScore(match, length, channel))
             // "Decoding the Decimal Dance: Rational Numbers" is a lesson in spite of one word. A
@@ -332,15 +335,29 @@ internal object StudyTopicRecognizer {
                 if (length > SHORT_TITLE_WORDS && match.hint != ENTERTAINMENT_CHANNEL && match.hint !in shows) SURE_LESSON
                 else return match
             // "Part two" says nothing yet; the description may.
-            else -> UNCLEAR_EXTRA +
-                if (length <= TINY_TITLE_WORDS + 1) 3.6f else if (length <= SHORT_TITLE_WORDS) 2.5f else 2f
+            else -> unclearScoreNeeded(length)
         }
         return when {
-            match is Match.Study -> if (score > needed) match else Match.Unknown
+            match is Match.Study -> {
+                if (captionAccepted && score > needed) match
+                else if (fromCaption) {
+                    val ownScore = StudyTitleModel.score(title, channel)
+                    if (ownScore != null && ownScore + usual > unclearScoreNeeded(length)) {
+                        Match.Study("lesson title", 1)
+                    } else if (!captionAccepted) {
+                        Match.Distraction(NOTICE)
+                    } else {
+                        Match.Unknown
+                    }
+                } else Match.Unknown
+            }
             score > needed -> Match.Study("lesson title", 1)
             else -> match
         }
     }
+
+    private fun unclearScoreNeeded(length: Int): Float =
+        UNCLEAR_EXTRA + if (length <= TINY_TITLE_WORDS + 1) 3.6f else if (length <= SHORT_TITLE_WORDS) 2.5f else 2f
 
     /**
      * Measured on thousands of titles from topics the model had never seen. A short title gives the

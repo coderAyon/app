@@ -51,6 +51,7 @@ class BrowserStudyModeDetectorTest {
             "https://www.netflix.com/browse",
             "https://hianime.to/home",
             "https://www.cricbuzz.com/cricket-match/live-scores",
+            "https://www.imdb.com/title/tt0111161/",
             "https://www.tiktok.com/@user"
         )
 

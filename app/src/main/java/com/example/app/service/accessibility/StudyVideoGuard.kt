@@ -1270,6 +1270,14 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
         }.joinToString(" · ").take(500)
 
         val isWatchScreen = !isSearchOrTyping && StudyContentClassifier.isYouTubeWatchPlayer(context)
+        // A shopping/products sheet covers the watch title and action bar with tagged item text.
+        val productsPanelOpen = isWatchScreen &&
+            !isLandscape &&
+            upperMetaCutoffPx == Int.MAX_VALUE &&
+            texts.any { raw ->
+                val low = raw.trim().lowercase()
+                low == "products" || low == "view products" || low.contains("tagged products below")
+            }
         // The buttons under the player are readable, but the title above them is not.
         if (isWatchScreen && ytMedia == null && actionRowPx != null &&
             titleCandidates.none { it.topPx in playerBottomPx until actionRowPx }
@@ -1281,9 +1289,10 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
             ytMedia != null &&
             ytMedia.title.isNotBlank() &&
             StudyContentClassifier.isMeaningfulVideoText(ytMedia.title) &&
-            (bestTitle == null || bestTitle.priority <= 1 || rawTitle.isBlank())
+            (productsPanelOpen || bestTitle == null || bestTitle.priority <= 1 || rawTitle.isBlank())
         val resolvedTitle = if (useMediaTitle) ytMedia!!.title else rawTitle
         val resolvedChannel = if (bestChannel.isBlank() && isWatchScreen) ytMedia?.channel.orEmpty() else bestChannel
+        val resolvedCaption = if (productsPanelOpen && useMediaTitle) "" else activeHeaderLines
         val resolvedHighConf = useMediaTitle || (
             bestTitle != null &&
                 (bestTitle.priority > 1 ||
@@ -1295,7 +1304,7 @@ internal class StudyVideoGuard(private val service: GuardianAccessibilityService
             uiContext = context,
             activeTitle = resolvedTitle,
             activeChannel = resolvedChannel,
-            caption = activeHeaderLines,
+            caption = resolvedCaption,
             hasHighConfidenceTitle = resolvedHighConf,
             isUiPlaying = isUiPlaying || (isWatchScreen && ytMedia?.isPlaying == true),
             isSearchOrTyping = isSearchOrTyping,
