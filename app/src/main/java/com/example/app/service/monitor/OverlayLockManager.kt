@@ -124,6 +124,14 @@ class OverlayLockManager(
         activeOverlayAttachedOrAdding || rootOverlayView?.isAttachedToWindow == true
     }
 
+    /** Stops the silencer if no popup is currently attached (guards against detached/raced views). */
+    fun stopPlaybackSilencer() {
+        val stopNow = {
+            if (!isOverlayAttached()) playbackSilencer.stop()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) stopNow() else mainHandler.post { stopNow() }
+    }
+
     private val pinLabel: String get() = if (preferences.isPersonalUse()) "Personal PIN" else "Parent PIN"
 
     fun showDeviceLocked(
@@ -504,9 +512,14 @@ class OverlayLockManager(
                 bonusStatusLabel = null
                 bonusActionBtn = null
             }
-            val view = existingToHide ?: return@cleanup
-            hideSoftKeyboard(view)
-            runCatching { windowManager.removeViewImmediate(view) }
+            val view = existingToHide
+            if (view != null) {
+                hideSoftKeyboard(view)
+                runCatching { windowManager.removeViewImmediate(view) }
+            }
+            // Stop silencer directly so a view that detached early or raced addView never keeps evicting apps.
+            playbackSilencer.stop()
+            updateTopEdgeBlocker()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             cleanup()
@@ -682,16 +695,27 @@ class OverlayLockManager(
                     }
                 })
                 windowManager.addView(view, params)
-                playbackSilencer.start(mode, targetKey)
-                synchronized(stateLock) {
-                    rootOverlayView = view
-                    activeMode = mode
-                    pendingMode = null
-                    pendingTargetKey = ""
-                    activeOverlayTargetKey = targetKey
-                    activeOverlayAttachedOrAdding = true
+                val staleAfterAdd = synchronized(stateLock) {
+                    if (overlaySeq != capturedSeq) {
+                        true
+                    } else {
+                        rootOverlayView = view
+                        activeMode = mode
+                        pendingMode = null
+                        pendingTargetKey = ""
+                        activeOverlayTargetKey = targetKey
+                        activeOverlayAttachedOrAdding = true
+                        false
+                    }
                 }
-                updateTopEdgeBlocker()
+                if (staleAfterAdd) {
+                    runCatching { windowManager.removeViewImmediate(view) }
+                    playbackSilencer.stop()
+                    updateTopEdgeBlocker()
+                } else {
+                    playbackSilencer.start(mode, targetKey)
+                    updateTopEdgeBlocker()
+                }
             }.onFailure {
                 synchronized(stateLock) {
                     if (overlaySeq == capturedSeq) {
@@ -704,6 +728,7 @@ class OverlayLockManager(
                     bonusStatusLabel = null
                     bonusActionBtn = null
                 }
+                playbackSilencer.stop()
             }
         }
     }

@@ -229,6 +229,11 @@ internal class MediaControl(private val service: GuardianAccessibilityService) {
      * notification, or one that slipped into a floating window, must not keep playing behind it.
      */
     internal fun evictBehindPopup(mode: LockOverlayMode, targetKey: String, stillPlaying: Boolean) {
+        val lockMgr = service.container.policyEnforcementCoordinator.overlayLockManager
+        if (!lockMgr.isOverlayAttached()) {
+            lockMgr.stopPlaybackSilencer()
+            return
+        }
         val blocksOneApp = mode == LockOverlayMode.REELS_LIMIT_REACHED ||
             mode == LockOverlayMode.APP_BLOCKED ||
             mode == LockOverlayMode.APP_TIME_LIMIT_REACHED

@@ -52,6 +52,8 @@ class ReelsDetector(
     private var lastCountedReelIndex = -1
     private var lastCountedScrollY = 0
     private var lastCountWasContentOnly = false
+    private var lastCountedWasFirstReel = false
+    private var lastCountedShortTokens: Set<String> = emptySet()
     private var firstReelPackage = ""
     private var firstReelSeenElapsedMs = 0L
     private var firstReelCountedPackage = ""
@@ -664,8 +666,10 @@ class ReelsDetector(
                 // Opening the 1st Short has no scroll event to pair with, so keep this false
                 // so a quick swipe to the 2nd Short is still counted even if its caption lags.
                 lastCountWasContentOnly = false
-                watchedReels.rememberCounted()
+                watchedReels.rememberCounted(tokens)
                 pendingScrollContentUntil = 0L
+                lastCountedWasFirstReel = true
+                lastCountedShortTokens = tokens
                 recentScrollTimestamps.addLast(nowElapsedMs)
                 pruneScrollWindowLocked(nowElapsedMs)
                 return true
@@ -734,7 +738,9 @@ class ReelsDetector(
             lastCountedReelPackage = canonical
             lastCountedReelIndex = -1
             lastCountWasContentOnly = true
-            watchedReels.rememberCounted()
+            lastCountedWasFirstReel = false
+            lastCountedShortTokens = tokens
+            watchedReels.rememberCounted(tokens)
             pendingScrollContentUntil = 0L
             recentScrollTimestamps.addLast(nowElapsedMs)
             pruneScrollWindowLocked(nowElapsedMs)
@@ -1082,6 +1088,8 @@ class ReelsDetector(
                 lastContentTokens = tokens
                 lastContentChangeElapsedMs = nowElapsedMs
             }
+            lastCountedWasFirstReel = false
+            if (tokens.isNotEmpty()) lastCountedShortTokens = tokens
             recentScrollTimestamps.addLast(nowElapsedMs)
             pruneScrollWindowLocked(nowElapsedMs)
             true
@@ -1132,6 +1140,13 @@ class ReelsDetector(
     fun hasUnsettledScroll(): Boolean = synchronized(stateLock) { unsettledScroll != null }
 
     /** True once when a new Reel was counted before the previous one had been settled. */
+    /** Consumes metadata for the most recent count so service rebinds never double-count the same Short. */
+    fun consumeLastCountedShortInfo(): Pair<Boolean, String> = synchronized(stateLock) {
+        val isFirst = lastCountedWasFirstReel
+        lastCountedWasFirstReel = false
+        isFirst to shortSignature(lastCountedShortTokens)
+    }
+
     fun takeOvertakenScroll(): Boolean = synchronized(stateLock) {
         overtakenScroll.also { overtakenScroll = false }
     }
@@ -1197,9 +1212,11 @@ class ReelsDetector(
             } else {
                 pending.reported = true
                 if (replaced) {
-                    watchedReels.rememberCounted()
+                    watchedReels.rememberCounted(tokens)
                     pagesBack = 0
                 }
+                if (tokens.isNotEmpty()) lastCountedShortTokens = tokens
+                lastCountedWasFirstReel = false
                 Settle.COUNT
             }
         }
@@ -1287,6 +1304,8 @@ class ReelsDetector(
         lastCountedReelIndex = -1
         lastCountedScrollY = 0
         lastCountWasContentOnly = false
+        lastCountedWasFirstReel = false
+        lastCountedShortTokens = emptySet()
         firstReelPackage = ""
         firstReelSeenElapsedMs = 0L
         firstReelCountedPackage = ""
@@ -1576,6 +1595,16 @@ class ReelsDetector(
         const val DEFAULT_BURST_WINDOW_MS = 10 * 60_000L
         const val DEFAULT_BURST_THRESHOLD = 20
         const val DEFAULT_BURST_COOLDOWN_MS = 15 * 60_000L
+
+        /** Stable SHA-256 prefix for a Short's normalized caption tokens (no raw text stored). */
+        internal fun shortSignature(tokens: Set<String>): String {
+            if (tokens.isEmpty()) return ""
+            val joined = tokens.toSortedSet().joinToString("|")
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(joined.toByteArray(Charsets.UTF_8))
+            return buildString(32) {
+                for (i in 0 until 16) append("%02x".format(digest[i]))
+            }
+        }
 
         /** Stable words that identify one Reel, without buttons, counters and timestamps. */
         internal fun contentTokens(texts: List<String>): Set<String> {

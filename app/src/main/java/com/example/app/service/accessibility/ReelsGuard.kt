@@ -183,7 +183,8 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
             val stickyActive = inShortForm || reelsDetector.isRecentlyInShortFormContext(pkg, nowElapsed)
             if (inShortForm) {
                 if (reelsDetector.checkContentAdvanceAndShouldCount(pkg, uiContext, nowElapsed)) {
-                    recordReelWatchedAndEnforce(pkg, nowElapsed)
+                    val (isFirst, sig) = reelsDetector.consumeLastCountedShortInfo()
+                    recordReelWatchedAndEnforce(pkg, nowElapsed, fromFirstReel = isFirst, shortSig = sig)
                     return@Runnable
                 }
                 checkReelsLimitReachedAsync(pkg)
@@ -201,7 +202,12 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         service.mainHandler.postDelayed(task, delayMs)
     }
 
+    @Volatile
+    private var lastReelsLimitShownElapsedMs = 0L
+
     internal fun dismissReelsLimitOverlayIfFor(pkg: String) {
+        // Ignore the brief non-Reels flash caused by sendBackFirst=true right before GLOBAL_ACTION_HOME.
+        if (SystemClock.elapsedRealtime() - lastReelsLimitShownElapsedMs < 1_500L) return
         val lockMgr = service.container.policyEnforcementCoordinator.overlayLockManager
         if (lockMgr.currentMode() != com.example.app.service.monitor.LockOverlayMode.REELS_LIMIT_REACHED) return
         val canonicalPkg = SocialAppCatalog.canonicalPackageFor(pkg)
@@ -341,7 +347,8 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 val uiContext = if (service.isPackageInForegroundOrWindow(sourcePkg)) readReelsScreen(sourcePkg) else null
                 val now = SystemClock.elapsedRealtime()
                 if (reelsDetector.settleScroll(uiContext, now) == ReelsDetector.Settle.COUNT) {
-                    recordReelWatchedAndEnforce(sourcePkg, now, countedLate = true)
+                    val (_, sig) = reelsDetector.consumeLastCountedShortInfo()
+                    recordReelWatchedAndEnforce(sourcePkg, now, countedLate = true, shortSig = sig)
                 }
                 if (reelsDetector.hasUnsettledScroll()) {
                     service.mainHandler.postDelayed(this, ReelsDetector.SETTLE_POLL_MS)
@@ -371,7 +378,13 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
         settleReelRunnable = null
     }
 
-    internal fun recordReelWatchedAndEnforce(sourcePkg: String, nowElapsed: Long, countedLate: Boolean = false) {
+    internal fun recordReelWatchedAndEnforce(
+        sourcePkg: String,
+        nowElapsed: Long,
+        countedLate: Boolean = false,
+        fromFirstReel: Boolean = false,
+        shortSig: String = ""
+    ) {
         if (SocialAppCatalog.canonicalPackageFor(sourcePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE) {
             service.studyGuard.studySessionState.onShortAdvanced(if (countedLate) 0L else nowElapsed)
         }
@@ -400,6 +413,9 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 }
                 if (!canCount) return@withLock
                 val canonicalPkg = SocialAppCatalog.canonicalPackageFor(sourcePkg)
+                if (fromFirstReel && shortSig.isNotBlank() && prefs.wasShortCountedRecently(canonicalPkg, shortSig, now)) {
+                    return@withLock
+                }
                 val existingUsage = usageDao.getByDate(dateKey)
                 if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
                 val overrideActive = prefs.isContentOverrideActive(canonicalPkg)
@@ -423,6 +439,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                     nowMs = now,
                     sourcePackage = canonicalPkg
                 )
+                if (shortSig.isNotBlank()) prefs.markShortCounted(canonicalPkg, shortSig, now)
                 if (prefs.getRole() != role || !prefs.isProtectionEnabled()) return@withLock
                 val childId = prefs.getOrCreateChildDeviceId()
                 var forceRemoteSync = false
@@ -594,6 +611,7 @@ internal class ReelsGuard(private val service: GuardianAccessibilityService) {
                 if (canonicalPkg.isNotBlank()) reelsDetector.clearShortFormContext(canonicalPkg)
                 service.mediaControl.stopMediaAndExitToHome(targetPackage = canonicalPkg, sendBackFirst = true)
             }
+            lastReelsLimitShownElapsedMs = SystemClock.elapsedRealtime()
             lockManager.showReelsLimitReached(
                 reelsLimit = reelsLimit,
                 dailyCount = currentCount,

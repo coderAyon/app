@@ -44,9 +44,9 @@ internal class WatchedReels {
     }
 
     /** The Reel on the screen was counted, so it is watched even if a slow phone read its caption only just now. */
-    fun rememberCounted() {
-        if (current.isEmpty() || current in watched) return
-        watched.addLast(current)
+    fun rememberCounted(caption: Set<String> = current) {
+        if (caption.isEmpty() || caption in watched) return
+        watched.addLast(caption)
         if (watched.size > MAX_REMEMBERED) watched.removeFirst()
     }
 

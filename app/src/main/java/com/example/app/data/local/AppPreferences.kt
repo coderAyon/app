@@ -1400,6 +1400,28 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun markShortCounted(canonicalPkg: String, signature: String, nowMs: Long) = synchronized(PREFS_LOCK) {
+        if (canonicalPkg.isBlank() || signature.isBlank()) return@synchronized
+        prefs.edit()
+            .putString(KEY_LAST_COUNTED_SHORT_PKG, canonicalPkg)
+            .putString(KEY_LAST_COUNTED_SHORT_SIG, signature)
+            .putLong(KEY_LAST_COUNTED_SHORT_AT, nowMs)
+            .apply()
+    }
+
+    fun wasShortCountedRecently(
+        canonicalPkg: String,
+        signature: String,
+        nowMs: Long,
+        ttlMs: Long = 120_000L
+    ): Boolean = synchronized(PREFS_LOCK) {
+        if (canonicalPkg.isBlank() || signature.isBlank()) return@synchronized false
+        val savedPkg = prefs.getString(KEY_LAST_COUNTED_SHORT_PKG, null) ?: return@synchronized false
+        val savedSig = prefs.getString(KEY_LAST_COUNTED_SHORT_SIG, null) ?: return@synchronized false
+        val savedAt = prefs.getLong(KEY_LAST_COUNTED_SHORT_AT, 0L)
+        savedPkg == canonicalPkg && savedSig == signature && savedAt > 0L && (nowMs - savedAt) in 0L..ttlMs
+    }
+
     fun clearDualAppUsage() = synchronized(PREFS_LOCK) {
         prefs.edit()
             .remove(KEY_DUAL_APP_USAGE_DATE)
@@ -1472,6 +1494,9 @@ class AppPreferences(context: Context) {
         private const val KEY_CUSTOM_REELS_DRAFTS_PREFIX = "custom_reels_drafts_"
         private const val KEY_PENDING_ACTIVATION_SYNC = "pending_activation_sync"
         private const val KEY_SAVED_PARENT_ACCOUNTS = "saved_parent_accounts"
+        private const val KEY_LAST_COUNTED_SHORT_PKG = "last_counted_short_pkg"
+        private const val KEY_LAST_COUNTED_SHORT_SIG = "last_counted_short_sig"
+        private const val KEY_LAST_COUNTED_SHORT_AT = "last_counted_short_at_ms"
 
         fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))

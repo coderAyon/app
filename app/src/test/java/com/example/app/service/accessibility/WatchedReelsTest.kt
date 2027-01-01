@@ -43,6 +43,13 @@ class WatchedReelsTest {
         assertFalse(move(page))
     }
 
+    @Test fun rememberCountedSavesSettledTokensEvenWhenCurrentWasEmpty() {
+        val reels = WatchedReels()
+        reels.rememberCounted(reel(42))
+        assertTrue(reels.isWatched(reel(42)))
+        assertFalse(reels.isWatched(reel(43)))
+    }
+
     @Test fun aNewReelCountsEvenIfScrollEventsWereLost() {
         val reels = WatchedReels()
         reels.onContent("fb", reel(0), 0)

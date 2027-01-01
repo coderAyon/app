@@ -1086,7 +1086,8 @@ class GuardianAccessibilityService : AccessibilityService() {
                                 nowElapsedMs = nowElapsed
                             )
                         ) {
-                            reelsGuard.recordReelWatchedAndEnforce(reelsTargetPkg, nowElapsed)
+                            val (isFirst, sig) = reelsGuard.reelsDetector.consumeLastCountedShortInfo()
+                            reelsGuard.recordReelWatchedAndEnforce(reelsTargetPkg, nowElapsed, fromFirstReel = isFirst, shortSig = sig)
                         } else {
                             val isNowShort = reelsGuard.reelsDetector.isRecentlyInShortFormContext(reelsTargetPkg, nowElapsed)
                             if (isNowShort && (!wasRecentlyShort || nowElapsed - lastReelsLimitCheckElapsedMs >= 350L)) {
@@ -1098,11 +1099,11 @@ class GuardianAccessibilityService : AccessibilityService() {
                             container.policyEnforcementCoordinator.overlayLockManager.currentMode() !=
                             com.example.app.service.monitor.LockOverlayMode.STUDY_CONTENT_PAUSED
                         ) {
-                            if (nowElapsed - studyGuard.lastStudyCheckElapsedMs >= 550L) {
+                            if (nowElapsed - studyGuard.lastStudyCheckElapsedMs >= 350L) {
                                 studyGuard.lastStudyCheckElapsedMs = nowElapsed
                                 studyGuard.checkYouTubeStudyModeAsync(reelsTargetPkg, fromPlayOrTap = false)
                             } else {
-                                studyGuard.scheduleDelayedYouTubeStudyRescan(reelsTargetPkg, 380L, replaceExisting = false)
+                                studyGuard.scheduleDelayedYouTubeStudyRescan(reelsTargetPkg, 220L, replaceExisting = false)
                             }
                         }
                     } else if (!prefs.isContentOverrideActive(reelsTargetPkg) &&
@@ -1110,7 +1111,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                     ) {
                         reelsGuard.scheduleDelayedReelsRescan(reelsTargetPkg, 240L)
                     } else if (lastReelsScanElapsedMs > nowElapsed) {
-                        studyGuard.scheduleDelayedYouTubeStudyRescan(reelsTargetPkg, 380L, replaceExisting = false)
+                        studyGuard.scheduleDelayedYouTubeStudyRescan(reelsTargetPkg, 220L, replaceExisting = false)
                     }
                 }
             }
@@ -1159,7 +1160,12 @@ class GuardianAccessibilityService : AccessibilityService() {
                     requireVerticalMovement = personalUse,
                     eventTimeMs = nowElapsed - eventAgeMs
                 )
-                if (shouldCount || reelsGuard.reelsDetector.hasOvertakenScroll()) {
+                val overtaken = reelsGuard.reelsDetector.takeOvertakenScroll()
+                if (overtaken) {
+                    val (_, sig) = reelsGuard.reelsDetector.consumeLastCountedShortInfo()
+                    reelsGuard.recordReelWatchedAndEnforce(activePkg, nowElapsed, countedLate = true, shortSig = sig)
+                }
+                if (shouldCount) {
                     reelsGuard.onReelScrolled(activePkg, nowElapsed)
                 } else if (reelsGuard.reelsDetector.isRecentlyInShortFormContext(activePkg, nowElapsed) &&
                     nowElapsed - lastReelsLimitCheckElapsedMs >= 350L
@@ -1170,7 +1176,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 if (SocialAppCatalog.canonicalPackageFor(activePkg) == ChildDevicePolicy.YOUTUBE_PACKAGE &&
                     reelsGuard.reelsDetector.isRecentlyInShortFormContext(activePkg, nowElapsed)
                 ) {
-                    studyGuard.scheduleDelayedYouTubeStudyRescan(activePkg, 320L)
+                    studyGuard.scheduleDelayedYouTubeStudyRescan(activePkg, 160L)
                 }
             }
 

@@ -332,7 +332,7 @@ class YouTubeStudySessionState {
         const val PAUSE_THROTTLE_MS = 2_000L
         const val MAX_PENDING_MS = 2_600L
         /** Shorts last only seconds, so every wait here is time the video is playing. */
-        const val CLEAR_VERDICT_SETTLE_MS = 200L
+        const val CLEAR_VERDICT_SETTLE_MS = 80L
         const val UNCLEAR_VERDICT_SETTLE_MS = 450L
         const val MISSING_METADATA_SETTLE_MS = 1_200L
         const val UNTITLED_SILENT_MAX_MS = 6_000L
